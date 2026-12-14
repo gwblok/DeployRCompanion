@@ -1,7 +1,7 @@
 namespace DeployRCompanion;
 
 public sealed record AutomationInventory(string Version);
-public sealed record AutomationUpload(bool Skipped, int? ContentVersion);
+public sealed record AutomationUpload(bool Skipped, int? ContentVersion, string ContentStatus = "In Development");
 
 public interface IAutomationBackend : IDisposable
 {
@@ -38,7 +38,7 @@ public sealed class AutomationEngine(AutomationStore store)
             catch (IOException exception) when ((exception.HResult & 0xFFFF) is 32 or 33)
             {
                 run.Outcome = "Busy";
-                run.Error = "Another DeployRMarket job is running. This run made no server changes.";
+                run.Error = "Another DeployR Companion job is running. This run made no server changes.";
                 Log(run.Error);
                 return 3;
             }
@@ -47,7 +47,7 @@ public sealed class AutomationEngine(AutomationStore store)
             using var backend = createBackend(directory, Log);
             await backend.VerifyEnvironmentAsync(token);
             Log(verify ? "Read-only SYSTEM check; upload write permission is verified only during an actual update."
-                : "Starting existing-item updates. New versions remain In Development.");
+                : $"Starting existing-item updates. {job.VersionHandling}");
             foreach (var app in job.Applications)
             {
                 token.ThrowIfCancellationRequested();
@@ -75,6 +75,7 @@ public sealed class AutomationEngine(AutomationStore store)
                             throw new InvalidDataException("The upload did not return a valid DeployR content version.");
                         result.Outcome = uploaded.Skipped ? "Up to date" : "Updated";
                         result.ContentVersion = uploaded.ContentVersion;
+                        result.ContentStatus = uploaded.ContentStatus;
                     }
                     Log(result.Summary);
                 }

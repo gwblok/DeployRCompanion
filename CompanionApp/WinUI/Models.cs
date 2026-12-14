@@ -44,6 +44,7 @@ public sealed class ServerProfile
     public string Name { get; set; } = "DeployR";
     public string Server { get; set; } = "";
     public string DashboardUrl { get; set; } = "";
+    public string SourceRepo { get; set; } = "";
     public bool SavePasscode { get; set; }
     public bool AutoConnect { get; set; }
     public string ProtectedPasscode { get; set; } = "";

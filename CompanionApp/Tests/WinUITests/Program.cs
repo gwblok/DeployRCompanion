@@ -38,6 +38,21 @@ var log = Path.Combine(root, "connect.log");
 Environment.SetEnvironmentVariable("COMPANION_NATIVE_TEST_LOG", log);
 try
 {
+    Check(ServerConnectionDiagnostics.Hostname("https://DEPLOYR.example.test:7281", "Profile") == "deployr.example.test",
+        "Home did not separate the server hostname from its URL.");
+    Check(ServerConnectionDiagnostics.Hostname("", "DeployR") == "DeployR", "An unconfigured server lost its profile fallback.");
+    Check(ServerConnectionDiagnostics.DescribeLocalService("Stopped").Contains("stopped and cannot accept connections"),
+        "Stopped-service diagnostics did not explain the failed connection.");
+    Check(ServerConnectionDiagnostics.DescribeLocalService("Running").Contains("A stopped service is not the cause"),
+        "A running service was blamed for the connection failure.");
+    Check(ServerConnectionDiagnostics.DescribeLocalService("Paused").Contains("Resume it"), "Paused-service recovery was missing.");
+    foreach (var status in new[] { "StartPending", "ContinuePending", "StopPending", "PausePending" })
+        Check(ServerConnectionDiagnostics.DescribeLocalService(status).Contains(status), "A pending service state was not reported.");
+    var invalidService = false;
+    try { ServerConnectionDiagnostics.DescribeLocalService("Unknown"); }
+    catch (InvalidDataException) { invalidService = true; }
+    Check(invalidService, "An invalid service status was accepted.");
+    Console.WriteLine("PASS: Home hostname labeling and accurate stopped/running/paused/pending service diagnostics");
     await AutomationTests.RunAsync(root);
     foreach (var app in ApplicationPackage.Catalog)
     {
@@ -94,6 +109,66 @@ try
     var passcode = "fixture-native-passcode";
     var defaults = store.Load();
     Check(defaults.OfficePath == Path.Combine(store.DataRoot, "Office"), "Office staging folder must default under the data root.");
+    var sourceRepo = Path.Combine(root, "source-repo");
+    Directory.CreateDirectory(sourceRepo);
+    var storageLog = new List<string>();
+    var fallback = Path.Combine(root, "fallback-apps");
+    Check(ContentStorage.Resolve(sourceRepo, true, "Applications", fallback, storageLog.Add) == Path.Combine(sourceRepo, "Applications"),
+        "Local writable SourceRepo was not used for applications.");
+    Check(Directory.GetFiles(Path.Combine(sourceRepo, "Applications")).Length == 0, "Storage access probe left a temporary file.");
+    Check(ContentStorage.Resolve(sourceRepo, false, "Applications", fallback, storageLog.Add) == fallback,
+        "A remote profile used its server's SourceRepo on the current machine.");
+    File.WriteAllText(Path.Combine(sourceRepo, "Office"), "existing file");
+    Check(ContentStorage.Resolve(sourceRepo, true, "Office", fallback, storageLog.Add) == fallback &&
+        storageLog.Any(message => message.StartsWith("WARNING:", StringComparison.Ordinal)) &&
+        File.ReadAllText(Path.Combine(sourceRepo, "Office")) == "existing file",
+        "An unavailable SourceRepo failed to report the fallback or changed existing content.");
+    Check(ContentStorage.Resolve(Path.Combine(root, "missing-repo"), true, "Applications", fallback, storageLog.Add) == fallback &&
+        ContentStorage.Resolve("", true, "Applications", fallback, storageLog.Add) == fallback,
+        "An absent or unconfigured SourceRepo did not use ProgramData fallback.");
+    Console.WriteLine("PASS: server-local writable SourceRepo routing, probe cleanup, remote isolation, and explicit unavailable-folder fallback");
+    var stifleRSource = Path.Combine(root, "cached-stifler.msi");
+    File.WriteAllText(stifleRSource, "fixture StifleR client");
+    var stifleRHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(stifleRSource)));
+    var applications = Path.Combine(sourceRepo, "Applications");
+    var temp = Path.Combine(sourceRepo, "Temp");
+    const string stifleRSettings = """{"SettingsOptions":{"LogEventLevel":"Information"}}""";
+    var stifleR = await ContentStorage.PrepareStifleRAsync(stifleRSource, "3.1.2650.1333", stifleRHash, stifleRSettings,
+        applications, temp, false, CancellationToken.None);
+    Check(stifleR.Folder == Path.Combine(applications, "StifleR Client", "3.1.2650.1333") &&
+        Directory.GetFiles(stifleR.Folder).Length == 2 && Directory.GetDirectories(stifleR.Folder).Length == 0 &&
+        File.ReadAllText(Path.Combine(stifleR.Folder, "StifleRClient.2psImport")) == stifleRSettings &&
+        !Directory.EnumerateFileSystemEntries(temp).Any(), "StifleR content was not promoted directly into its version folder with staging cleaned.");
+    var unconfirmed = false;
+    try { await ContentStorage.PrepareStifleRAsync(stifleRSource, "3.1.2650.1333", stifleRHash, "{}",
+        applications, temp, false, CancellationToken.None); }
+    catch (IOException) { unconfirmed = true; }
+    Check(unconfirmed && File.ReadAllText(Path.Combine(stifleR.Folder, "StifleRClient.2psImport")) == stifleRSettings &&
+        !Directory.EnumerateFileSystemEntries(temp).Any(), "Unconfirmed replacement modified prepared content or left staging files.");
+    var legacy = Path.Combine(stifleR.Folder, Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(legacy);
+    File.WriteAllText(Path.Combine(legacy, "older-settings.2psImport"), "preserve legacy files");
+    const string updatedStifleRSettings = """{"SettingsOptions":{"LogEventLevel":"Verbose"}}""";
+    stifleR = await ContentStorage.PrepareStifleRAsync(stifleRSource, "3.1.2650.1333", stifleRHash, updatedStifleRSettings,
+        applications, temp, true, CancellationToken.None);
+    Check(stifleR.PreviousFolder is not null && stifleR.PreviousFolder.StartsWith(temp + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+        File.ReadAllText(Path.Combine(stifleR.PreviousFolder, "StifleRClient.2psImport")) == stifleRSettings &&
+        File.ReadAllText(Path.Combine(stifleR.PreviousFolder, Path.GetFileName(legacy), "older-settings.2psImport")) == "preserve legacy files" &&
+        File.ReadAllText(Path.Combine(stifleR.Folder, "StifleRClient.2psImport")) == updatedStifleRSettings &&
+        Directory.GetFiles(stifleR.Folder).Length == 2 && !Directory.EnumerateDirectories(stifleR.Folder).Any(),
+        "Replacement did not preserve previous/legacy files in Temp or left GUID folders in published content.");
+    var retained = Directory.GetDirectories(temp).Length;
+    foreach (var cancelled in new[] { false, true })
+    {
+        var preparationRejected = false;
+        try { await ContentStorage.PrepareStifleRAsync(stifleRSource, "3.1.2650.1333", new string('0', 64), "{}",
+            applications, temp, true, cancelled ? new CancellationToken(true) : CancellationToken.None); }
+        catch (Exception exception) when (exception is InvalidDataException or OperationCanceledException) { preparationRejected = true; }
+        Check(preparationRejected && Directory.GetDirectories(temp).Length == retained &&
+            File.ReadAllText(Path.Combine(stifleR.Folder, "StifleRClient.2psImport")) == updatedStifleRSettings,
+            "A cancelled or invalid preparation changed existing content or left temporary staging.");
+    }
+    Console.WriteLine("PASS: StifleR SourceRepo Temp staging, clean version folders, explicit replacement, preserved legacy files, and failure/cancellation cleanup");
     Check(defaults.Office.Name == "Microsoft Office 365", "Default Office application name was not updated.");
     const string releaseMetadata = """[{"channelId":"Current","alternateNames":["Monthly"],"latestVersion":"16.0.20625.20206"},{"channelId":"MonthlyEnterprise","alternateNames":[],"latestVersion":"16.0.20625.20204"}]""";
     Check(OfficePackage.ReadAvailableBuild(releaseMetadata, "Monthly") == new Version("16.0.20625.20206") &&
@@ -193,6 +268,47 @@ try
     Check(store.RestorePasscode(store.Load()) == passcode && store.Load().AlwaysOverwrite && store.Load().AutoConnect,
         "Native settings round trip failed.");
     Check(!File.ReadAllText(store.SettingsPath).Contains(passcode), "A saved passcode must not be plaintext.");
+    var beforeStifleRSave = File.ReadAllText(store.SettingsPath);
+    var stifleRConfig = """{"SettingsOptions":{"StiflerServers":"https://stifler.example.test:1414","LogEventLevel":"Information"}}""";
+    Check(store.LoadStifleRConfig(defaults.Server) is null, "A new server inherited a saved StifleR config.");
+    var stifleRConfigPath = store.SaveStifleRConfig(defaults.Server, stifleRConfig);
+    Check(new SettingsStore(store.DataRoot).LoadStifleRConfig("https://EXAMPLE.test:7281/") == stifleRConfig,
+        "Saved StifleR settings did not survive a fresh store or equivalent server URL.");
+    Check(File.ReadAllText(store.SettingsPath) == beforeStifleRSave,
+        "Saving StifleR settings persisted unrelated Settings drafts.");
+    var otherStifleRServer = "https://other.example.test:7281";
+    Check(store.LoadStifleRConfig(otherStifleRServer) is null && store.LoadStifleRConfig("https://example.test:7282") is null,
+        "StifleR config storage did not isolate servers and ports.");
+    var otherStifleRConfig = """{"SettingsOptions":{"LogEventLevel":"Verbose"}}""";
+    store.SaveStifleRConfig(otherStifleRServer, otherStifleRConfig);
+    Check(store.LoadStifleRConfig(defaults.Server) == stifleRConfig &&
+        store.LoadStifleRConfig(otherStifleRServer) == otherStifleRConfig,
+        "Saving another server's StifleR config changed the original.");
+    foreach (var invalidStifleRConfig in new[] { "{}", """{"SettingsOptions":{}}""", """{"SettingsOptions":{"LogEventLevel":3}}""" })
+    {
+        var configRejected = false;
+        try { store.SaveStifleRConfig(defaults.Server, invalidStifleRConfig); }
+        catch (InvalidDataException) { configRejected = true; }
+        Check(configRejected && store.LoadStifleRConfig(defaults.Server) == stifleRConfig,
+            "An invalid StifleR config replaced the last saved copy.");
+    }
+    using (var configLease = File.Open(stifleRConfigPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+    {
+        var configWriteRejected = false;
+        try { store.SaveStifleRConfig(defaults.Server, otherStifleRConfig); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { configWriteRejected = true; }
+        Check(configWriteRejected, "A locked saved StifleR config did not report a write failure.");
+    }
+    Check(store.LoadStifleRConfig(defaults.Server) == stifleRConfig &&
+        Directory.GetFiles(Path.GetDirectoryName(stifleRConfigPath)!, "*.tmp").Length == 0,
+        "A failed StifleR save damaged the original config or left temporary settings behind.");
+    File.WriteAllText(stifleRConfigPath, "{}");
+    var corruptConfigRejected = false;
+    try { store.LoadStifleRConfig(defaults.Server); }
+    catch (InvalidDataException) { corruptConfigRejected = true; }
+    Check(corruptConfigRejected, "A corrupt saved StifleR config was silently accepted or discarded.");
+    store.SaveStifleRConfig(defaults.Server, stifleRConfig);
+    Console.WriteLine("PASS: explicit server-scoped StifleR config persistence, isolation, validation, and failed-write preservation");
     var office = new OfficeSettings
     {
         Name = "Office fixture", XmlPath = @"C:\Office\config.xml", Product = "O365BusinessRetail",
@@ -299,6 +415,7 @@ try
     File.WriteAllText(profileStore.SettingsPath, JsonSerializer.Serialize(legacyProfileSettings, CompanionJson.Options));
     var multiServer = profileStore.Load();
     var firstProfileId = multiServer.DefaultServerProfileId;
+    multiServer.ServerProfiles[0].SourceRepo = Path.Combine(root, "server-one-repo");
     Check(multiServer.ServerProfiles.Count == 1 && multiServer.ServerProfiles[0].ProtectedPasscode == legacyCipher.Trim(),
         "Legacy connection settings were not migrated without changing the saved passcode.");
     SettingsStore.SelectServerProfile(multiServer, firstProfileId);
@@ -306,7 +423,8 @@ try
         "The migrated default profile lost its credentials or auto-connect preference.");
     var secondProfile = new ServerProfile
     {
-        Name = "Lab", Server = "https://second.example.test:7281", DashboardUrl = "https://second.example.test:9000"
+        Name = "Lab", Server = "https://second.example.test:7281", DashboardUrl = "https://second.example.test:9000",
+        SourceRepo = Path.Combine(root, "server-two-repo")
     };
     multiServer.ServerProfiles.Add(secondProfile);
     SettingsStore.SelectServerProfile(multiServer, secondProfile.Id);
@@ -322,6 +440,9 @@ try
     profileStore.Save(multiServer, passcode);
     profileStore.SaveOffice(new OfficeSettings { Company = "Shared office settings" });
     multiServer = profileStore.Load();
+    Check(multiServer.ServerProfiles.Single(profile => profile.Id == firstProfileId).SourceRepo == Path.Combine(root, "server-one-repo") &&
+        multiServer.ServerProfiles.Single(profile => profile.Id == secondProfile.Id).SourceRepo == secondProfile.SourceRepo,
+        "Independent SourceRepo paths did not survive saving and switching profiles.");
     SettingsStore.SelectServerProfile(multiServer, multiServer.DefaultServerProfileId);
     Check(multiServer.SelectedServerProfileId == secondProfile.Id &&
         profileStore.RestorePasscode(multiServer) == "second-fixture-passcode" && !multiServer.AutoConnect &&
@@ -336,6 +457,15 @@ try
     var profileJson = File.ReadAllText(profileStore.SettingsPath);
     Check(!profileJson.Contains("second-fixture-passcode") && !profileJson.Contains(passcode),
         "Server profiles leaked a plaintext passcode.");
+    var activeProfile = multiServer.ServerProfiles.Single(profile => profile.Id == multiServer.SelectedServerProfileId);
+    var validSourceRepo = activeProfile.SourceRepo;
+    activeProfile.SourceRepo = "relative-source-repo";
+    rejected = false;
+    try { profileStore.Save(multiServer, ""); }
+    catch (InvalidDataException) { rejected = true; }
+    Check(rejected && File.ReadAllText(profileStore.SettingsPath) == profileJson,
+        "A relative SourceRepo overwrote saved settings.");
+    activeProfile.SourceRepo = validSourceRepo;
     rejected = false;
     try { SettingsStore.SelectServerProfile(multiServer, "missing-profile"); }
     catch (InvalidDataException) { rejected = true; }
@@ -403,6 +533,12 @@ try
     var info = await worker.RunAsync("ClientInfo", new { defaults.ModulePath }, "", true, progress, CancellationToken.None);
     Check(info.Completion.Success && info.Result!["clientVersion"]!.GetValue<string>() == expectedClient &&
         info.Result["moduleVersion"]!.GetValue<string>() == "9.8.7", "Native client version was not read from the assembly file.");
+    var remoteProductCheck = await worker.RunAsync("ProductStatus",
+        new { server = "https://not-this-machine.invalid:7281", includePreview = false },
+        "", true, progress, CancellationToken.None);
+    Check(!remoteProductCheck.Completion.Success &&
+        remoteProductCheck.Completion.ErrorMessage?.Contains("only on the selected DeployR server", StringComparison.Ordinal) == true,
+        "The real worker protocol did not enforce local-server-only product checks.");
     var request = new { defaults.Server, defaults.ModulePath };
     var first = await worker.RunAsync("Connect", request, passcode, true, progress, CancellationToken.None);
     var second = await worker.RunAsync("Connect", request, "", false, progress, CancellationToken.None);

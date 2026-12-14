@@ -78,11 +78,13 @@ public sealed class SettingsStore
         }
         if (settings.ServerProfiles.Any(profile => profile is null || string.IsNullOrWhiteSpace(profile.Id) ||
                 string.IsNullOrWhiteSpace(profile.Name) || profile.Server is null || profile.DashboardUrl is null ||
-                profile.ProtectedPasscode is null) ||
+                profile.ProtectedPasscode is null || profile.SourceRepo is null) ||
             settings.ServerProfiles.Select(profile => profile.Id).Distinct().Count() != settings.ServerProfiles.Count ||
             !settings.ServerProfiles.Any(profile => profile.Id == settings.DefaultServerProfileId) ||
             !settings.ServerProfiles.Any(profile => profile.Id == settings.SelectedServerProfileId))
             throw new InvalidDataException("Server profiles require unique IDs, names, and valid default and selected profiles.");
+        if (settings.ServerProfiles.Any(profile => profile.SourceRepo.Length > 0 && !Path.IsPathFullyQualified(profile.SourceRepo)))
+            throw new InvalidDataException("SourceRepo must be an absolute local or UNC path, or blank for ProgramData.");
     }
 
     public static void SelectServerProfile(CompanionSettings settings, string id)
@@ -112,6 +114,60 @@ public sealed class SettingsStore
         else current.OfficeVariants[profile - 1] = office;
         current.SelectedOfficeProfile = profile;
         WriteSettings(current);
+    }
+
+    public static string StifleRConfigServer(string server)
+    {
+        if (!Uri.TryCreate(server.Trim(), UriKind.Absolute, out var uri) ||
+            uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length > 0 ||
+            uri.Query.Length > 0 || uri.Fragment.Length > 0 || uri.AbsolutePath != "/")
+            throw new InvalidDataException("Enter a valid DeployR HTTPS server URL in Settings before saving a StifleR config.");
+        return uri.GetLeftPart(UriPartial.Authority).ToLowerInvariant();
+    }
+
+    public string StifleRConfigPath(string server)
+    {
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(StifleRConfigServer(server)))).ToLowerInvariant();
+        return Path.Combine(DataRoot, "StifleR", "ClientSettings", key + ".2psImport");
+    }
+
+    public static int ValidateStifleRSettings(string content)
+    {
+        if (string.IsNullOrWhiteSpace(content)) throw new InvalidDataException("Load a settings file or paste its JSON.");
+        if (Encoding.UTF8.GetByteCount(content) > 1048576) throw new InvalidDataException("The settings JSON is larger than 1 MB.");
+        using var document = JsonDocument.Parse(content);
+        if (document.RootElement.ValueKind != JsonValueKind.Object ||
+            !document.RootElement.TryGetProperty("SettingsOptions", out var options) || options.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Settings JSON must contain a SettingsOptions object.");
+        var properties = options.EnumerateObject().ToArray();
+        if (properties.Length == 0 || properties.Any(property => property.Value.ValueKind != JsonValueKind.String))
+            throw new InvalidDataException("SettingsOptions must contain one or more text-valued settings, as exported in a .2psImport file.");
+        return properties.Length;
+    }
+
+    public string? LoadStifleRConfig(string server)
+    {
+        string content;
+        try { content = File.ReadAllText(StifleRConfigPath(server)); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        ValidateStifleRSettings(content);
+        return content;
+    }
+
+    public string SaveStifleRConfig(string server, string content)
+    {
+        ValidateStifleRSettings(content);
+        var path = StifleRConfigPath(server);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temporary = path + $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temporary, content, new UTF8Encoding(false));
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        return path;
     }
 
     private void WriteSettings(CompanionSettings settings)

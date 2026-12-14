@@ -11,6 +11,8 @@ public static class AutomationEnvironment
         "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
     ];
     public static string DataRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+        "DeployRCompanion", "Automation");
+    public static string LegacyDataRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
         "DeployRCompanionAutomation");
     public static string InstallRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "DeployRCompanionAutomation");
     public static string ModulePath => new CompanionSettings().ModulePath;
@@ -31,19 +33,28 @@ public static class AutomationEnvironment
         if (!IsAdministrator) throw new UnauthorizedAccessException("Run DeployR Companion as administrator to manage local scheduled tasks.");
     }
 
-    public static void SecureDirectory(string path)
+    public static void SecureDirectory(string path, bool readableByUsers = false)
     {
         AutomationStore.EnsureNoLinks(Path.GetDirectoryName(path)!);
         if (Directory.Exists(path)) RequireRestrictedAccess(new DirectoryInfo(path));
         Directory.CreateDirectory(path);
         AutomationStore.EnsureNoLinks(path);
+        new DirectoryInfo(path).SetAccessControl(DirectoryPermissions(readableByUsers));
+    }
+
+    private static DirectorySecurity DirectoryPermissions(bool readableByUsers)
+    {
         var security = new DirectorySecurity();
         security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         foreach (var sid in new[] { WellKnownSidType.LocalSystemSid, WellKnownSidType.BuiltinAdministratorsSid })
             security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid, null), FileSystemRights.FullControl,
                 InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        if (readableByUsers)
+            security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
+                FileSystemRights.ReadAndExecute, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None, AccessControlType.Allow));
         security.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
-        new DirectoryInfo(path).SetAccessControl(security);
+        return security;
     }
 
     public static void RequireTrustedPath(string path)
@@ -64,7 +75,10 @@ public static class AutomationEnvironment
 
     public static void RequireSecureData()
     {
+        if (Directory.Exists(LegacyDataRoot))
+            throw new InvalidOperationException($"Legacy automation data exists at {LegacyDataRoot}. An administrator must migrate it to {DataRoot}; this version does not perform legacy migration.");
         if (!Directory.Exists(DataRoot)) return;
+        RequireSafeDataParent(Path.GetDirectoryName(DataRoot)!);
         AutomationStore.EnsureNoLinks(DataRoot);
         RequireRestrictedAccess(new DirectoryInfo(DataRoot));
         var jobs = Path.Combine(DataRoot, "Jobs");
@@ -89,6 +103,21 @@ public static class AutomationEnvironment
                 !TrustedSids.Contains(rule.IdentityReference.Value) &&
                 (rule.FileSystemRights & (FileSystemRights.Write | FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles |
                     FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership)) != 0)
-                throw new UnauthorizedAccessException($"Automation code/data is writable by an untrusted principal: {item.FullName}");
+                throw new UnauthorizedAccessException($"Automation code/data has write access for {rule.IdentityReference.Value}: {item.FullName}. Read access is allowed. An administrator must remove untrusted write access before automation can run.");
+    }
+
+    private static void RequireSafeDataParent(string path)
+    {
+        var acl = new DirectoryInfo(path).GetAccessControl();
+        var owner = acl.GetOwner(typeof(SecurityIdentifier));
+        if (owner is null || !TrustedSids.Contains(owner.Value))
+            throw new UnauthorizedAccessException($"The Companion data root must be owned by Administrators or SYSTEM: {path}");
+        foreach (FileSystemAccessRule rule in acl.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+            if (rule.AccessControlType == AccessControlType.Allow &&
+                (rule.PropagationFlags & PropagationFlags.InheritOnly) == 0 &&
+                !TrustedSids.Contains(rule.IdentityReference.Value) &&
+                (rule.FileSystemRights & (FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles |
+                    FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership)) != 0)
+                throw new UnauthorizedAccessException($"The Companion data root allows non-administrators to replace protected automation data: {path}");
     }
 }

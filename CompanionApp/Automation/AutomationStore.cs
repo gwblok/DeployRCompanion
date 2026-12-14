@@ -27,9 +27,23 @@ public sealed class AutomationStore(string root)
 
     public void SaveJob(AutomationJob job)
     {
+        ValidateJobName(job);
+        InvalidateVerification(job);
+    }
+
+    internal void InvalidateVerification(AutomationJob job)
+    {
         job.Validate();
         job.Revision = Guid.NewGuid().ToString("N");
         Write(JobPath(job.Id), job);
+    }
+
+    public void ValidateJobName(AutomationJob job)
+    {
+        job.ValidateTaskName();
+        if (LoadJobs().Any(existing => existing.Id != job.Id &&
+            string.Equals(existing.Name, job.Name, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException($"Another job is already named '{job.Name}'. Choose a unique job name.");
     }
 
     public void SaveRun(AutomationRun run) => Write(Path.Combine(RunDirectory(run), "report.json"), run);

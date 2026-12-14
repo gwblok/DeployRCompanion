@@ -25,6 +25,8 @@
     2026-12-12 - Version builds and archive them in per-release folders.
     2026-12-13 - Publish Companion-branded executables, worker scripts, migration tool, and releases.
     2026-12-14 - Bundle the headless DeployRMarket runner for server-local scheduled updates.
+    2026-12-14 - Require the product-update helper in the portable UI and runner payloads.
+    2026-12-14 - Bundle the StifleR client content helper with both worker payloads.
 #>
 
 [CmdletBinding()]
@@ -60,7 +62,7 @@ if ($LASTEXITCODE -ne 0 -or -not ($sdks -match '^10\.')) { throw 'Install a .NET
 if ($LASTEXITCODE -ne 0) { throw 'The WinUI publish failed. Review the build output above.' }
 & $DotNetPath publish (Join-Path $PSScriptRoot 'AutomationRunner\DeployRMarket.Runner.csproj') -c Release "-p:Version=$buildVersion" -r win-x64 --self-contained true -o (Join-Path $OutputDirectory 'Runner') --nologo
 if ($LASTEXITCODE -ne 0) { throw 'The automation runner publish failed. Review the build output above.' }
-foreach ($file in @('DeployRCompanion.exe', 'DeployRCompanion.pri', 'Worker\CompanionWorker.ps1', 'Worker\CompanionClient.ps1', 'Migrate-CompanionData.ps1', 'Runner\DeployRMarket.Runner.exe', 'Runner\Worker\CompanionWorker.ps1')) {
+foreach ($file in @('DeployRCompanion.exe', 'DeployRCompanion.pri', 'Worker\CompanionWorker.ps1', 'Worker\CompanionClient.ps1', 'Worker\CompanionProductUpdates.ps1', 'Worker\CompanionStifleRClient.ps1', 'Migrate-CompanionData.ps1', 'Runner\DeployRMarket.Runner.exe', 'Runner\Worker\CompanionWorker.ps1', 'Runner\Worker\CompanionProductUpdates.ps1', 'Runner\Worker\CompanionStifleRClient.ps1')) {
     if (-not (Test-Path -LiteralPath (Join-Path $OutputDirectory $file) -PathType Leaf)) { throw "Publish is missing '$file'." }
 }
 

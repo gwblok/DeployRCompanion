@@ -9,6 +9,9 @@ public sealed class AutomationBackend : IAutomationBackend
     private readonly DeployRRegistryConnection connection;
     private readonly Action<string> log;
     private readonly bool requireSystem;
+    private readonly string sourceRepo;
+    private readonly bool createNewVersion;
+    private readonly string versionStatus;
     private bool reset = true;
 
     public AutomationBackend(AutomationJob job, string runDirectory, Action<string> log, bool requireSystem = true)
@@ -21,6 +24,9 @@ public sealed class AutomationBackend : IAutomationBackend
             AutomationEnvironment.RequireTrustedPath(file);
         this.log = text => log(text.Replace(connection.Passcode, "[redacted]", StringComparison.Ordinal));
         this.requireSystem = requireSystem;
+        sourceRepo = job.SourceRepo;
+        createNewVersion = job.VersionMode == "Append";
+        versionStatus = job.VersionStatus;
         worker = new WorkerSession(Path.Combine(Path.GetDirectoryName(job.RunnerPath)!, "Worker", "CompanionWorker.ps1"), runDirectory,
             containProcessTree: true);
     }
@@ -58,7 +64,8 @@ public sealed class AutomationBackend : IAutomationBackend
             new ApplicationSettings { Architecture = app.Architecture, Language = app.Language }, token);
 
     public Task<PreparedApplication> PrepareAsync(AutomationApplication app, ApplicationRelease release, string root, CancellationToken token) =>
-        ApplicationPackage.PrepareAsync(ApplicationPackage.Catalog.Single(item => item.Id == app.AppId), release, root, new InlineProgress(log), token,
+        ApplicationPackage.PrepareAsync(ApplicationPackage.Catalog.Single(item => item.Id == app.AppId), release,
+            ContentStorage.Resolve(sourceRepo, true, "Applications", Path.Combine(root, "Applications"), log), new InlineProgress(log), token,
             AutomationEnvironment.PowerShellPath);
 
     public async Task<AutomationUpload> UploadAsync(AutomationApplication app, ApplicationRelease release, PreparedApplication package, CancellationToken token)
@@ -66,11 +73,15 @@ public sealed class AutomationBackend : IAutomationBackend
         var result = await RunAsync("ApplicationUpload", new
         {
             server = connection.Server, modulePath = AutomationEnvironment.ModulePath, name = app.Name, existingId = app.ContentId,
-            scheduled = true, architecture = app.Architecture, language = app.Language, createNewVersion = true,
+            scheduled = true, architecture = app.Architecture, language = app.Language, createNewVersion, versionStatus,
             contentFolder = package.Folder, installerFile = package.InstallerFile,
             installationCommand = package.InstallationCommand, applicationVersion = release.Version
         }, token);
-        return new AutomationUpload(result["skipped"]?.GetValue<bool>() == true, result["version"]?.GetValue<int>());
+        var skipped = result["skipped"]?.GetValue<bool>() == true;
+        var status = result["status"]?.GetValue<string>();
+        if (!skipped && status != versionStatus)
+            throw new InvalidDataException("The upload did not confirm the requested content version status.");
+        return new AutomationUpload(skipped, result["version"]?.GetValue<int>(), status ?? versionStatus);
     }
 
     private async Task<JsonObject> RunAsync(string action, object request, CancellationToken token)

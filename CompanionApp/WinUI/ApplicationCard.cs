@@ -18,6 +18,7 @@ public sealed class ApplicationCard
     private readonly ComboBox language;
     private readonly TextBox itemTags;
     private readonly TextBox versionTags;
+    private readonly TextBlock automationTags = new() { TextWrapping = TextWrapping.Wrap };
     private readonly CheckBox newVersion;
     private bool applyingServerTags;
     private string tagsServer;
@@ -66,20 +67,23 @@ public sealed class ApplicationCard
         AutomationProperties.SetAutomationId(language, $"ApplicationLanguage_{definition.Id}");
         AutomationProperties.SetAutomationId(itemTags, $"ApplicationItemTags_{definition.Id}");
         AutomationProperties.SetAutomationId(versionTags, $"ApplicationVersionTags_{definition.Id}");
+        AutomationProperties.SetAutomationId(automationTags, $"ApplicationAutomationTags_{definition.Id}");
         AutomationProperties.SetAutomationId(newVersion, $"ApplicationNewVersion_{definition.Id}");
         AutomationProperties.SetAutomationId(Build, $"ApplicationBuild_{definition.Id}");
         var content = new StackPanel { Spacing = 12, Padding = new Thickness(12) };
-        foreach (var control in new UIElement[] { architecture, language, itemTags, versionTags, newVersion,
+        foreach (var control in new UIElement[] { architecture, language, itemTags, versionTags, automationTags, newVersion,
             new TextBlock { Text = $"Installation command: {ApplicationPackage.InstallCommand(definition, definition.Id is "firefox" or "thunderbird" or "7zip" or "jiffshot" or "paintdotnet" ? "installer.msi" : "installer.exe")}",
                 TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
-            new TextBlock { Text = "Current item tags and version 1 tags load from DeployR (latest uploaded version if version 1 is absent). On upload, each list replaces the user tags on its item or version. Windows and the selected architecture are always added.",
+            new TextBlock { Text = "Current item tags and version 1 tags load from DeployR (latest uploaded version if version 1 is absent). On upload, each list replaces the user tags on its item or version. Viewing or editing these lists does not change existing server versions.",
                 TextWrapping = TextWrapping.Wrap }, Build })
             content.Children.Add(control);
         View.Content = content;
-        architecture.SelectionChanged += (_, _) => SettingsChanged?.Invoke(this, true);
-        language.SelectionChanged += (_, _) => SettingsChanged?.Invoke(this, true);
+        UpdateRequiredVersionTags();
+        architecture.SelectionChanged += (_, _) => { UpdateRequiredVersionTags(); SettingsChanged?.Invoke(this, true); };
+        language.SelectionChanged += (_, _) => { UpdateRequiredVersionTags(); SettingsChanged?.Invoke(this, true); };
         itemTags.TextChanged += (_, _) => { if (!applyingServerTags) SettingsChanged?.Invoke(this, false); };
         versionTags.TextChanged += (_, _) => { if (!applyingServerTags) SettingsChanged?.Invoke(this, false); };
+        versionTags.LostFocus += (_, _) => UpdateRequiredVersionTags();
         foreach (var checkbox in new[] { Selected, newVersion })
         {
             checkbox.Checked += (_, _) => SettingsChanged?.Invoke(this, false);
@@ -103,6 +107,7 @@ public sealed class ApplicationCard
         {
             itemTags.Text = string.Join(", ", itemValues);
             versionTags.Text = string.Join(", ", versionValues);
+            UpdateRequiredVersionTags();
         }
         finally
         {
@@ -117,12 +122,35 @@ public sealed class ApplicationCard
     private static string[] MergeTags(string localTags, IEnumerable<string> serverTags) =>
         serverTags.Concat(ApplicationPackage.SplitTags(localTags)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
-    public ApplicationSettings Capture() => new()
+    private void UpdateRequiredVersionTags()
     {
-        Architecture = (string)architecture.SelectedItem,
-        Language = language.SelectedItem as string ?? "en-US",
-        ItemTags = itemTags.Text, VersionTags = versionTags.Text,
-        TagsServer = tagsServer, TagsContentItemId = tagsContentItemId, TagsInitialized = tagsInitialized,
-        Selected = Selected.IsChecked == true, CreateNewVersion = newVersion.IsChecked == true
-    };
+        var required = new List<string> { (string)architecture.SelectedItem };
+        if (Definition.Localized) required.Add($"Language:{language.SelectedItem}");
+        var custom = ApplicationPackage.SplitTags(versionTags.Text).Where(tag =>
+            !string.Equals(tag, "Windows", StringComparison.OrdinalIgnoreCase) &&
+            !new[] { "x64", "x86", "arm64" }.Contains(tag, StringComparer.OrdinalIgnoreCase) &&
+            !tag.StartsWith("Language:", StringComparison.OrdinalIgnoreCase));
+        var wasApplying = applyingServerTags;
+        applyingServerTags = true;
+        try
+        {
+            versionTags.Text = string.Join(", ", custom.Concat(new[] { "Windows" }).Concat(required));
+            automationTags.Text = $"Automation (Scheduled Tasks) auto-updates require these version tags: {string.Join(", ", required)}. " +
+                "They are added automatically; Windows is also included. Changing architecture/language replaces the managed tags.";
+        }
+        finally { applyingServerTags = wasApplying; }
+    }
+
+    public ApplicationSettings Capture()
+    {
+        UpdateRequiredVersionTags();
+        return new()
+        {
+            Architecture = (string)architecture.SelectedItem,
+            Language = language.SelectedItem as string ?? "en-US",
+            ItemTags = itemTags.Text, VersionTags = versionTags.Text,
+            TagsServer = tagsServer, TagsContentItemId = tagsContentItemId, TagsInitialized = tagsInitialized,
+            Selected = Selected.IsChecked == true, CreateNewVersion = newVersion.IsChecked == true
+        };
+    }
 }

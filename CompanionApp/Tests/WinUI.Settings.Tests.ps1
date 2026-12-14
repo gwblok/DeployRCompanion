@@ -17,13 +17,20 @@
 .PARAMETER PersistenceOnly
     Verify explicit Settings saves, server profiles, persistent Office profiles, and session-only app/step selections.
 .PARAMETER ScheduledTasksOnly
-    Verify Scheduled Tasks navigation and its server/elevation gate without creating or changing tasks.
+    Verify task list/details/editor navigation, draft isolation, and discard prompts without saving or changing tasks.
+.PARAMETER ScreenshotDirectory
+    Optional absolute folder for native task workflow screenshots or the light/dark StifleR page during NavigationOnly.
+.PARAMETER NavigationOnly
+    Verify fixed category headings, coming-soon pages, and startup/disconnect navigation against the mock server.
+.PARAMETER ApplicationTagsOnly
+    Verify visible automation-required version tags, selector changes, and server-tag refresh behavior.
 .EXAMPLE
     pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1
 .NOTES
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-14 - Verify explicit StifleR config saves, server-isolated drafts, and restoring ProgramData copies after restart.
     2026-12-11 - Verify the native WinUI app and existing worker operate together.
     2026-12-11 - Verify connection-gated server navigation and boot-image content references.
     2026-12-11 - Verify selected content-item details show item and version tags.
@@ -47,6 +54,23 @@
     2026-12-14 - Verify URL field copy shortcuts and connection URL pre-filling.
     2026-12-14 - Verify explicit-only Settings persistence and reset application/step selections on restart.
     2026-12-14 - Verify the Scheduled Tasks page and local-server management gate without modifying Task Scheduler.
+    2026-12-14 - Verify Scheduled Tasks sits under Automation below the server navigation.
+    2026-12-14 - Verify fixed categories, planned feature pages, and navigation around nonselectable headers.
+    2026-12-14 - Verify per-server SourceRepo persistence and server-local product update gating.
+    2026-12-14 - Verify application automation tags follow architecture/language while preserving editable custom tags.
+    2026-12-14 - Verify shared-data recovery remains available when automation management is blocked and can be cancelled.
+    2026-12-14 - Verify the bundled official StifleR SVG loads on its application page.
+    2026-12-14 - Verify the executable and running window use the supplied Companion artwork.
+    2026-12-14 - Verify Home startup, connection-aware quick actions, update availability gating, and Home after disconnect.
+    2026-12-14 - Verify Scripts follows Scheduled Tasks under Automation rather than Content Creation.
+    2026-12-14 - Verify Home distinguishes draft SourceRepo preferences from ProgramData and loads a singleton server tag.
+    2026-12-14 - Verify Home FQDN labeling, decoded transparent light/dark logos, and honest remote-service diagnostics.
+    2026-12-14 - Verify the full sidebar brand, including its final R, fits inside the navigation pane in both themes.
+    2026-12-14 - Verify scheduled version handling defaults to Append, resets for new jobs, and removes preparation controls.
+    2026-12-14 - Verify uploaded version status defaults to In Development, allows Active, and resets for new jobs.
+    2026-12-14 - Verify separate saved-task/details/editor views, explicit editing, cancel/navigation/close guards, and refresh-safe drafts without changing saved tasks.
+    2026-12-14 - Verify the StifleR navigation icon decodes a contrasting monochrome asset in both themes.
+    2026-12-14 - Verify the StifleR client editor, settings file/paste validation, remote publishing gate, and light/dark layout.
 #>
 
 [CmdletBinding()]
@@ -54,11 +78,31 @@ param(
     [string]$ExePath = (Join-Path (Split-Path $PSScriptRoot) 'WinUI\artifacts\win-x64\DeployRCompanion.exe'),
     [switch]$ServerProfilesOnly,
     [switch]$PersistenceOnly,
-    [switch]$ScheduledTasksOnly
+    [switch]$ScheduledTasksOnly,
+    [switch]$NavigationOnly,
+    [switch]$ApplicationTagsOnly,
+    [string]$ScreenshotDirectory
 )
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
+if ($ScreenshotDirectory) {
+    if (-not [IO.Path]::IsPathFullyQualified($ScreenshotDirectory)) { throw 'ScreenshotDirectory must be an absolute path.' }
+    [void][IO.Directory]::CreateDirectory($ScreenshotDirectory)
+    Add-Type -AssemblyName System.Drawing
+    Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+[StructLayout(LayoutKind.Sequential)]
+public struct TaskPreviewBounds { public int Left, Top, Right, Bottom; }
+public static class TaskPreviewWindow {
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(
+        IntPtr window, int attribute, out TaskPreviewBounds bounds, int size);
+}
+'@
+}
 if (-not (Test-Path -LiteralPath $ExePath -PathType Leaf)) { throw 'Publish the WinUI app before running its UI tests.' }
 $root = Join-Path ([IO.Path]::GetTempPath()) "DeployRCompanionWinUITests-$([guid]::NewGuid().ToString('N'))"
 $data = Join-Path $root 'DeployRCompanion'
@@ -75,6 +119,29 @@ function Find-Control {
     $propertyId = if ($Property -eq 'Id') { [Windows.Automation.AutomationElement]::AutomationIdProperty } else { [Windows.Automation.AutomationElement]::NameProperty }
     $condition = [Windows.Automation.PropertyCondition]::new($propertyId, $Value)
     return $Parent.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
+function Save-TaskScreenshot {
+    param($Window, [string]$Name)
+    if (-not $ScreenshotDirectory) { return }
+    $handle = [IntPtr]$Window.Current.NativeWindowHandle
+    [void][TaskPreviewWindow]::SetForegroundWindow($handle)
+    for ($i = 0; $i -lt 50 -and [TaskPreviewWindow]::GetForegroundWindow() -ne $handle; $i++) {
+        Start-Sleep -Milliseconds 100
+    }
+    Start-Sleep -Milliseconds 300
+    if ([TaskPreviewWindow]::GetForegroundWindow() -ne $handle) { throw 'The preview window is not foreground; no screenshot was taken.' }
+    $bounds = [TaskPreviewBounds]::new()
+    $result = [TaskPreviewWindow]::DwmGetWindowAttribute($handle, 9, [ref]$bounds, [Runtime.InteropServices.Marshal]::SizeOf($bounds))
+    if ($result -ne 0) { throw "Could not read the visible window frame for the screenshot: $result." }
+    $bitmap = [Drawing.Bitmap]::new(($bounds.Right - $bounds.Left), ($bounds.Bottom - $bounds.Top))
+    try {
+        $graphics = [Drawing.Graphics]::FromImage($bitmap)
+        try {
+            $graphics.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $bitmap.Size)
+        } finally { $graphics.Dispose() }
+        $bitmap.Save((Join-Path $ScreenshotDirectory "$Name.png"), [Drawing.Imaging.ImageFormat]::Png)
+    } finally { $bitmap.Dispose() }
 }
 
 function Invoke-Control {
@@ -103,6 +170,16 @@ function Wait-Text {
     throw "Control '$Id' did not match '$Pattern'. Last text: $text"
 }
 
+function Wait-HiddenControl {
+    param($Window, [string]$Id)
+    for ($i = 0; $i -lt 100; $i++) {
+        $control = Find-Control $Window 'Id' $Id
+        if ($null -eq $control -or $control.Current.IsOffscreen) { return }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "Control '$Id' remained visible."
+}
+
 function Invoke-DialogAction {
     param($Window, [string]$Title, [string]$Button)
     for ($i = 0; $i -lt 100; $i++) {
@@ -125,10 +202,14 @@ function Set-Field {
     param($Window, [string]$Id, [string]$Value)
     Wait-Text $Window $Id '*'
     $control = Find-Control $Window 'Id' $Id
-    for ($i = 0; $i -lt 100 -and -not $control.Current.IsEnabled; $i++) { Start-Sleep -Milliseconds 100 }
-    if (-not $control.Current.IsEnabled) { throw "Field '$Id' did not become available." }
     $scrollItem = $null
     if ($control.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scrollItem)) { $scrollItem.ScrollIntoView() }
+    for ($i = 0; $i -lt 100; $i++) {
+        $control = Find-Control $Window 'Id' $Id
+        if ($null -ne $control -and $control.Current.IsEnabled) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($null -eq $control -or -not $control.Current.IsEnabled) { throw "Field '$Id' did not become available." }
     $control.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Value)
     Wait-Text $Window $Id $Value
 }
@@ -142,8 +223,25 @@ function Select-Navigation {
         Start-Sleep -Milliseconds 100
     }
     if ($null -eq $control -or -not $control.Current.IsEnabled) { throw "Navigation '$Value' did not become available." }
+    $scrollItem = $null
+    if ($control.Current.IsOffscreen -and
+        $control.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scrollItem)) {
+        $scrollItem.ScrollIntoView()
+    }
     $control.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
     if ($Property -eq 'Name' -and $Value -eq 'Settings') { Wait-Text $Window 'ServerBox' '*' }
+}
+
+function Assert-NavigationOrder {
+    param($Window, [string[]]$Names)
+    $conditions = [Windows.Automation.Condition[]]@($Names | ForEach-Object {
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $_)
+    })
+    $elements = $Window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.OrCondition]::new($conditions))
+    $actualNames = @($elements | ForEach-Object { $_.Current.Name })
+    if (($actualNames -join '|') -ne ($Names -join '|')) {
+        throw "Expected navigation order '$($Names -join ', ')'; found '$($actualNames -join ', ')'."
+    }
 }
 
 function Toggle-Checkbox {
@@ -199,6 +297,66 @@ function Select-ComboValue {
     try { (Find-Control $Window 'Name' $Value).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() }
     catch { throw "Could not select '$Value' in '$Id': $($_.Exception.Message)" }
     if ($combo.Current.IsEnabled) { $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse() }
+}
+
+function Wait-ComboSelection {
+    param($Window, [string]$Id, [string]$Expected)
+    $actual = ''
+    for ($i = 0; $i -lt 100; $i++) {
+        $combo = Find-Control $Window 'Id' $Id
+        if ($null -ne $combo) {
+            $selected = $combo.GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
+            $actual = if ($selected.Count -eq 1) { $selected[0].Current.Name } else { '' }
+            if ($actual -eq $Expected) { return }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "Combo '$Id' did not select '$Expected'. Last selection: '$actual'."
+}
+
+function Test-ApplicationTags {
+    param($Window, [string]$Root)
+    Open-Applications $Window
+    (Find-Control $Window 'Id' 'Application_vscode').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Wait-Text $Window 'ApplicationVersionTags_vscode' 'Windows, x64'
+    Wait-Text $Window 'ApplicationAutomationTags_vscode' '*Scheduled Tasks*version tags: x64.*'
+    Set-Field $Window 'ApplicationVersionTags_vscode' 'Pilot, X64, Windows, x64'
+    Select-ComboValue $Window 'ApplicationArchitecture_vscode' 'arm64'
+    Wait-Text $Window 'ApplicationVersionTags_vscode' 'Pilot, Windows, arm64'
+    if ((Find-Control $Window 'Id' 'ApplicationAutomationTags_vscode').Current.Name -like '*Language:*') {
+        throw 'Nonlocalized applications must not require a language tag.'
+    }
+
+    @{
+        id = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; name = 'Firefox'
+        contentItemType = 'Folder'; contentItemPurpose = 'Application'; lastModifiedDate = 1797210152
+        tags = @('Existing item')
+    } | ConvertTo-Json | Set-Content (Join-Path $Root 'server-content-item.json')
+    @(@{ versionNo = 1; contentSize = 1234; description = 'Application version: 1.0'
+        tags = @('Existing version', 'x86', 'Language:de') }) |
+        ConvertTo-Json -AsArray | Set-Content (Join-Path $Root 'server-content-versions.json')
+    Invoke-Control $Window 'Id' 'ConnectButton'
+    Wait-Text $Window 'ConnectionText' 'Connected to https://example.test:7281*'
+    Open-Applications $Window
+    (Find-Control $Window 'Id' 'Application_firefox').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Wait-Text $Window 'ApplicationItemTags_firefox' 'Existing item'
+    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Existing version, Windows, x64, Language:en-US'
+    Select-ComboValue $Window 'ApplicationArchitecture_firefox' 'x86'
+    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Existing version, Windows, x86, Language:en-US'
+    Select-ComboValue $Window 'ApplicationLanguage_firefox' 'de'
+    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Existing version, Windows, x86, Language:de'
+    Wait-Text $Window 'ApplicationAutomationTags_firefox' '*version tags: x86, Language:de.*'
+    (Find-Control $Window 'Id' 'ApplicationVersionTags_firefox').SetFocus()
+    Set-Field $Window 'ApplicationVersionTags_firefox' ''
+    (Find-Control $Window 'Id' 'ApplicationItemTags_firefox').SetFocus()
+    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Windows, x86, Language:de'
+    Invoke-Control $Window 'Id' 'ApplicationsRefresh'
+    Open-Applications $Window
+    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Windows, x86, Language:de'
+    Wait-Text $Window 'ApplicationVersionTags_vscode' 'Pilot, Windows, arm64'
+    if (Test-Path (Join-Path $Root 'writes.log')) { throw 'Editing application tags wrote to the server.' }
+    Close-Window $Window
+    Write-Host 'PASS: Application version tags follow architecture/language, preserve custom edits across refresh, and explain scheduled auto-update requirements'
 }
 
 function Start-Window {
@@ -273,16 +431,19 @@ function Test-ServerProfiles {
     Invoke-Control $Window 'Id' 'ConnectButton'
     Wait-Text $Window 'ConnectionText' 'Connected to https://example.test:7281*'
     Set-Field $Window 'ServerProfileNameBox' 'Original server'
+    Set-Field $Window 'SourceRepoBox' (Join-Path $root 'original-server-repo')
     Invoke-Control $Window 'Id' 'SaveButton'
     $savedBeforeAdd = Get-Content -LiteralPath $settingsFile -Raw
     Invoke-Control $Window 'Id' 'AddServerButton'
     Wait-Text $Window 'ServerBox' 'https://'
     Wait-Text $Window 'DashboardBox' 'https://'
+    Wait-Text $Window 'SourceRepoBox' ''
     Wait-Text $Window 'ConnectionText' 'Not connected*'
     if ((Get-Content -LiteralPath $settingsFile -Raw) -ne $savedBeforeAdd) {
         throw 'Adding a server profile implicitly saved settings.'
     }
     Set-Field $Window 'ServerProfileNameBox' 'Second server'
+    Set-Field $Window 'SourceRepoBox' (Join-Path $root 'second-server-repo')
     Set-Field $Window 'ServerBox' 'https://second.example.test:7281'
     Wait-Text $Window 'DashboardBox' 'https://second.example.test:9000/Dashboard'
     Set-Field $Window 'ServerBox' 'https://renamed.example.test:7443'
@@ -298,6 +459,7 @@ function Test-ServerProfiles {
     Invoke-Control $Window 'Id' 'SaveButton'
     Select-ComboValue $Window 'ServerProfilePicker' 'Original server'
     Wait-Text $Window 'ServerBox' 'https://example.test:7281'
+    Wait-Text $Window 'SourceRepoBox' (Join-Path $root 'original-server-repo')
     Wait-Text $Window 'ConnectionText' 'Not connected*'
     Close-Window $Window
     $Window = Start-Window
@@ -306,6 +468,7 @@ function Test-ServerProfiles {
     Wait-Text $Window 'ServerProfileNameBox' 'Second server'
     Wait-Text $Window 'ServerBox' 'https://second.example.test:7281'
     Wait-Text $Window 'DashboardBox' 'https://second.example.test:9000'
+    Wait-Text $Window 'SourceRepoBox' (Join-Path $root 'second-server-repo')
     Invoke-Control $Window 'Id' 'RemoveServerButton'
     Invoke-DialogAction $Window 'Remove server profile?' 'Remove'
     Wait-Text $Window 'ServerProfileNameBox' 'Original server'
@@ -320,7 +483,7 @@ function Test-Persistence {
     $savedBeforeConnect = Get-Content -LiteralPath $settingsFile -Raw
     Select-Navigation $Window 'Name' 'Settings'
     Set-Field $Window 'ServerProfileNameBox' 'Unsaved name'
-    Set-Field $Window 'DownloadBox' (Join-Path $root 'unsaved-downloads')
+    Set-Field $Window 'SourceRepoBox' (Join-Path $root 'unsaved-source-repo')
     Select-ComboValue $Window 'ThemeBox' 'Light'
     Toggle-Checkbox $Window 'SavePasscodeBox'
     Invoke-Control $Window 'Id' 'ConnectButton'
@@ -364,11 +527,12 @@ function Test-Persistence {
 
     $Window = Start-Window
     Wait-Text $Window 'VersionText' '*Module: 9.8.7*'
+    Select-Navigation $Window 'Id' 'StepsNav'
     Wait-Text $Window 'SearchBox' ''
     Wait-Text $Window 'SelectionText' 'No steps selected'
     Select-Navigation $Window 'Name' 'Settings'
     Wait-Text $Window 'ServerProfileNameBox' 'https://example.test:7281'
-    Wait-Text $Window 'DownloadBox' (Join-Path $root 'downloads')
+    Wait-Text $Window 'SourceRepoBox' ''
     Select-Navigation $Window 'Id' 'OfficeNav'
     foreach ($profile in $officeProfiles) {
         Select-ComboValue $Window 'OfficeProfile' $profile
@@ -394,15 +558,15 @@ function Test-Persistence {
     Toggle-Checkbox $Window 'ApplicationSelect_firefox'
     Select-Navigation $Window 'Name' 'Settings'
     Set-Field $Window 'ServerProfileNameBox' 'Explicitly saved'
-    Set-Field $Window 'DownloadBox' (Join-Path $root 'saved-downloads')
+    Set-Field $Window 'SourceRepoBox' (Join-Path $root 'saved-source-repo')
     Invoke-Control $Window 'Id' 'SaveButton'
-    Set-Field $Window 'DownloadBox' 'invalid-unsaved-path'
+    Set-Field $Window 'SourceRepoBox' 'invalid-unsaved-path'
     Close-Window $Window
     $Window = Start-Window
     Wait-Text $Window 'VersionText' '*Module: 9.8.7*'
     Select-Navigation $Window 'Name' 'Settings'
     Wait-Text $Window 'ServerProfileNameBox' 'Explicitly saved'
-    Wait-Text $Window 'DownloadBox' (Join-Path $root 'saved-downloads')
+    Wait-Text $Window 'SourceRepoBox' (Join-Path $root 'saved-source-repo')
     Open-Applications $Window
     if ((Find-Control $Window 'Id' 'ApplicationSelect_firefox').GetCurrentPattern(
             [Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) {
@@ -426,6 +590,7 @@ try {
 $script:authenticated = $false
 function Connect-DeployR {
     [CmdletBinding()] param($Url, $Passcode)
+    if (Test-Path (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'connection-rejected')) { throw 'Fixture authentication rejected.' }
     if ($Url -eq 'https://waiting.test:7281') {
         'waiting' | Set-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'waiting')
         Start-Sleep -Seconds 120
@@ -518,20 +683,402 @@ function Set-DeployRMetadata {
 
     $window = Start-Window
     Wait-Text $window 'VersionText' '*Client:*Module: 9.8.7*'
+    if ($NavigationOnly) {
+        Add-Type -AssemblyName System.Drawing
+        Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class CompanionWindowIcon {
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    public static extern IntPtr GetIcon(IntPtr window, uint message, IntPtr kind, IntPtr parameter);
+}
+'@
+        $icons = [Collections.Generic.List[Drawing.Icon]]::new()
+        try {
+            $icons.Add([Drawing.Icon]::ExtractAssociatedIcon($ExePath))
+            foreach ($kind in @(0, 1)) {
+                $handle = [CompanionWindowIcon]::GetIcon($window.Current.NativeWindowHandle, 0x7F, $kind, 0)
+                if ($handle -eq [IntPtr]::Zero) { throw "The running window has no icon for size kind $kind." }
+                $icons.Add([Drawing.Icon]::FromHandle($handle))
+            }
+            foreach ($icon in $icons) {
+                $expected = [Drawing.Icon]::new((Join-Path (Split-Path $ExePath) 'Assets\DeployRCompanion.ico'), $icon.Size)
+                $expectedBitmap = $null
+                $actualBitmap = $null
+                try {
+                    $expectedBitmap = $expected.ToBitmap()
+                    $actualBitmap = $icon.ToBitmap()
+                    for ($y = 0; $y -lt $icon.Height; $y++) {
+                        for ($x = 0; $x -lt $icon.Width; $x++) {
+                            if ($actualBitmap.GetPixel($x, $y).ToArgb() -ne $expectedBitmap.GetPixel($x, $y).ToArgb()) {
+                                throw 'The executable or running window icon does not match the supplied Companion artwork.'
+                            }
+                        }
+                    }
+                } finally {
+                    if ($null -ne $actualBitmap) { $actualBitmap.Dispose() }
+                    if ($null -ne $expectedBitmap) { $expectedBitmap.Dispose() }
+                    $expected.Dispose()
+                }
+            }
+        } finally {
+            foreach ($icon in $icons) { $icon.Dispose() }
+        }
+        Wait-Text $window 'PageTitle' 'Home'
+        Wait-Text $window 'HomeServerName' 'example.test'
+        Wait-Text $window 'HomeServerUrl' 'https://example.test:7281'
+        Wait-Text $window 'HomeServerLocation' 'Remote connection'
+        Wait-Text $window 'HomeUpdatesSummary' '*Remote update checks are not supported.*'
+        Wait-Text $window 'HomeAutomationSummary' '*directly on the selected DeployR server*'
+        Wait-Text $window 'HomeAttention' '*Connect to your selected server*'
+        foreach ($id in @('HomeReviewUpdates', 'HomeAutomationOpen', 'HomeContent')) {
+            if ((Find-Control $window 'Id' $id).Current.IsEnabled) { throw "Unavailable Home action '$id' was enabled." }
+        }
+        Invoke-Control $window 'Id' 'HomeSettings'
+        Wait-Text $window 'PageTitle' 'Settings'
+        foreach ($theme in @('Light', 'Dark')) {
+            Select-ComboValue $window 'ThemeBox' $theme
+            $stifleRAsset = "StifleR.$theme.svg"
+            for ($i=0; $i -lt 100; $i++) {
+                $navigationItem = Find-Control $window 'Id' 'StifleRApplicationNav'
+                $scrollItem = $null
+                if ($null -ne $navigationItem -and $navigationItem.Current.IsOffscreen -and
+                    $navigationItem.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scrollItem)) {
+                    $scrollItem.ScrollIntoView()
+                }
+                if ($null -ne $navigationItem -and $navigationItem.Current.ItemStatus -like "*/$stifleRAsset") { break }
+                Start-Sleep -Milliseconds 100
+            }
+            if ($navigationItem.Current.ItemStatus -notlike "*/$stifleRAsset") {
+                throw "The StifleR navigation icon did not decode its $theme theme asset. Last loaded asset: '$($navigationItem.Current.ItemStatus)'."
+            }
+            $stifleRSvg = [xml](Get-Content -LiteralPath (Join-Path (Split-Path $ExePath) "Assets\$stifleRAsset") -Raw)
+            $expectedStroke = if ($theme -eq 'Dark') { '#FFFFFF' } else { '#000000' }
+            if ($stifleRSvg.svg.g.stroke -ne $expectedStroke -or $stifleRSvg.svg.g.fill -ne 'none') {
+                throw "The StifleR navigation icon does not have a transparent background and contrasting $theme foreground."
+            }
+            $assetName = if ($theme -eq 'Dark') { 'DeployRCompanion.Dark.png' } else { 'DeployRCompanion.png' }
+            foreach ($id in @('TitleBarLogo','NavigationLogo')) {
+                for ($i=0; $i -lt 100; $i++) {
+                    $logo = Find-Control $window 'Id' $id
+                    if ($null -ne $logo -and $logo.Current.ItemStatus -like "*/$assetName") { break }
+                    Start-Sleep -Milliseconds 100
+                }
+                if ($logo.Current.ItemStatus -notlike "*/$assetName") {
+                    throw "$id did not decode the $theme theme logo. Last loaded asset: '$($logo.Current.ItemStatus)'."
+                }
+            }
+            $bitmap = [Drawing.Bitmap]::new((Join-Path (Split-Path $ExePath) "Assets\$assetName"))
+            try {
+                foreach ($point in @(@(0,0), @(255,0), @(0,255), @(255,255))) {
+                    if ($bitmap.GetPixel($point[0],$point[1]).A -ne 0) { throw "The $theme logo background is not transparent." }
+                }
+                $opaque = 0
+                for ($y=0; $y -lt $bitmap.Height; $y++) {
+                    for ($x=0; $x -lt $bitmap.Width; $x++) {
+                        $pixel = $bitmap.GetPixel($x,$y)
+                        if ($pixel.A -gt 200) {
+                            $opaque++
+                            if (($theme -eq 'Dark' -and ($pixel.R -lt 240 -or $pixel.G -lt 240 -or $pixel.B -lt 240)) -or
+                                ($theme -eq 'Light' -and ($pixel.B -le $pixel.R -or $pixel.G -le $pixel.R))) {
+                                throw "The $theme logo does not have the required contrasting foreground."
+                            }
+                        }
+                    }
+                }
+                if ($opaque -lt 1000 -or $opaque -gt 50000) { throw "$theme logo foreground/background extraction is invalid." }
+            } finally { $bitmap.Dispose() }
+            $brand = Find-Control $window 'Name' 'DeployR'
+            $range = $brand.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.Clone()
+            [void]$range.MoveEndpointByUnit([Windows.Automation.Text.TextPatternRangeEndpoint]::Start,
+                [Windows.Automation.Text.TextUnit]::Character, 6)
+            if ($range.GetText(-1).Trim() -ne 'R') { throw 'The sidebar brand does not contain its final R.' }
+            $bounds = $range.GetBoundingRectangles()
+            $fontSize = [double]$range.GetAttributeValue([Windows.Automation.TextPattern]::FontSizeAttribute)
+            $paneRight = (Find-Control $window 'Id' 'HomeNav').Current.BoundingRectangle.Right
+            if ($bounds.Count -ne 1 -or $bounds[0].Width -lt ($fontSize * 0.5) -or $bounds[0].Right -gt ($paneRight + 1)) {
+                throw "The sidebar brand is clipped in $theme mode; final R bounds=[$($bounds -join ', ')], font size=$fontSize, pane right=$paneRight."
+            }
+            Select-Navigation $window 'Id' 'StifleRApplicationNav'
+            Wait-Text $window 'PageTitle' 'StifleR application'
+            Wait-Text $window 'StifleRAvailability' '*directly on the selected DeployR server*'
+            foreach ($id in @('StifleRRefresh', 'StifleRInspect', 'StifleRPrepare', 'StifleRPublish')) {
+                if ((Find-Control $window 'Id' $id).Current.IsEnabled) { throw "Remote StifleR action '$id' was enabled." }
+            }
+            Set-Field $window 'StifleRSettingsJson' '{}'
+            Wait-Text $window 'StifleRSettingsValidation' '*must contain a SettingsOptions object*'
+            if ((Find-Control $window 'Id' 'StifleRSaveConfig').Current.IsEnabled) { throw 'Saving an invalid StifleR config was enabled.' }
+            $settingsPath = Join-Path $root 'client-settings.2psImport'
+            $settingsJson = '{"SettingsOptions":{"StiflerServers":"[\u0022https://stifler.example.test:1414\u0022]","LogEventLevel":"Information"}}'
+            [IO.File]::WriteAllText($settingsPath, $settingsJson)
+            Set-Field $window 'StifleRSettingsPath' $settingsPath
+            Invoke-Control $window 'Id' 'StifleRLoad'
+            Wait-Text $window 'StifleRSettingsJson' '*stifler.example.test*'
+            Wait-Text $window 'StifleRSettingsValidation' 'Valid settings | 2 setting(s).*'
+            $beforeStifleRSave = Get-Content -LiteralPath $settingsFile -Raw
+            Invoke-Control $window 'Id' 'StifleRSaveConfig'
+            Wait-Text $window 'StifleRConfigStatus' 'Saved in ProgramData for this server.'
+            $savedConfigs = @(Get-ChildItem -LiteralPath (Join-Path $data 'StifleR\ClientSettings') -Filter '*.2psImport')
+            if ($savedConfigs.Count -ne 1 -or [IO.File]::ReadAllText($savedConfigs[0].FullName) -ne $settingsJson) {
+                throw 'Save config did not retain an independent copy of the loaded StifleR settings.'
+            }
+            $savedStifleRPath = $savedConfigs[0].FullName
+            Wait-Text $window 'StifleRSettingsPath' $savedStifleRPath
+            if ((Get-Content -LiteralPath $settingsFile -Raw) -ne $beforeStifleRSave) {
+                throw 'Save config persisted unrelated Settings drafts.'
+            }
+            Set-Field $window 'StifleRSettingsJson' '{"SettingsOptions":{"LogEventLevel":"Verbose"}}'
+            Wait-Text $window 'StifleRSettingsValidation' 'Valid settings | 1 setting(s).*'
+            Wait-Text $window 'StifleRPreparedSummary' '*Settings changed*'
+            Wait-Text $window 'StifleRConfigStatus' 'Unsaved changes.*'
+            Select-Navigation $window 'Name' 'Settings'
+            Select-Navigation $window 'Id' 'StifleRApplicationNav'
+            Wait-Text $window 'StifleRSettingsJson' '{"SettingsOptions":{"LogEventLevel":"Verbose"}}'
+            Wait-Text $window 'StifleRConfigStatus' 'Unsaved changes.*'
+            if ([IO.File]::ReadAllText($savedStifleRPath) -ne $settingsJson) { throw 'Editing or navigating silently saved a StifleR draft.' }
+            foreach ($id in @('StifleRSettingsJson', 'StifleRSaveConfig', 'StifleRVersionMode', 'StifleRVersionStatus', 'StifleRPrepare', 'StifleRPublish')) {
+                if ((Find-Control $window 'Id' $id).Current.IsOffscreen) { throw "Essential StifleR control '$id' is outside the initial viewport." }
+            }
+            Save-TaskScreenshot $window "stifler-client-$theme"
+            Select-Navigation $window 'Name' 'Settings'
+        }
+        $originalServerName = (Find-Control $window 'Id' 'ServerProfileNameBox').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+        Invoke-Control $window 'Name' 'Add server'
+        Set-Field $window 'ServerProfileNameBox' 'StifleR isolation fixture'
+        Set-Field $window 'ServerBox' 'https://other.example.test:7281'
+        Select-Navigation $window 'Id' 'StifleRApplicationNav'
+        Wait-Text $window 'StifleRSettingsJson' ''
+        Wait-Text $window 'StifleRConfigStatus' 'Not saved.*'
+        Set-Field $window 'StifleRSettingsJson' '{"SettingsOptions":{"LogEventLevel":"Warning"}}'
+        Invoke-Control $window 'Id' 'StifleRSaveConfig'
+        Wait-Text $window 'StifleRConfigStatus' 'Saved in ProgramData for this server.'
+        Select-Navigation $window 'Name' 'Settings'
+        Select-ComboValue $window 'ServerProfilePicker' $originalServerName
+        Select-Navigation $window 'Id' 'StifleRApplicationNav'
+        Wait-Text $window 'StifleRSettingsJson' '{"SettingsOptions":{"LogEventLevel":"Verbose"}}'
+        Wait-Text $window 'StifleRConfigStatus' 'Unsaved changes.*'
+        if ([IO.File]::ReadAllText($savedStifleRPath) -ne $settingsJson) { throw 'Switching servers modified the original saved StifleR config.' }
+        Select-Navigation $window 'Name' 'Settings'
+        Wait-Text $window 'PageTitle' 'Settings'
+        $beforeSourceRepoDraft = Get-Content -LiteralPath $settingsFile -Raw
+        Set-Field $window 'SourceRepoBox' 'D:\SourceRepo'
+        Select-Navigation $window 'Id' 'HomeNav'
+        Wait-Text $window 'HomeStorage' '*Server SourceRepo: D:\SourceRepo*Remote downloads use this computer*'
+        Wait-Text $window 'HomeStorage' "*App settings, logs, and download fallback: $data*"
+        if ((Get-Content -LiteralPath $settingsFile -Raw) -ne $beforeSourceRepoDraft) {
+            throw 'Showing the SourceRepo draft on Home silently saved Settings.'
+        }
+        Invoke-Control $window 'Id' 'HomeOffice'
+        Wait-Text $window 'PageTitle' 'Office'
+        Select-Navigation $window 'Id' 'HomeNav'
+        Invoke-Control $window 'Id' 'HomeSteps'
+        Wait-Text $window 'PageTitle' 'Step definitions'
+        $headers = @('CONTENT CREATION', 'YOUR DEPLOYR SERVER', 'AUTOMATION',
+            'SERVER MAINTENANCE', 'DIAGNOSTICS', '2PINT SOFTWARE')
+        Assert-NavigationOrder $window $headers
+        Assert-NavigationOrder $window @('AUTOMATION', 'Scheduled Tasks', 'Scripts', 'SERVER MAINTENANCE')
+        $contentHeader = Find-Control $window 'Name' 'CONTENT CREATION'
+        if ($contentHeader.Current.BoundingRectangle.Top -ge (Find-Control $window 'Id' 'StepsNav').Current.BoundingRectangle.Top) {
+            throw 'Content Creation must appear above Step definitions.'
+        }
+        foreach ($name in $headers) {
+            $expand = $null
+            if ((Find-Control $window 'Name' $name).TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$expand)) {
+                throw "Category '$name' should be a fixed heading, not a collapsible menu."
+            }
+        }
+        foreach ($page in @(
+            @{ Id = 'ScriptsNav'; Title = 'Scripts'; Description = '*reusable scripts*' }
+            @{ Id = 'TaskSequencesNav'; Title = 'Task sequences'; Description = '*task sequences*' }
+            @{ Id = 'DriverPacksNav'; Title = 'WinPE driver packs'; Description = '*HP and Dell WinPE*' }
+            @{ Id = 'DatabaseBackupsNav'; Title = 'Database backups'; Description = '*database backups*' }
+            @{ Id = 'DatabaseRestoresNav'; Title = 'Database restores'; Description = '*Restore database backups*' }
+            @{ Id = 'ServerTransferNav'; Title = 'Server-to-server transfer'; Description = '*between DeployR servers*' }
+            @{ Id = 'TroubleshootingNav'; Title = 'Troubleshooting'; Description = '*troubleshooting and health checks*' }
+        )) {
+            Select-Navigation $window 'Id' $page.Id
+            Wait-Text $window 'PageTitle' $page.Title
+            Wait-Text $window 'PageSubtitle' $page.Description
+            Wait-Text $window 'PlaceholderStatus' 'Coming soon'
+        }
+        Select-Navigation $window 'Id' 'ProductUpdatesNav'
+        Wait-Text $window 'PageTitle' '2Pint Software updates'
+        Wait-Text $window 'ProductAvailability' '*only when Companion is running directly on the selected DeployR server*'
+        foreach ($id in @('ProductRefresh', 'ProductPreview', 'ProductUpgrade')) {
+            if ((Find-Control $window 'Id' $id).Current.IsEnabled) { throw "Remote product action '$id' was enabled." }
+        }
+        if ((Find-Control $window 'Id' 'ProductPreview').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne
+            [Windows.Automation.ToggleState]::Off) { throw 'Preview releases must default off.' }
+        Invoke-Control $window 'Id' 'ConnectButton'
+        Wait-Text $window 'ConnectionText' 'Connected to*'
+        Select-Navigation $window 'Id' 'HomeNav'
+        Wait-Text $window 'HomeConnectionStatus' 'Connected'
+        Invoke-Control $window 'Id' 'HomeContent'
+        Wait-Text $window 'PageTitle' 'Your content items'
+        Invoke-Control $window 'Name' 'Disconnect'
+        Wait-Text $window 'PageTitle' 'Home'
+        Wait-Text $window 'HomeConnectionStatus' 'Not connected*'
+        if ((Find-Control $window 'Id' 'HomeContent').Current.IsEnabled) { throw 'Home server content stayed enabled after disconnect.' }
+        'fixture' | Set-Content (Join-Path $root 'connection-rejected')
+        Invoke-Control $window 'Id' 'ConnectButton'
+        Wait-Text $window 'HomeConnectionStatus' '*server is remote*service status was not checked*'
+        Wait-Text $window 'HomeAttention' '*service status was not checked*'
+        $placeholder = Find-Control $window 'Id' 'PlaceholderStatus'
+        if ($null -ne $placeholder -and -not $placeholder.Current.IsOffscreen) {
+            throw 'The coming-soon placeholder remained visible after returning Home.'
+        }
+        Close-Window $window
+        Remove-Item -LiteralPath $settingsPath
+        $window = Start-Window
+        Select-Navigation $window 'Id' 'StifleRApplicationNav'
+        Wait-Text $window 'StifleRSettingsJson' ([WildcardPattern]::Escape($settingsJson))
+        Wait-Text $window 'StifleRSettingsPath' $savedStifleRPath
+        Wait-Text $window 'StifleRConfigStatus' 'Saved in ProgramData for this server.'
+        Close-Window $window
+        Write-Host 'PASS: StifleR config saves independently in ProgramData, isolates servers, preserves unsaved drafts, and restores after restart without the imported file'
+        Write-Host 'PASS: Transparent theme-aware branding, executable/window icons, Home FQDN, quick actions, remote update/service gating, and navigation'
+        return
+    }
     if ($ScheduledTasksOnly) {
         Select-Navigation $window 'Id' 'ScheduledTasksNav'
+        $lastServerItem = Find-Control $window 'Id' 'ContentEditNav'
+        $automationHeader = Find-Control $window 'Name' 'AUTOMATION'
+        $scheduledItem = Find-Control $window 'Id' 'ScheduledTasksNav'
+        if ($null -eq $automationHeader -or
+            $automationHeader.Current.BoundingRectangle.Top -le $lastServerItem.Current.BoundingRectangle.Top -or
+            $scheduledItem.Current.BoundingRectangle.Top -le $automationHeader.Current.BoundingRectangle.Top) {
+            throw 'Scheduled Tasks must appear under Automation below the server navigation.'
+        }
         Wait-Text $window 'AutomationAvailability' '*'
         $availability = Find-Control $window 'Id' 'AutomationAvailability'
         for ($i = 0; $i -lt 100 -and $availability.Current.Name.Length -eq 0; $i++) { Start-Sleep -Milliseconds 100 }
-        if ($availability.Current.Name -notlike '*server*' -and $availability.Current.Name -notlike '*administrator*') {
+        if ($availability.Current.Name -like '*Legacy automation data*') {
+            if ((Find-Control $window 'Id' 'AutomationNew').Current.IsEnabled) {
+                throw 'Job creation must stay disabled while legacy automation data exists.'
+            }
+        }
+        elseif ($availability.Current.Name -notlike '*server*' -and $availability.Current.Name -notlike '*administrator*') {
             throw "Scheduled Tasks did not explain its local server/elevation requirements. Last text: '$($availability.Current.Name)'."
         }
-        foreach ($id in @('AutomationName', 'AutomationSelect_jiffshot', 'AutomationSave', 'AutomationVerify',
-                'AutomationRun', 'AutomationRecent', 'AutomationReport')) {
-            Wait-Text $window $id '*'
+        Wait-Text $window 'AutomationListTitle' 'Your scheduled tasks'
+        Wait-HiddenControl $window 'AutomationName'
+        Wait-HiddenControl $window 'AutomationVerify'
+        Wait-HiddenControl $window 'AutomationDetailsTitle'
+        $list = Find-Control $window 'Id' 'AutomationJobs'
+        if ($list.Current.BoundingRectangle.Width -lt ($window.Current.BoundingRectangle.Width * 0.55)) {
+            throw 'The saved task list does not use the full content width.'
+        }
+        Save-TaskScreenshot $window 'scheduled-tasks'
+        foreach ($id in @('AutomationPrepareData', 'HomePrepareSharedData')) {
+            if ($null -ne (Find-Control $window 'Id' $id)) { throw "Removed preparation control '$id' is still present." }
+        }
+        if ((Find-Control $window 'Id' 'AutomationNew').Current.IsEnabled) {
+            $jobsDirectory = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'DeployRCompanion\Automation\Jobs'
+            $jobHashes = @{}
+            if (Test-Path -LiteralPath $jobsDirectory) {
+                foreach ($file in Get-ChildItem -LiteralPath $jobsDirectory -Filter '*.json' -File) {
+                    $jobHashes[$file.Name] = (Get-FileHash -LiteralPath $file.FullName).Hash
+                }
+            }
+            $items = $list.FindAll([Windows.Automation.TreeScope]::Children,
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,
+                    [Windows.Automation.ControlType]::ListItem))
+            if ($items.Count -gt 0) {
+                $items[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+                Wait-Text $window 'AutomationDetailsTitle' '*'
+                $savedName = (Find-Control $window 'Id' 'AutomationDetailsTitle').Current.Name
+                Wait-Text $window 'AutomationDetailsState' 'Existing task | *'
+                Wait-Text $window 'AutomationSavedConfiguration' '*'
+                $savedConfiguration = (Find-Control $window 'Id' 'AutomationSavedConfiguration').Current.Name
+                Save-TaskScreenshot $window 'task-details'
+                Wait-HiddenControl $window 'AutomationListTitle'
+                Wait-HiddenControl $window 'AutomationName'
+                Wait-Text $window 'AutomationEdit' '*'
+                if ((Find-Control $window 'Id' 'AutomationEdit').Current.IsEnabled) {
+                    Invoke-Control $window 'Id' 'AutomationEdit'
+                    Wait-Text $window 'AutomationEditorTitle' "Edit: $savedName"
+                    Wait-Text $window 'AutomationEditorState' 'Editing saved task | No changes'
+                    Wait-Text $window 'AutomationName' $savedName
+                    Wait-Text $window 'AutomationSave' 'Save changes (disables task)'
+                    Save-TaskScreenshot $window 'edit-task'
+                    Set-Field $window 'AutomationName' 'Unsaved existing task test'
+                    Wait-Text $window 'AutomationEditorState' 'Editing saved task | Unsaved changes'
+                    Invoke-Control $window 'Id' 'AutomationRefresh'
+                    Wait-Text $window 'AutomationName' 'Unsaved existing task test'
+                    Invoke-Control $window 'Id' 'AutomationCancel'
+                    Invoke-DialogAction $window 'Discard unsaved task changes?' 'Keep editing'
+                    Wait-Text $window 'AutomationName' 'Unsaved existing task test'
+                    Invoke-Control $window 'Id' 'AutomationCancel'
+                    Invoke-DialogAction $window 'Discard unsaved task changes?' 'Discard changes'
+                    Wait-Text $window 'AutomationDetailsTitle' $savedName
+                    Wait-Text $window 'AutomationSavedConfiguration' $savedConfiguration
+                    Wait-HiddenControl $window 'AutomationName'
+                }
+                else { Write-Host 'SKIP: editing the running saved task; no task was stopped.' }
+                Invoke-Control $window 'Id' 'AutomationBack'
+                Wait-Text $window 'AutomationListTitle' 'Your scheduled tasks'
+            }
+            else { Write-Host 'SKIP: saved-task details/edit checks require an existing local task; no task fixture was created.' }
+            Invoke-Control $window 'Id' 'AutomationNew'
+            Wait-Text $window 'AutomationEditorTitle' 'New scheduled task'
+            Wait-Text $window 'AutomationEditorState' 'New task | Not saved yet'
+            Wait-Text $window 'AutomationSave' 'Create task (disabled)'
+            Wait-HiddenControl $window 'AutomationListTitle'
+            Wait-HiddenControl $window 'AutomationDetailsTitle'
+            Wait-HiddenControl $window 'AutomationRun'
+            Wait-ComboSelection $window 'AutomationVersionMode' 'Append'
+            Wait-ComboSelection $window 'AutomationVersionStatus' 'In Development'
+            Save-TaskScreenshot $window 'new-task'
+            Set-Field $window 'AutomationName' 'Unsaved native task draft'
+            Select-ComboValue $window 'AutomationVersionMode' 'Overwrite'
+            Wait-ComboSelection $window 'AutomationVersionMode' 'Overwrite'
+            Select-ComboValue $window 'AutomationVersionStatus' 'Active'
+            Wait-ComboSelection $window 'AutomationVersionStatus' 'Active'
+            Wait-Text $window 'AutomationSelect_jiffshot' '*'
+            $application = Find-Control $window 'Id' 'AutomationSelect_jiffshot'
+            $scrollItem = $null
+            if ($application.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scrollItem)) { $scrollItem.ScrollIntoView() }
+            $application.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+            Invoke-Control $window 'Id' 'AutomationSave'
+            Invoke-DialogAction $window 'Create disabled task?' 'Cancel'
+            Wait-Text $window 'AutomationEditorTitle' 'New scheduled task'
+            Invoke-Control $window 'Id' 'AutomationRefresh'
+            Wait-Text $window 'AutomationName' 'Unsaved native task draft'
+            Wait-ComboSelection $window 'AutomationVersionStatus' 'Active'
+            $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+            Invoke-DialogAction $window 'Discard unsaved task changes?' 'Keep editing'
+            Wait-Text $window 'AutomationName' 'Unsaved native task draft'
+            Select-Navigation $window 'Id' 'HomeNav'
+            Invoke-DialogAction $window 'Discard unsaved task changes?' 'Keep editing'
+            Wait-Text $window 'AutomationName' 'Unsaved native task draft'
+            Select-Navigation $window 'Id' 'HomeNav'
+            Invoke-DialogAction $window 'Discard unsaved task changes?' 'Discard changes'
+            Wait-Text $window 'PageTitle' 'Home'
+            Select-Navigation $window 'Id' 'ScheduledTasksNav'
+            Wait-Text $window 'AutomationListTitle' 'Your scheduled tasks'
+            Invoke-Control $window 'Id' 'AutomationNew'
+            Wait-Text $window 'AutomationName' ''
+            Wait-ComboSelection $window 'AutomationVersionMode' 'Append'
+            Wait-ComboSelection $window 'AutomationVersionStatus' 'In Development'
+            Invoke-Control $window 'Id' 'AutomationCancel'
+            Wait-Text $window 'AutomationListTitle' 'Your scheduled tasks'
+            $afterHashes = @{}
+            if (Test-Path -LiteralPath $jobsDirectory) {
+                foreach ($file in Get-ChildItem -LiteralPath $jobsDirectory -Filter '*.json' -File) {
+                    $afterHashes[$file.Name] = (Get-FileHash -LiteralPath $file.FullName).Hash
+                }
+            }
+            if ($jobHashes.Count -ne $afterHashes.Count) { throw 'Read-only task browsing or discarded drafts changed saved task files.' }
+            foreach ($name in $jobHashes.Keys) {
+                if ($jobHashes[$name] -ne $afterHashes[$name]) { throw "The discarded editor changed saved task '$name'." }
+            }
         }
         Close-Window $window
-        Write-Host 'PASS: Scheduled Tasks page exposes job creation, SYSTEM verification, reporting, and server-local management requirements'
+        Write-Host 'PASS: full-width saved tasks, read-only details, explicit new/edit forms, refresh-safe drafts, discard guards, and unchanged saved configurations'
+        return
+    }
+    if ($ApplicationTagsOnly) {
+        Test-ApplicationTags $window $root
         return
     }
     if ($ServerProfilesOnly) {
@@ -631,7 +1178,7 @@ function Set-DeployRMetadata {
     Toggle-Checkbox $window 'ApplicationSelect_thunderbird'
     (Find-Control $window 'Id' 'Application_firefox').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     Wait-Text $window 'ApplicationItemTags_firefox' 'Existing item, Windows'
-    Wait-Text $window 'ApplicationVersionTags_firefox' 'Existing version, stable'
+    Wait-Text $window 'ApplicationVersionTags_firefox' 'Existing version, stable, Windows, x64, Language:en-US'
     Set-Field $window 'ApplicationItemTags_firefox' ''
     Set-Field $window 'ApplicationVersionTags_firefox' ''
     Invoke-Control $window 'Id' 'ApplicationsRefresh'
@@ -647,7 +1194,7 @@ function Set-DeployRMetadata {
     }
     if (-not $applicationRefresh.Current.IsEnabled) { throw 'Application tag refresh did not finish.' }
     Wait-Text $window 'ApplicationItemTags_firefox' ''
-    Wait-Text $window 'ApplicationVersionTags_firefox' ''
+    Wait-Text $window 'ApplicationVersionTags_firefox' 'Windows, x64, Language:en-US'
     Set-Field $window 'ApplicationItemTags_firefox' 'Application item'
     Set-Field $window 'ApplicationVersionTags_firefox' 'Application version'
     Toggle-Checkbox $window 'ApplicationNewVersion_firefox'
@@ -788,7 +1335,7 @@ function Set-DeployRMetadata {
     if ((Get-Content (Join-Path $root 'writes.log') | Select-Object -Last 1) -ne "update:$definitionId") { throw 'Native overwrite did not update directly.' }
 
     Select-Navigation $window 'Name' 'Settings'
-    Set-Field $window 'OfficePathBox' (Join-Path $root 'office-work')
+    Set-Field $window 'SourceRepoBox' (Join-Path $root 'server-source-repo')
     Toggle-Checkbox $window 'OverwriteBox'
     Toggle-Checkbox $window 'SavePasscodeBox'
     $theme = Find-Control $window 'Id' 'ThemeBox'
@@ -816,7 +1363,7 @@ function Set-DeployRMetadata {
         if ($saved.theme -eq 'Light' -and $saved.alwaysOverwrite -eq $true -and $saved.savePasscode -eq $false) { break }
     }
     if ($saved.protectedPasscode -or $saved.theme -ne 'Light' -or $saved.alwaysOverwrite -ne $true -or
-        $saved.officePath -ne (Join-Path $root 'office-work')) { throw 'Native settings changes were not persisted.' }
+        $saved.serverProfiles[0].sourceRepo -ne (Join-Path $root 'server-source-repo')) { throw 'Native settings changes were not persisted.' }
     Select-Navigation $window 'Id' 'StepsNav'
     @{ id = 'c0bfca9c-b7ca-440e-ad83-c9959455d94a'; name = $step.name } | ConvertTo-Json | Set-Content (Join-Path $root 'server-steps.json')
     Start-Import $window
@@ -925,7 +1472,7 @@ function Set-DeployRMetadata {
         if ($state.ToString() -ne $pair[1]) { throw "Office checkbox $($pair[0]) was not restored." }
     }
     Select-Navigation $window 'Name' 'Settings'
-    Wait-Text $window 'OfficePathBox' (Join-Path $root 'office-work')
+    Wait-Text $window 'SourceRepoBox' (Join-Path $root 'server-source-repo')
     $theme = Find-Control $window 'Id' 'ThemeBox'
     $selected = $theme.GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
     if ($selected.Count -ne 1 -or $selected[0].Current.Name -ne 'Light') { throw 'The native theme did not survive a new process.' }

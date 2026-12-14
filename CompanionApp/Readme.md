@@ -38,14 +38,204 @@ Historical release archives are preserved unchanged.
 
 The native edition has Fluent navigation, light/dark/system themes, a searchable
 multi-select catalog, a selected-step details pane, native conflict dialogs, and
-a collapsible activity drawer. Navigation adapts to the window width.
-Scripts and Task Sequences remain explicitly marked as coming soon.
+a collapsible activity drawer. Expanded navigation reserves room for the logo
+and full DeployR name; navigation still collapses at smaller window widths.
+
+The executable, taskbar, and title bar use the supplied DeployR Companion artwork.
+The bundled Windows icon includes multiple sizes for display scaling.
+The title bar and sidebar also show a transparent version of the supplied logo:
+blue in light mode and white in dark mode. Theme changes update both immediately;
+the executable/taskbar icon retains its original blue background.
+
+**Home** is the startup page and the destination after disconnecting from a server
+inventory page. It shows the selected server, Local/Remote status, connection-aware
+quick actions, local automation counts and recent run results, and items needing
+attention. Step definitions remain available under Content Creation.
+The server card shows its FQDN above the complete URL; its saved profile name is
+available in the hostname tooltip. If a local server connection fails, Companion
+reads the `DeployRService` Windows service state and includes the result with
+the original error. A stopped/paused service has explicit recovery guidance;
+a running service is not reported as the cause. The check never starts, stops,
+or restarts services. Remote service state is not probed and is labeled unchecked.
+
+The prominent **Updates available** card compares installed and online 2Pint
+product versions automatically on startup when running on the selected local
+DeployR server. Remote profiles show an explicit availability explanation, not a
+misleading zero-update count. Returning Home reuses checked versions; **Refresh
+overview** checks them again and reloads automation reports. **Review updates**
+opens the existing product-update workflow. Checks do not download installers,
+install software, create tasks, or change saved job configurations.
+
+Navigation uses fixed, non-collapsible section headings:
+
+| Section | Available | Coming soon |
+| --- | --- | --- |
+| Content Creation | Step definitions, Applications, Office, StifleR Client application | Task sequences, HP/Dell WinPE driver packs |
+| Your DeployR Server | Custom step definitions, Content items, x64 boot images, Bulk edit content | None |
+| Automation | Scheduled Tasks | Scripts |
+| Server Maintenance | None | Database backups, Database restores, Server transfer |
+| Diagnostics | None | Troubleshooting |
+| 2Pint Software | Local installed/release versions and confirmed product upgrades | None |
+
+Planned pages are selectable without a server connection and display **Coming soon**,
+with no feature actions enabled. They do not perform backups, restores, transfers,
+driver-pack generation, or troubleshooting.
+
+The StifleR application navigation entry uses the
+[official StifleR icon](https://2pintsoftware.com/_SiteFiles/CMS/d0f260fe-6623-44e2-9e60-57c2fcd31820-stifler-icon-400.svg),
+bundled locally for offline use. The navigation icon preserves its shape and
+transparent background, with a white stroke in dark mode and a black stroke in
+light mode to match the other navigation icons.
+
+### StifleR Client application
+
+Run Companion on the selected DeployR server to create or update **2Pint StifleR
+Client** (or an existing item with another name). Preparation never installs the
+client or changes DeployR content. Publishing requires an authenticated DeployR
+connection, administrator rights for WIM capture, and explicit confirmation.
+
+1. Review the banner: the client in the latest DeployR content version, the client
+   available online, and the locally installed **StifleR Server** version.
+   The release feed identifies a **bundle**, whose version can differ from its
+   client MSI. **Refresh versions** reads release metadata and existing downloads
+   without downloading a bundle. If the online client has not been inspected,
+   **Download / inspect latest client** downloads the stable bundle as needed and
+   reads its MSI metadata. Failed checks are reported, not shown as up to date.
+2. Browse to a `.2psImport` / `.json` file and load it, or paste its JSON into the
+   editor. The root must contain a nonempty `SettingsOptions` object with
+   text-valued settings, matching StifleR exports. Select **Save config** to keep an
+   independent copy under `%ProgramData%\DeployRCompanion\StifleR\ClientSettings`.
+   Companion automatically reloads it when opening this server's StifleR page,
+   including after restarting; the original uploaded file is no longer needed.
+   The file-path box shows the saved copy. Each normalized DeployR HTTPS URL has
+   its own hashed `.2psImport` filename, shared by profiles targeting that same URL.
+   Saving replaces only that server's config, not unrelated Settings drafts, and
+   never prepares or publishes content. Editor changes remain unsaved until
+   **Save config** is selected again; the page indicates unsaved changes.
+   Settings JSON is not written to activity logs.
+3. Choose the content item name, **Overwrite latest version** or **Append a new
+   version**, and **Active** or **In Development**. Defaults match the reference
+   script: overwrite latest and Active. Overwrites affect existing references.
+4. Select **Prepare client + settings**. Companion prefers the highest-version
+   cached x64 client under the current SourceRepo / ProgramData product-upgrade
+   download folders, then the legacy `Downloads\StifleR\Extracted` location. If no
+   client is available, it downloads and checksum-verifies the latest stable
+   StifleR bundle. The MSI product/manufacturer/version and publisher signature
+   are checked. The selected source and actual client version are displayed.
+5. Review and publish. The prepared application folder contains only
+   `StifleR-ClientApp-x64.msi` and generated `StifleRClient.2psImport`, retained
+   directly under `SourceRepo\Applications\StifleR Client\<MSI version>` with no
+   GUID subfolder. Preparation stages files under `SourceRepo\Temp` and verifies
+   them before moving the complete folder into place. Re-preparing an existing
+   version asks before replacement; its previous folder (including legacy GUID
+   subfolders) is retained under Temp for recovery, with the path shown in the app.
+   Fresh, failed, and cancelled staging folders are cleaned up. If SourceRepo is
+   unavailable, the existing explicit ProgramData fallback uses the same
+   Applications/Temp layout. Changing the editor requires preparing again.
+   Publishing also checks hashes and current server version identity;
+   modified/stale packages are rejected.
+
+The install command uses `AUTOSTART=1 REBOOT=ReallySuppress`,
+`OPTIONS="%WorkingDir%\StifleRClient.2psImport"`, silent installation, and an MSI
+log at `C:\Windows\Temp\StifleRClientInstall.log`. Item descriptions remain
+**Generated by DeployR Companion**; version descriptions contain the MSI version.
+Existing tags are preserved, with Windows/x64 added. The same client version can
+be republished to apply changed settings; an older client cannot replace a known
+newer uploaded client.
+
+This first draft does **not** regenerate boot images, publish an IIS client ZIP,
+or modify external version JSON. It does not import environment-specific settings
+embedded in the reference script. Unsaved settings drafts stay in the current
+window and survive navigation and server switching, but not app restarts.
+Prepared application folders contain the current editor settings for deployment,
+whether or not **Save config** was selected. Invalid or unreadable saved configs
+are reported; load a valid file or paste corrected JSON and save to replace one.
+Remote publishing is not supported on this page.
+
+### 2Pint Software updates
+
+**2Pint Software > Product updates** is operational only when running directly on
+the **selected local DeployR server**, identified by its machine registry URL and
+local installation. Remote profiles show an explanation with update actions disabled.
+Opening the local page checks the official
+[DeployR release feed](https://releases.2pintsoftware.com/deployr/release.json) and
+[StifleR release feed](https://releases.2pintsoftware.com/stifler/release.json).
+
+1. Review installed versions, the available release/bundle versions and channels,
+   and locally installed StifleR component versions. Failed checks are explicit.
+   Stable releases are selected by default; **Include preview releases** is an
+   explicit, session-only opt-in.
+2. Run Companion **as administrator**, stop deployments/other maintenance, and
+   take verified database backups. Select products with available upgrades and
+   choose **Review and upgrade selected**. Review the maintenance warning and
+   staging location before confirming.
+3. Packages download into `2Pint Software Updates\<product>\<version>\<run>` under
+   the effective storage root described below, then extract there. The worker
+   verifies the official ZIP SHA-256, MSI metadata and 2Pint publisher signatures.
+   Missing/ambiguous installers and changed versions stop the operation.
+4. StifleR is processed before DeployR. Only installed StifleR Server, Dashboards,
+   WmiAgent, ActionHub and Beacon components are considered. Missing components
+   are not installed; components with equal/newer MSI versions are skipped.
+   Bundle availability is compared with the StifleR **Server** version, not each
+   independently versioned auxiliary component. Standalone auxiliary components
+   are listed but do not enable a StifleR Server upgrade.
+5. Services may restart. Installation cannot be cancelled or closed through
+   Companion after confirmation. No automatic reboot is requested; exit codes
+   3010/1641 stop remaining installers and report a manual reboot requirement.
+   Failures stop the sequence; completed upgrades are not rolled back.
+6. Review **Open update logs** for activity, requests/results and MSI logs under
+   `%ProgramData%\DeployRCompanion\Runs`. Reconnect after maintenance to reload the
+   DeployR client/module. Reboot manually if required, then refresh and review any
+   remaining upgrades.
+
+No automatic database backup, rollback, missing-product installation or EXE-only
+bundle installation is provided. Existing Companion scheduled jobs must be idle;
+an existing automation execution lock prevents overlaps with this upgrade operation.
 
 ### Scheduled application updates
 
-The native **Scheduled Tasks** page manages server-local Windows Task Scheduler
-jobs under `\DeployRMarket\`. Companion does not need to remain open, and no user
-needs to be logged in. This does not schedule deployments or activate content.
+The native **Scheduled Tasks** page, under **Automation** below **Your DeployR Server**
+in the navigation pane, manages server-local Windows Task Scheduler
+tasks under `\DeployR Companion\`. Companion does not need to remain open, and no user
+needs to be logged in. This does not schedule deployments; uploaded content is
+activated only when the task's saved status is **Active**.
+
+The page starts with **Your scheduled tasks**, a full-width list showing each saved
+task's state, schedule, next run, and last result. Select a task to open its
+**read-only details**, saved configuration, SYSTEM verification, and run history.
+Use **Edit task** to change it; task actions appear only in this details view.
+**Delete task** is in the additional-actions menu.
+
+**+ New task** opens a separate **New scheduled task** form labeled **Not saved yet**.
+Editing shows **Edit: task name**, with an **Unsaved changes** indicator when modified.
+**Cancel** returns to the list for a new task, or to details for an existing task.
+Discarding edits, navigating away, or closing Companion prompts before losing
+unsaved changes. Refreshing task status does not reset a draft. Simply browsing,
+opening an editor, or cancelling does not change saved tasks.
+
+The Windows task name matches the Companion task name. Names must be unique
+(case-insensitive) and contain 1-120 characters; the name field enforces this
+length limit. Windows task-name characters `\ / : * ? " < > |`, control characters,
+leading/trailing whitespace, and trailing periods are rejected when saving.
+The 120-character app limit leaves room for the Task Scheduler folder path.
+Internal job GUIDs remain stable for runner arguments, settings, and reports.
+
+Existing GUID-named tasks under the former `\DeployRMarket\` folder remain
+manageable. Edit each task and save its changes to use its friendly name under
+`\DeployR Companion\`, then verify and enable it again. Renaming a task and saving
+also renames its Windows task. The old task is disabled before its replacement is registered
+and removed only after registration succeeds; running jobs cannot be moved.
+The empty legacy folder is removed after its last task is moved. Saved job IDs,
+settings, and Companion run reports are retained; Windows Task Scheduler history
+is not transferred. The runner's internal executable name remains unchanged for
+compatibility with existing installations.
+
+If an older build shows `(36,8):Count` when selecting **Verify SYSTEM**, its
+verification task definition contains a retry interval without a valid retry
+count. This is a Companion task-definition error, not a DeployR passcode or SYSTEM
+permission failure. Use the updated Companion build and retry verification.
+Verification runs once without retries; scheduled update jobs retain two retries
+at 15-minute intervals.
 
 Prerequisites: run Companion **as administrator on the DeployR server**, with
 PowerShell 7 installed at `%ProgramFiles%\PowerShell\7\pwsh.exe`, the DeployR client
@@ -60,48 +250,87 @@ selected server profile. It does not change server authentication settings.
    Firefox/Thunderbird also need a matching tag such as `Language:en-US`.
    New Companion uploads add this language tag; use **Bulk edit content** to
    label older versions after verifying their language.
-2. Open **Scheduled Tasks**, select **New job**, and give the job a name.
+2. Open **Scheduled Tasks**, select **+ New task**, and give the task a name.
    Choose applications, architecture/language, daily or weekly timing in the
-   server's local time zone, and completed-run retention (1-365 days; default 30).
-3. Select **Save job (disabled)** and confirm. Initial supported application names
+   server's local time zone, completed-run retention (1-365 days; default 30), and
+   **Content version handling**:
+   - **Append** (default, including existing tasks): always create a new content version.
+   - **Overwrite**: replace the existing version only when the item has exactly one
+     version. If multiple versions exist, append instead, including when those
+     other versions are incomplete or belong to another architecture/language.
+     The sole version does not have to be version 1.
+
+   Choose **Uploaded version status**: **In Development** (default, including
+   existing tasks) or **Active**. This applies to both Append and Overwrite.
+   Active content may become available to deployments immediately.
+3. Select **Create task (disabled)** and confirm. When editing an existing task,
+   select **Save changes (disables task)** instead. Initial supported application names
    are resolved to existing content GUIDs. Duplicate/missing names or incompatible
    variants are rejected. Later runs use those GUIDs, even if an item is renamed;
    deleted items are never silently recreated.
-4. Select the saved job and **Verify SYSTEM**. A temporary, on-demand SYSTEM task
+4. In the saved task's details, select **Verify SYSTEM**. A temporary, on-demand SYSTEM task
    checks registry/module access, DeployR connectivity, required capture/upload
    commands, matching completed content, and vendor release lookups without
    downloading or changing applications. It is removed afterward.
    This is a read-only check, not proof of upload write authorization; the first
    real update verifies the upload and reports any authorization failure.
 5. After verification succeeds, select **Enable**. Use **Run now** for a first
-   monitored run. Editing and saving a job replaces its task in a disabled state
+   monitored run. Editing and saving a task replaces it in a disabled state
    and requires verification again. Unsaved editor changes do not affect a task.
 
 For each application, a run compares the latest stable vendor release against
 completed uploads of the configured architecture/language. Same/older builds
 are skipped before downloading. Newer installers are downloaded and validated
-using the existing application pipeline, then uploaded as **new versions In
-Development**. Existing active versions, deployment references, item names,
-and existing item/version tags are preserved. Installers are not executed locally.
-There is deliberately no unattended version-1 overwrite or automatic activation.
+using the existing application pipeline and uploaded according to the saved
+Append/Overwrite choice. After upload, the version receives the saved
+**In Development** or **Active** status, which is read back and verified.
+Append preserves existing versions. Overwrite
+replaces the sole version's content and metadata, **even if it is active**:
+existing references to that version now use the updated content, and its status
+becomes the selected status. Item names and existing item/version tags are preserved.
+Installers are not executed locally. Changing the desired status does not
+relabel already-current applications; same/older builds are still skipped.
+
+The version-handling and status choices are saved only when creating the task or
+selecting **Save changes**. Changing either requires re-saving the task,
+**Verify SYSTEM**, and **Enable**; saving installs the updated
+runner and disables the task. Existing append-only tasks keep their behavior and
+verification until edited. Run logs record overwrites and multi-version append
+fallbacks and the verified upload status. **Run now** uses the saved mode/status,
+not the current unsaved selections. Run history retains each upload's status,
+even if the job is changed later.
 
 The page shows configured applications, scheduler state, last/next execution,
-Task Scheduler result codes, the newest 100 reports for the selected job, per-app
+Task Scheduler result codes, the newest 100 reports for the selected task, per-app
 results/errors, and the 15 most recent updates from the last seven days. It refreshes
 every 15 seconds while visible. Use **Open logs** or **Open selected run log** for
 details. **Disable**, **Stop**, and **Delete** are available; stopping does not roll
-back completed server changes and can leave an incomplete upload. Deleting a job
+back completed server changes and can leave an incomplete upload. Deleting a task
 removes its task/configuration but retains content and historical logs.
 
-Jobs and logs are separate from regular app settings and application selections:
+All ProgramData content uses the single `%ProgramData%\DeployRCompanion` root.
+Automation settings and logs live in its `Automation` subfolder:
 
-- `%ProgramData%\DeployRCompanionAutomation\Jobs`: saved job definitions, no passcodes.
-- `%ProgramData%\DeployRCompanionAutomation\Runs\<job-id>\<run-id>`:
+- `%ProgramData%\DeployRCompanion\Automation\Jobs`: saved job definitions, no passcodes.
+- `%ProgramData%\DeployRCompanion\Automation\Runs\<job-id>\<run-id>`:
   `report.json`, `activity.log`, worker operation files, and downloaded payloads.
-- `%ProgramData%\DeployRCompanionAutomation\Management`: configuration-check diagnostics.
-- `%ProgramData%\DeployRCompanionAutomation\runner-errors.log`: runner startup errors.
+- `%ProgramData%\DeployRCompanion\Automation\Management`: configuration-check diagnostics.
+- `%ProgramData%\DeployRCompanion\Automation\runner-errors.log`: runner startup errors.
 - `%ProgramFiles%\DeployRCompanionAutomation\<content-hash>`: stable, versioned
   runner installations, independent of the extracted portable ZIP's location.
+
+All local users can browse/read automation data and logs without elevation.
+SYSTEM and Administrators retain write access; non-administrators cannot modify
+SYSTEM job definitions, verification reports, or runner code.
+
+Fresh installations create the current automation folder and its permissions
+when the first job is saved; no shared-data preparation step is needed. The old
+preparation/migration button has been removed. Legacy
+`%ProgramData%\DeployRCompanionAutomation` data is not automatically moved or
+merged: if it remains, an administrator must migrate it before managing jobs.
+Manually granting non-administrators write access still triggers an explicit
+protection error and requires administrator permission repair. Do not accept
+Explorer's offer to grant permanent Full Control.
 
 These are administrator/SYSTEM-managed paths; writable/untrusted code locations
 and links/junctions are rejected. Old `%ProgramData%\DeployRMarket` app data is
@@ -175,6 +404,15 @@ in the separate 2Pint-DeployR repository; that script is not executed by the app
    current app session and reset on relaunch. Existing server tags load again from
    DeployR when connected. Changing architecture/language invalidates the displayed
    online version; refresh to check again.
+   **Version tags** automatically includes `Windows`, the selected architecture
+   (`x64`, `x86`, or `arm64`), and `Language:<language>` for Firefox/Thunderbird.
+   Each card explains that architecture/language version tags are required for
+   **Automation > Scheduled Tasks** auto-updates. Changing these selections
+   replaces stale managed tags while retaining custom tags. Required tags return
+   when leaving the field or preparing an upload; custom tags remain editable.
+   This prepares tags for uploads only: existing server versions are not repaired
+   just by opening the card. Use **Bulk edit content** to correct confirmed legacy
+   version tags without reuploading.
 4. Use a card's **Review and create/update**, or check multiple cards and select
    **Review selected applications**. A fresh DeployR preflight and online lookup
    precede confirmation. After confirmation, remote systems prompt for Dashboard
@@ -184,14 +422,18 @@ in the separate 2Pint-DeployR repository; that script is not executed by the app
 5. Review the proposed actions. By default, uploads create or overwrite **version 1**;
    check **Create a new version instead of overwriting version 1** per app to keep
    version 1 and create another version. Other versions are unchanged. Downloads
-   are retained under the configured download folder's `Applications` subfolder.
+   are retained under the effective `Applications` folder (see Storage and settings).
    On the DeployR server, Windows DISM creates a WIM for upload through DeployR;
    remote systems upload the prepared installer files through the Dashboard.
    Installers are not executed locally. Paint.NET's archive is extracted for MSI
    installation, and HTML/DOS-only EXE downloads are rejected.
 6. Review and activate successful uploads under **Your DeployR server > Content items**.
-   Versions remain in development with their silent installation command and an
-   `Application version: ...` description. Existing content-item and version tags
+   Versions remain in development with their silent installation command.
+   Application uploads set the content-item description to
+   `Generated by DeployR Companion`; each uploaded version's description contains
+   only its application version number, such as `1.150.0`. This applies to manual
+   and scheduled updates. Older versions' descriptions are not rewritten.
+   Existing content-item and version tags
    are loaded into their respective fields. On upload, each field replaces the
    user tags on that target, so removing a tag removes it; **Windows** and the
    selected architecture are always added automatically to both.
@@ -222,8 +464,9 @@ download, server space for packaging, and a dashboard account permitted to
 create and upload content. Office downloads can be several gigabytes.
 
 1. In **Settings**, enter the HTTPS StifleR Dashboard URL for the intended
-   DeployR server, for example `https://server.example:9000/Dashboard`. Choose an Office working folder if the default
-   `%ProgramData%\DeployRCompanion\Office` is not suitable. Files are retained
+   DeployR server, for example `https://server.example:9000/Dashboard`. Optionally
+   configure that server's **SourceRepo**. Otherwise the working folder is
+   `%ProgramData%\DeployRCompanion\Office`. Files are retained
    in a unique subfolder for each attempt, including failed or cancelled attempts.
 2. Open **Office**. Choose **Default**, **Variant 1**, **Variant 2**, or
    **Variant 3** from **Office Apps**, then choose
@@ -535,8 +778,37 @@ items are not rolled back. Select Connect to sign in again after cancelling.
 
 By default, settings, the cached catalog, operation requests and logs, downloaded
 clients, and downloaded companion content are under `C:\ProgramData\DeployRCompanion`.
-The content download folder can be changed in **Settings**. Light, dark, and
-Windows system theme options are available.
+Light, dark, and Windows system theme options are available.
+
+In the native edition, **SourceRepo** replaces the separate content-download and
+Office-working-folder controls. Configure an existing absolute local or UNC path
+for each server profile, for example `D:\SourceRepo`, then **Save settings**.
+Home shows the current SourceRepo preference, including unsaved edits; viewing
+Home does not save them. ProgramData remains the location for app settings and
+logs regardless of SourceRepo, and is also the download fallback. Home distinguishes
+these uses rather than labeling all content as stored in ProgramData.
+Only when the selected profile matches this machine's DeployR server does Companion
+try that SourceRepo. It must exist and permit folder creation and file writes.
+Remote use, an empty setting, or an inaccessible folder uses fixed ProgramData
+folders instead; an inaccessible SourceRepo produces an explicit activity warning.
+The confirmation dialogs show the effective download location.
+
+| Content | Writable local SourceRepo | Native fallback |
+| --- | --- | --- |
+| Application installers | `<SourceRepo>\Applications` | `%ProgramData%\DeployRCompanion\Applications` |
+| Office | `<SourceRepo>\Office` | `%ProgramData%\DeployRCompanion\Office` |
+| Imported step content | `<SourceRepo>\Content` | `%ProgramData%\DeployRCompanion\Downloads` |
+| Product upgrades | `<SourceRepo>\2Pint Software Updates` | `%ProgramData%\DeployRCompanion\2Pint Software Updates` |
+
+Settings, credentials, the catalog, client downloads and operation logs stay in
+ProgramData. Existing files are not moved or deleted. Legacy custom-folder values
+remain in the shared settings for the PowerShell/WPF edition, which retains its
+original storage behavior; the native edition does not use those overrides.
+Scheduled application jobs capture the local server's SourceRepo when saved.
+Re-save and verify existing jobs to update their runner/storage configuration.
+SYSTEM must have access to that path; otherwise those jobs log the fallback and
+retain downloads in their protected ProgramData run directory. Downloads staged
+outside a scheduled run directory are not deleted by run-history retention.
 
 In the native WinUI edition, **Settings** changes are written only when you select
 **Save settings**. Connecting, starting an operation, switching profiles, or closing
@@ -555,7 +827,7 @@ step-definition searches/selections reset each launch, even after **Save setting
    Manual Dashboard addresses are preserved when you change the DeployR URL.
 2. Enter that server's passcode and optionally select **Save passcode to settings
    file** and **Automatically connect to DeployR at startup**. Select **Save settings**.
-   Each profile has its own encrypted passcode and auto-connect preference.
+   Each profile has its own encrypted passcode, auto-connect preference, and SourceRepo.
 3. Select **Make default**, then **Save settings**, for the profile to use whenever
    the app launches.
 4. Use the server selector beside **Connect** to switch profiles. Switching keeps
@@ -598,6 +870,7 @@ Run the isolated worker and settings tests from the `CompanionApp` folder:
 ```powershell
 pwsh -NoProfile -File .\Tests\CompanionWorker.Tests.ps1
 pwsh -NoProfile -File .\Tests\Settings.Tests.ps1
+pwsh -NoProfile -File .\Tests\ProductUpdates.Tests.ps1
 pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1
 ```
 
@@ -608,9 +881,13 @@ For explicit-save, Office-profile retention, and session-reset checks, run
 `pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1 -PersistenceOnly`.
 For Scheduled Tasks page/navigation checks that do not create or alter tasks, run
 `pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1 -ScheduledTasksOnly`.
+For category headings, placeholder pages, and startup/disconnect navigation checks, run
+`pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1 -NavigationOnly`.
 The native test executable also covers isolated automation runs, verification
 gates, overlap prevention, retention, and daily/weekly SYSTEM task definitions;
 worker tests cover GUID binding and safe unattended upload behavior.
+Product update tests use fixture ZIPs and mocked release feeds, signatures,
+installed inventories and installer execution. They do not upgrade this computer.
 
 For the native settings and worker-bridge tests, use a .NET 10 SDK:
 

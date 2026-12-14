@@ -163,7 +163,7 @@ public static class ApplicationPackage
         string root, IProgress<string> progress, CancellationToken token, string powerShellPath = "pwsh.exe")
     {
         if (!Path.IsPathFullyQualified(root)) throw new InvalidDataException("Application working folder must be an absolute path.");
-        var folder = Path.Combine(root, "Applications", app.Id, $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
+        var folder = Path.Combine(root, app.Id, $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
         Directory.CreateDirectory(folder);
         var extension = app.Id == "paintdotnet" ? ".zip" : app.Id is "firefox" or "thunderbird" or "7zip" or "jiffshot" ? ".msi" : ".exe";
         var file = Path.Combine(folder, "installer" + extension);

@@ -8,6 +8,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.Windows.Storage.Pickers;
 using Windows.Graphics;
 
@@ -36,6 +37,7 @@ public sealed partial class MainWindow : Window
     private const string HttpsPrefix = "https://";
     private string? passcodeWarning;
     private string? registryWarning;
+    private string? connectionDiagnostic;
     private int officeProfile;
     private readonly List<ApplicationCard> applicationCards = [];
 
@@ -67,6 +69,8 @@ public sealed partial class MainWindow : Window
         SettingsStore.SelectServerProfile(settings, settings.DefaultServerProfileId);
         worker = new WorkerSession(Path.Combine(AppContext.BaseDirectory, "Worker", "CompanionWorker.ps1"), store.DataRoot);
         InitializeComponent();
+        StifleRInstallCommand.Text = StifleRCommand;
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "DeployRCompanion.ico"));
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         SystemBackdrop = new MicaBackdrop();
@@ -79,8 +83,7 @@ public sealed partial class MainWindow : Window
         Root.ActualThemeChanged += (_, _) => UpdateTitleBarTheme();
         RefreshServerProfiles();
         RestoreConnectionUrls();
-        DownloadBox.Text = settings.DownloadPath;
-        OfficePathBox.Text = settings.OfficePath;
+        StorageFallbackText.Text = $"Fallback storage: {store.DataRoot}";
         ModuleBox.Text = settings.ModulePath;
         ThemeBox.SelectedIndex = settings.Theme switch { "Light" => 1, "Dark" => 2, _ => 0 };
         OverwriteBox.IsChecked = settings.AlwaysOverwrite;
@@ -100,7 +103,8 @@ public sealed partial class MainWindow : Window
         InitializeAutomation();
         ApplyTheme();
         loading = false;
-        Navigation.SelectedItem = Navigation.MenuItems[0];
+        UpdateStifleRActions();
+        Navigation.SelectedItem = Navigation.MenuItems.OfType<NavigationViewItem>().First(item => item.Tag is "home");
     }
 
     private async void Root_Loaded(object sender, RoutedEventArgs args)
@@ -112,6 +116,8 @@ public sealed partial class MainWindow : Window
             if (File.Exists(store.CatalogPath)) LoadCatalog(store.CatalogPath);
             await ReadClientInfoAsync(token);
         });
+        if (HomePane.Visibility == Visibility.Visible)
+            await ExecuteAsync(token => RefreshHomeAsync(token));
         var startupWarnings = new[] { registryWarning, passcodeWarning }.Where(message => message is not null);
         if (startupWarnings.Any())
             Notify("Startup warning", string.Join(Environment.NewLine + Environment.NewLine, startupWarnings), InfoBarSeverity.Warning);
@@ -119,28 +125,76 @@ public sealed partial class MainWindow : Window
             await ExecuteAsync(ConnectToDeployRAsync);
     }
 
+    private void StifleRNavigationIcon_Opened(SvgImageSource sender, SvgImageSourceOpenedEventArgs args) =>
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(StifleRNavigationItem, sender.UriSource.AbsolutePath);
+
+    private void StifleRIcon_OpenFailed(SvgImageSource sender, SvgImageSourceFailedEventArgs args)
+    {
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(StifleRNavigationItem, "Failed");
+        Notify("StifleR icon could not load", $"The bundled StifleR SVG could not be decoded: {args.Status}", InfoBarSeverity.Error);
+    }
+
+    private void CompanionLogo_Opened(object sender, RoutedEventArgs args)
+    {
+        if (sender is Image { Source: BitmapImage bitmap } image)
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(image, bitmap.UriSource.AbsolutePath);
+    }
+
+    private void CompanionLogo_Failed(object sender, ExceptionRoutedEventArgs args) =>
+        Notify("Companion logo could not load", args.ErrorMessage, InfoBarSeverity.Error);
+
     private async void Navigation_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         if (loading) return;
         var tag = args.IsSettingsSelected ? "settings" : (args.SelectedItem as NavigationViewItem)?.Tag as string;
+        if (AutomationPane.Visibility == Visibility.Visible && automationView == AutomationView.Editor && tag != "scheduled")
+        {
+            if (!await ConfirmDiscardAutomationAsync())
+            {
+                loading = true;
+                try { Navigation.SelectedItem = Navigation.MenuItems.OfType<NavigationViewItem>().Single(item => item.Tag is "scheduled"); }
+                finally { loading = false; }
+                return;
+            }
+            ShowAutomationList();
+        }
+        (string Title, string Description)? placeholder = tag switch
+        {
+            "scripts" => ("Scripts", "Import reusable scripts into your DeployR environment."),
+            "tasks" => ("Task sequences", "Create and import task sequences for DeployR."),
+            "driver-packs" => ("WinPE driver packs", "Automatically generate HP and Dell WinPE driver packs."),
+            "database-backup" => ("Database backups", "Create database backups for your DeployR environment."),
+            "database-restore" => ("Database restores", "Restore database backups for your DeployR environment."),
+            "transfer" => ("Server-to-server transfer", "Transfer between DeployR servers."),
+            "troubleshooting" => ("Troubleshooting", "Run troubleshooting and health checks inside Companion."),
+            _ => null
+        };
         serverSection = tag?.StartsWith("server-", StringComparison.Ordinal) == true ? tag["server-".Length..] : null;
+        HomePane.Visibility = tag == "home" ? Visibility.Visible : Visibility.Collapsed;
         CatalogPane.Visibility = tag == "steps" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPane.Visibility = tag == "settings" ? Visibility.Visible : Visibility.Collapsed;
         SupportPane.Visibility = tag == "support" ? Visibility.Visible : Visibility.Collapsed;
         OfficePane.Visibility = tag == "office" ? Visibility.Visible : Visibility.Collapsed;
         ApplicationsPane.Visibility = tag == "applications" ? Visibility.Visible : Visibility.Collapsed;
         AutomationPane.Visibility = tag == "scheduled" ? Visibility.Visible : Visibility.Collapsed;
+        ProductUpdatesPane.Visibility = tag == "product-updates" ? Visibility.Visible : Visibility.Collapsed;
+        StifleRPane.Visibility = tag == "stifler-application" ? Visibility.Visible : Visibility.Collapsed;
         ServerPane.Visibility = serverSection is not null and not "edit" ? Visibility.Visible : Visibility.Collapsed;
         ContentEditPane.Visibility = serverSection == "edit" ? Visibility.Visible : Visibility.Collapsed;
-        PlaceholderPane.Visibility = serverSection is null && tag is not ("steps" or "settings" or "support" or "office" or "applications" or "scheduled") ? Visibility.Visible : Visibility.Collapsed;
-        PageTitle.Text = tag switch
+        PlaceholderPane.Visibility = placeholder is not null ? Visibility.Visible : Visibility.Collapsed;
+        PageTitle.Text = placeholder?.Title ?? (tag switch
         {
-            "steps" => "Step definitions", "settings" => "Settings", "support" => "Support", "applications" => "Applications",
-            "scripts" => "Scripts", "tasks" => "Task sequences", "office" => "Office", "scheduled" => "Scheduled Tasks",
+            "home" => "Home", "steps" => "Step definitions", "settings" => "Settings", "support" => "Support", "applications" => "Applications",
+            "office" => "Office", "scheduled" => "Scheduled Tasks",
+            "product-updates" => "2Pint Software updates",
+            "stifler-application" => "StifleR application",
             "server-steps" => "Your custom step definitions", "server-content" => "Your content items",
             "server-boot" => "Windows x64 boot images", "server-edit" => "Bulk edit content", _ => "DeployR Companion"
-        };
-        PageSubtitle.Text = tag == "scheduled" ? "Manage server-local application update jobs, recent updates, and run logs."
+        });
+        PageSubtitle.Text = placeholder?.Description ?? (tag == "home" ? "Your server, updates, and automation at a glance."
+            : tag == "stifler-application" ? "Package the StifleR Client with your settings and publish it as a DeployR application."
+            : tag == "product-updates" ? "Compare installed and available versions, then review upgrades on this DeployR server."
+            : tag == "scheduled" ? "View saved tasks, check their results, or create a new application update task."
             : tag == "office" ? "Create an offline Microsoft 365 Apps application for DeployR."
             : tag == "applications" ? "Compare available installers and create or update your DeployR applications."
             : serverSection == "edit" ? "Review and update only the item and version rows you select."
@@ -151,9 +205,14 @@ public sealed partial class MainWindow : Window
             ? "Your server. Your workspace. Your preferred look."
             : tag == "support"
             ? "Project links and outbound network destinations used by Companion."
-            : "Discover useful content. Bring it into your deployments.";
+            : "Discover useful content. Bring it into your deployments.");
         UpdateSelection();
-        if (serverSection is not null && connected)
+        if (tag == "home")
+        {
+            UpdateHomeStatus();
+            if (started) await ExecuteAsync(token => RefreshHomeAsync(token));
+        }
+        else if (serverSection is not null && connected)
             await ExecuteAsync(serverSection == "edit" ? RefreshContentEditorAsync : RefreshServerInventoryAsync);
         else if (tag == "office" && connected)
             await ExecuteAsync(RefreshOfficeStatusAsync);
@@ -161,6 +220,10 @@ public sealed partial class MainWindow : Window
             await ExecuteAsync(RefreshApplicationsAsync);
         else if (tag == "scheduled")
             await RefreshAutomationPageAsync();
+        else if (tag == "product-updates")
+            await ExecuteAsync(RefreshProductUpdatesAsync);
+        else if (tag == "stifler-application")
+            await ExecuteAsync(token => RefreshStifleRAsync(token));
     }
 
     private async Task RefreshServerInventoryAsync(CancellationToken token)
@@ -395,8 +458,7 @@ public sealed partial class MainWindow : Window
         settings.ServerProfiles.Single(profile => profile.Id == settings.SelectedServerProfileId).Name = profileName;
         settings.Server = IsEmptyUrl(ServerBox.Text) ? "" : ServerBox.Text.Trim();
         settings.DashboardUrl = IsEmptyUrl(DashboardBox.Text) ? "" : DashboardBox.Text.Trim();
-        settings.DownloadPath = DownloadBox.Text.Trim();
-        settings.OfficePath = OfficePathBox.Text.Trim();
+        settings.ServerProfiles.Single(profile => profile.Id == settings.SelectedServerProfileId).SourceRepo = SourceRepoBox.Text.Trim();
         settings.ModulePath = ModuleBox.Text.Trim();
         settings.Theme = (string)((ComboBoxItem)ThemeBox.SelectedItem).Content;
         settings.AlwaysOverwrite = OverwriteBox.IsChecked == true;
@@ -441,6 +503,7 @@ public sealed partial class MainWindow : Window
             ServerProfilePicker.ItemsSource = settings.ServerProfiles;
             ServerProfilePicker.SelectedItem = settings.ServerProfiles.Single(profile => profile.Id == settings.SelectedServerProfileId);
             ServerProfileNameBox.Text = ((ServerProfile)ServerProfilePicker.SelectedItem).Name;
+            SourceRepoBox.Text = ((ServerProfile)ServerProfilePicker.SelectedItem).SourceRepo;
             DefaultServerText.Text = $"Startup default: {settings.ServerProfiles.Single(profile => profile.Id == settings.DefaultServerProfileId).Name}";
         }
         finally { loading = wasLoading; }
@@ -466,13 +529,15 @@ public sealed partial class MainWindow : Window
         finally { loading = false; }
         worker.Stop();
         InvalidateConnection();
+        ClearProductUpdates();
+        if (StifleRPane.Visibility == Visibility.Visible) RestoreStifleRConfig();
     }
 
     private async void ServerProfile_Changed(object sender, SelectionChangedEventArgs args)
     {
         if (loading || busy || ServerProfilePicker.SelectedItem is not ServerProfile selected ||
             selected.Id == settings.SelectedServerProfileId) return;
-        await ExecuteAsync(_ =>
+        await ExecuteAsync(async token =>
         {
             try
             {
@@ -481,7 +546,8 @@ public sealed partial class MainWindow : Window
                 RestoreServerProfile();
             }
             finally { RefreshServerProfiles(); }
-            return Task.CompletedTask;
+            if (HomePane.Visibility == Visibility.Visible)
+                await RefreshHomeAsync(token);
         });
     }
 
@@ -664,8 +730,24 @@ public sealed partial class MainWindow : Window
 
     private void UpdateTitleBarTheme()
     {
-        if (!AppWindowTitleBar.IsCustomizationSupported()) return;
         var dark = Root.ActualTheme == ElementTheme.Dark;
+        var stifleRUri = new Uri(dark ? "ms-appx:///Assets/StifleR.Dark.svg" : "ms-appx:///Assets/StifleR.Light.svg");
+        if (StifleRNavigationIcon.Source is not SvgImageSource svg || svg.UriSource != stifleRUri)
+        {
+            var source = new SvgImageSource();
+            source.Opened += StifleRNavigationIcon_Opened;
+            source.OpenFailed += StifleRIcon_OpenFailed;
+            source.UriSource = stifleRUri;
+            StifleRNavigationIcon.Source = source;
+        }
+        var logoUri = new Uri(dark ? "ms-appx:///Assets/DeployRCompanion.Dark.png" : "ms-appx:///Assets/DeployRCompanion.png");
+        if (TitleBarLogo.Source is not BitmapImage bitmap || bitmap.UriSource != logoUri)
+        {
+            var source = new BitmapImage(logoUri);
+            TitleBarLogo.Source = source;
+            NavigationLogo.Source = source;
+        }
+        if (!AppWindowTitleBar.IsCustomizationSupported()) return;
         var bar = AppWindow.TitleBar;
         bar.ButtonBackgroundColor = Colors.Transparent;
         bar.ButtonInactiveBackgroundColor = Colors.Transparent;
@@ -742,6 +824,7 @@ public sealed partial class MainWindow : Window
 
     private void SetConnection(ServerConnection? connection, string? message = null)
     {
+        connectionDiagnostic = null;
         connected = connection is not null;
         ConnectionDot.Fill = new SolidColorBrush(connected ? Colors.MediumSeaGreen : Colors.Gray);
         ConnectionText.Text = message ?? (connection is null ? "Not connected" :
@@ -764,8 +847,11 @@ public sealed partial class MainWindow : Window
             FilterServerInventory();
             contentEditTargets = [];
             FilterContentEditor();
-            if (serverSection is not null) Navigation.SelectedItem = Navigation.MenuItems[0];
+            if (serverSection is not null)
+                Navigation.SelectedItem = Navigation.MenuItems.OfType<NavigationViewItem>().First(item => item.Tag is "home");
         }
+        UpdateHomeStatus();
+        UpdateStifleRActions();
     }
 
     private void UpdateVersions(JsonObject result)
@@ -787,7 +873,7 @@ public sealed partial class MainWindow : Window
     private async Task<JsonObject> RunOperationAsync(string action, object request, CancellationToken token, string passcode = "", DashboardCredentials? dashboardCredentials = null)
     {
         ActivityBox.Text = $"Starting {action}...";
-        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload")
+        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload")
         {
             ConnectionDot.Fill = new SolidColorBrush(Colors.Goldenrod);
             ConnectionText.Text = $"Checking server access: {settings.Server}";
@@ -795,20 +881,54 @@ public sealed partial class MainWindow : Window
         var outcome = await worker.RunAsync(action, request, passcode, resetConnection,
             new Progress<string>(text => ActivityBox.Text = text), token, dashboardCredentials);
         resetConnection = false;
-        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload")
+        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload")
         {
             SetConnection(outcome.Completion.Connection);
             if (!outcome.Completion.Success && connected)
                 ConnectionText.Text += outcome.Completion.ErrorKind == "ImportForbidden" ? " | Import forbidden (403)" : " | Operation failed";
         }
         if (!outcome.Completion.Success)
-            throw new InvalidOperationException($"{outcome.Completion.ErrorMessage}\n\nOperation files: {outcome.RunDirectory}");
+        {
+            var message = outcome.Completion.ErrorMessage;
+            if (!connected && action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload")
+            {
+                connectionDiagnostic = await ReadFailedConnectionDiagnosticAsync(token);
+                message += $"{Environment.NewLine}{Environment.NewLine}{connectionDiagnostic}";
+                ActivityBox.Text += $"{Environment.NewLine}{connectionDiagnostic}";
+                UpdateHomeStatus();
+            }
+            throw new InvalidOperationException($"{message}\n\nOperation files: {outcome.RunDirectory}");
+        }
         return outcome.Result!;
+    }
+
+    private async Task<string> ReadFailedConnectionDiagnosticAsync(CancellationToken token)
+    {
+        if (!UsingLocalServer)
+            return "The selected server is remote. Its Windows service status was not checked; run Companion on that DeployR server to inspect DeployRService.";
+        try
+        {
+            var outcome = await worker.RunAsync("ServiceStatus", new { }, "", false,
+                new Progress<string>(text => ActivityBox.Text += Environment.NewLine + text), token);
+            if (!outcome.Completion.Success)
+                return $"Could not read the local DeployRService status: {outcome.Completion.ErrorMessage}\nDiagnostic logs: {outcome.RunDirectory}";
+            var status = outcome.Result!["status"]?.GetValue<string>()
+                ?? throw new InvalidDataException("The service check did not return a status.");
+            return ServerConnectionDiagnostics.DescribeLocalService(status);
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or UnauthorizedAccessException or JsonException)
+        {
+            return $"Could not read the local DeployRService status: {exception.Message}";
+        }
     }
 
     private void SetBusy(bool value)
     {
         busy = value;
+        StifleRPane.IsEnabled = !value;
+        UpdateStifleRActions();
+        HomePane.IsEnabled = !value;
+        UpdateProductUpdateActions();
         SettingsPane.IsEnabled = !value;
         OfficePane.IsEnabled = !value;
         AutomationPane.IsEnabled = !value;
@@ -838,6 +958,7 @@ public sealed partial class MainWindow : Window
             item.IsEnabled = !value;
         if (Navigation.SettingsItem is NavigationViewItem settingsItem) settingsItem.IsEnabled = !value;
         UpdateSelection();
+        UpdateHomeStatus();
     }
 
     private async Task ExecuteAsync(Func<CancellationToken, Task> operation)
@@ -915,6 +1036,7 @@ public sealed partial class MainWindow : Window
         Notify("Connected", "The authenticated session will be reused for imports.", InfoBarSeverity.Success);
         if (OfficePane.Visibility == Visibility.Visible) await RefreshOfficeStatusAsync(token);
         if (ApplicationsPane.Visibility == Visibility.Visible) await RefreshApplicationsAsync(token);
+        if (StifleRPane.Visibility == Visibility.Visible) await RefreshStifleRAsync(token);
     }
 
     private async void Refresh_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
@@ -934,7 +1056,8 @@ public sealed partial class MainWindow : Window
         if (ids.Length == 0) throw new InvalidOperationException("Select one or more step definitions.");
         CaptureSettings();
         if (await AskAsync("Import selected steps?", $"Scan and import {ids.Length} step(s) into {settings.Server}? You can review or skip conflicts before any server changes.", "Scan & import") != ContentDialogResult.Primary) return;
-        var result = await RunOperationAsync("Preflight", new { settings.Server, settings.ModulePath, settings.DownloadPath, ids, manifestPath = store.CatalogPath }, token, GetConnectionPasscode());
+        var downloadPath = await ResolveStorageAsync("Content", token);
+        var result = await RunOperationAsync("Preflight", new { settings.Server, settings.ModulePath, downloadPath, ids, manifestPath = store.CatalogPath }, token, GetConnectionPasscode());
         var plan = result.Deserialize<ImportPlan>(CompanionJson.Options) ?? throw new InvalidDataException("The import scan returned no plan.");
         var decisions = new List<ImportDecision>();
         foreach (var item in plan.Items)
@@ -988,18 +1111,11 @@ public sealed partial class MainWindow : Window
         return Task.CompletedTask;
     });
 
-    private async void Browse_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async _ =>
+    private async void BrowseSourceRepo_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async _ =>
     {
         var picker = new FolderPicker(AppWindow.Id);
         var folder = await picker.PickSingleFolderAsync();
-        if (folder is not null) DownloadBox.Text = folder.Path;
-    });
-
-    private async void BrowseOfficePath_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async _ =>
-    {
-        var picker = new FolderPicker(AppWindow.Id);
-        var folder = await picker.PickSingleFolderAsync();
-        if (folder is not null) OfficePathBox.Text = folder.Path;
+        if (folder is not null) SourceRepoBox.Text = folder.Path;
     });
 
     private async void BrowseOfficeXml_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async _ =>
@@ -1124,6 +1240,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         var createNewVersion = OfficeCreateNewVersion.IsChecked == true;
+        var officePath = await ResolveStorageAsync("Office", token);
         var target = existingId.Length == 0
             ? $"Create a new folder-type application named '{name}'."
             : createNewVersion
@@ -1133,13 +1250,13 @@ public sealed partial class MainWindow : Window
             $"{target}\n\nAvailable Office build: {availableBuild}." +
             (uploadedBuild is not null ? $" An updated build is available; previously uploaded: {uploadedBuild}." : " No previously uploaded build was identified.") +
             $"\n\nDownload and run Microsoft's Office Deployment Tool, download the configured Office files, then upload them through {settings.DashboardUrl}. " +
-            $"The download can be several gigabytes. Files will be retained under {settings.OfficePath}. " +
+            $"The download can be several gigabytes. Files will be retained under {officePath}. " +
             "Silent tool extraction accepts the Office Deployment Tool license. SourcePath and DownloadPath in imported XML are removed so the package uses its local content. " +
             "Any product keys or other settings in the XML will be included in the uploaded content. Server items and versions are not rolled back if an upload fails.",
             existingId.Length == 0 ? "Build and upload" : createNewVersion ? "Add version" : "Overwrite version 1");
         if (answer != ContentDialogResult.Primary) return;
         ActivityDrawer.IsExpanded = true;
-        var folder = await OfficePackage.PrepareAsync(settings.OfficePath, configuration,
+        var folder = await OfficePackage.PrepareAsync(officePath, configuration,
             new Progress<string>(text => ActivityBox.Text = text), token);
         var result = await RunOperationAsync("OfficeUpload",
             new { settings.DashboardUrl, name, existingId, contentFolder = folder, createNewVersion,
@@ -1226,7 +1343,8 @@ public sealed partial class MainWindow : Window
             if (item is not null)
             {
                 card.LoadServerTags(settings.Server, item["id"]?.GetValue<string>() ?? "",
-                    ReadApplicationTags(item["itemTags"]), ReadApplicationTags(item["versionTags"]));
+                    ReadApplicationTags(item["itemTags"], card.Definition.Name, "content item"),
+                    ReadApplicationTags(item["versionTags"], card.Definition.Name, "content version"));
                 var updated = item["lastModifiedDate"]?.GetValue<string>() ?? "";
                 card.ServerStatus.Text = exists
                     ? $"DeployR: {(installed.Length == 0 ? "Build unknown" : installed)} | Last updated: {(updated.Length == 0 ? "Not recorded" : DateTimeOffset.Parse(updated, CultureInfo.InvariantCulture).ToLocalTime().ToString("g"))}"
@@ -1251,14 +1369,15 @@ public sealed partial class MainWindow : Window
         if (errors.Count > 0) throw new InvalidOperationException(string.Join("\n", errors));
     }
 
-    private static string[] ReadApplicationTags(JsonNode? value)
+    private static string[] ReadApplicationTags(JsonNode? value, string application, string level)
     {
         if (value is null) return [];
-        if (value is not JsonArray tags) throw new InvalidDataException("Application status returned invalid tags.");
+        if (value is not JsonArray tags)
+            throw new InvalidDataException($"{application}: {level} tags must be a JSON array, but the worker returned {value.GetValueKind()}. Refresh using the latest Companion worker.");
         return tags.Select(tag =>
         {
             if (tag is JsonValue json && json.TryGetValue<string>(out var text)) return text;
-            throw new InvalidDataException("Application status returned a non-text tag.");
+            throw new InvalidDataException($"{application}: {level} tags contain a non-text value ({tag?.GetValueKind().ToString() ?? "Null"}).");
         }).Where(tag => !string.IsNullOrWhiteSpace(tag)).ToArray();
     }
 
@@ -1295,7 +1414,8 @@ public sealed partial class MainWindow : Window
         var uploadAuthentication = useDashboardUpload
             ? "This remote system will upload through the StifleR Dashboard; you will be prompted for Dashboard credentials after confirmation."
             : "On the DeployR server, the authenticated DeployR connection creates and uploads a WIM without Dashboard credentials.";
-        if (await AskAsync("Create/update applications?", $"{summary}\n\nVersion 1 overwrites permanently replace its content. Other versions are unchanged. Downloads use official vendor/release sources. Installers are not run locally. {uploadAuthentication} New versions remain in development.\n\nFiles are retained under {settings.DownloadPath}. Failed uploads can leave metadata; completed changes are not rolled back.", "Download and upload") != ContentDialogResult.Primary) return;
+        var downloadPath = await ResolveStorageAsync("Applications", token);
+        if (await AskAsync("Create/update applications?", $"{summary}\n\nVersion 1 overwrites permanently replace its content. Other versions are unchanged. Downloads use official vendor/release sources. Installers are not run locally. {uploadAuthentication} New versions remain in development.\n\nFiles are retained under {downloadPath}. Failed uploads can leave metadata; completed changes are not rolled back.", "Download and upload") != ContentDialogResult.Primary) return;
         DashboardCredentials? dashboardCredentials = null;
         if (useDashboardUpload)
         {
@@ -1311,7 +1431,7 @@ public sealed partial class MainWindow : Window
             try
             {
                 plan.Card.State.Text = "Downloading...";
-                var package = await ApplicationPackage.PrepareAsync(plan.Card.Definition, plan.Release, settings.DownloadPath,
+                var package = await ApplicationPackage.PrepareAsync(plan.Card.Definition, plan.Release, downloadPath,
                     new Progress<string>(text => ActivityBox.Text = text), token);
                 plan.Card.State.Text = "Uploading...";
                 var result = await RunOperationAsync(useDashboardUpload ? "DashboardApplicationUpload" : "ApplicationUpload", new
@@ -1387,7 +1507,7 @@ public sealed partial class MainWindow : Window
 
     private async void Cancel_Click(object sender, RoutedEventArgs args)
     {
-        if (!busy || dialogOpen) return;
+        if (!busy || dialogOpen || installingProducts) return;
         try
         {
             if (await AskAsync("Cancel this operation?", "Already imported items and applied metadata changes will remain on the server. The authenticated worker session will be discarded.", "Cancel operation", "Keep working") != ContentDialogResult.Primary) return;
@@ -1403,11 +1523,17 @@ public sealed partial class MainWindow : Window
     {
         if (allowClose) return;
         args.Cancel = true;
+        if (installingProducts)
+        {
+            Notify("Product upgrade in progress", "Wait for the upgrade to finish before closing Companion. Check the activity/MSI logs for progress.", InfoBarSeverity.Warning);
+            return;
+        }
         if (closing || dialogOpen) return;
         closing = true;
         try
         {
             if (busy && await AskAsync("Close DeployR Companion?", "Cancel the running operation and close? Already imported items and applied metadata changes will remain.", "Cancel operation & close", "Keep open") != ContentDialogResult.Primary) return;
+            if (!await ConfirmDiscardAutomationAsync()) return;
             operationCancellation?.Cancel();
             automationTimer?.Stop();
             worker.Dispose();

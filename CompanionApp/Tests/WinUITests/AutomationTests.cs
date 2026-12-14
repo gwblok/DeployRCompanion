@@ -1,5 +1,7 @@
 using System.Xml.Linq;
 using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using DeployRCompanion;
 
 internal static class AutomationTests
@@ -7,6 +9,50 @@ internal static class AutomationTests
     public static async Task RunAsync(string root)
     {
         static void Check(bool success, string message) { if (!success) throw new InvalidOperationException(message); }
+        static void ValidateTaskXml(XDocument xml)
+        {
+            dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service")!)!;
+            service.Connect();
+            // TASK_VALIDATE_ONLY checks Windows' schema without registering or running a task.
+            service.GetFolder(@"\").RegisterTask($"DeployRCompanion-Validation-{Guid.NewGuid():N}",
+                xml.ToString(), 1, "SYSTEM", null, 5, null);
+        }
+        if (AutomationEnvironment.IsAdministrator)
+        {
+            var shared = Path.Combine(root, "shared-data");
+            AutomationEnvironment.SecureDirectory(shared, readableByUsers: true);
+            var current = Path.Combine(shared, "DeployRCompanion", "Automation");
+            AutomationEnvironment.SecureDirectory(current, readableByUsers: true);
+            Directory.CreateDirectory(Path.Combine(current, "Jobs"));
+            Directory.CreateDirectory(Path.Combine(current, "Runs"));
+            var jobFile = Path.Combine(current, "Jobs", "fixture.json");
+            var logFile = Path.Combine(current, "Runs", "activity.log");
+            File.WriteAllText(jobFile, "saved job fixture");
+            File.WriteAllText(logFile, "existing log fixture");
+            var user = WindowsIdentity.GetCurrent().User!;
+            foreach (var item in new FileSystemInfo[] { new DirectoryInfo(current),
+                new FileInfo(Path.Combine(current, "Jobs", "fixture.json")), new FileInfo(Path.Combine(current, "Runs", "activity.log")) })
+            {
+                var acl = item is DirectoryInfo directory ? (FileSystemSecurity)directory.GetAccessControl() : ((FileInfo)item).GetAccessControl();
+                var rules = acl.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().ToArray();
+                var read = rules.Single(rule => rule.IdentityReference.Value == "S-1-5-32-545");
+                Check((read.FileSystemRights & FileSystemRights.ReadAndExecute) == FileSystemRights.ReadAndExecute &&
+                    (read.FileSystemRights & (FileSystemRights.Write | FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles |
+                        FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership)) == 0 &&
+                    !rules.Any(rule => rule.IdentityReference == user),
+                    $"Shared data did not grant Users read-only access or retained the accidental Full Control rule: {item.FullName}");
+            }
+            AutomationEnvironment.SecureDirectory(current, readableByUsers: true);
+            var changed = new DirectoryInfo(current).GetAccessControl();
+            changed.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, AccessControlType.Allow));
+            new DirectoryInfo(current).SetAccessControl(changed);
+            var denied = false;
+            try { AutomationEnvironment.SecureDirectory(current, readableByUsers: true); }
+            catch (UnauthorizedAccessException) { denied = true; }
+            Check(denied, "Public read access allowed untrusted write access to bypass the automation protection.");
+            Console.WriteLine("PASS: fresh automation data grants inherited Users read-only access and rejects unsafe writes without preparation");
+        }
+        else Console.WriteLine("SKIP: shared-data filesystem ACL checks require an elevated test process.");
         var store = new AutomationStore(Path.Combine(root, "automation"));
         var job = new AutomationJob
         {
@@ -17,14 +63,58 @@ internal static class AutomationTests
         };
         store.SaveJob(job);
         var saved = File.ReadAllText(store.JobPath(job.Id));
+        var legacyConfiguration = System.Text.Json.Nodes.JsonNode.Parse(saved)!.AsObject();
+        legacyConfiguration.Remove("versionMode");
+        legacyConfiguration.Remove("versionStatus");
+        File.WriteAllText(store.JobPath(job.Id), legacyConfiguration.ToJsonString(CompanionJson.Options));
+        Check(store.LoadJob(job.Id).VersionMode == "Append", "An older job did not retain append-only behavior.");
+        Check(store.LoadJob(job.Id).VersionStatus == "In Development", "An older job did not retain In Development status.");
+        var legacyFingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            System.Text.Json.JsonSerializer.Serialize(new
+            {
+                job.Id, job.Revision, job.Name, job.Server, job.SourceRepo, job.RunnerPath, job.Frequency,
+                job.DayOfWeek, job.Hour, job.Minute, job.RetentionDays, job.Applications
+            }, CompanionJson.Options))));
+        Check(job.Fingerprint == legacyFingerprint, "Existing append-only SYSTEM verification fingerprints changed.");
+        job.VersionMode = "Overwrite";
+        Check(job.Fingerprint != legacyFingerprint, "Changing version handling did not change the verification fingerprint.");
+        store.SaveJob(job);
+        Check(store.LoadJob(job.Id).VersionMode == "Overwrite", "Overwrite mode did not survive saving and loading a job.");
+        job.VersionMode = "invalid";
+        var invalidMode = false;
+        try { store.SaveJob(job); }
+        catch (InvalidDataException) { invalidMode = true; }
+        Check(invalidMode && store.LoadJob(job.Id).VersionMode == "Overwrite", "Invalid version handling was saved.");
+        job.VersionMode = "Overwrite";
+        var overwriteFingerprint = job.Fingerprint;
+        job.VersionStatus = "Active";
+        Check(job.Fingerprint != overwriteFingerprint, "Changing the uploaded status did not change its verification fingerprint.");
+        store.SaveJob(job);
+        Check(store.LoadJob(job.Id).VersionStatus == "Active", "Active status did not survive saving and loading.");
+        job.VersionStatus = "Deprecated";
+        var invalidStatus = false;
+        try { store.SaveJob(job); }
+        catch (InvalidDataException) { invalidStatus = true; }
+        Check(invalidStatus && store.LoadJob(job.Id).VersionStatus == "Active", "An unsupported upload status was saved.");
+        job.VersionStatus = "In Development";
+        job.VersionMode = "Append";
+        store.SaveJob(job);
         Check(store.LoadJob(job.Id).Applications.Count == 3 && !store.IsVerified(job), "New job was verified implicitly.");
         var engine = new AutomationEngine(store);
         var state = new FakeState();
-        IAutomationBackend Backend(string directory, Action<string> log) => new FakeBackend(state);
+        IAutomationBackend Backend(string directory, Action<string> log) => new FakeBackend(state, job.VersionStatus);
         Check(await engine.RunAsync(job, false, "S-1-5-18", Backend, CancellationToken.None) == 1 && state.Checks == 0,
             "An unverified job performed work.");
         Check(await engine.RunAsync(job, true, "S-1-5-18", Backend, CancellationToken.None) == 0 && store.IsVerified(job) &&
             state.Downloads == 0 && state.Uploads == 0, "SYSTEM verification wrote application content or failed to persist.");
+        job.VersionMode = "Overwrite";
+        Check(!store.IsVerified(job), "Changing to overwrite reused append-mode SYSTEM verification.");
+        job.VersionMode = "Append";
+        Check(store.IsVerified(job), "Restoring the unchanged append configuration lost its verification.");
+        job.VersionStatus = "Active";
+        Check(!store.IsVerified(job), "Changing to Active reused In Development SYSTEM verification.");
+        job.VersionStatus = "In Development";
+        Check(store.IsVerified(job), "Restoring the unchanged upload status lost its verification.");
         store.SaveJob(job);
         saved = File.ReadAllText(store.JobPath(job.Id));
         Check(!store.IsVerified(job), "Saving a job did not require a fresh SYSTEM check.");
@@ -61,6 +151,18 @@ internal static class AutomationTests
         var checks = state.Checks;
         Check(await engine.RunAsync(job, false, "S-1-5-18", Backend, CancellationToken.None) == 1 && state.Checks == checks,
             "A changed job performed work without verification.");
+        state.Updated = false;
+        job.VersionStatus = "Active";
+        store.SaveJob(job);
+        await engine.RunAsync(job, true, "S-1-5-18", Backend, CancellationToken.None);
+        Check(await engine.RunAsync(job, false, "S-1-5-18", Backend, CancellationToken.None) == 0,
+            "An Active-status update failed.");
+        var activeReport = store.LoadRuns(job.Id).First();
+        job.VersionStatus = "In Development";
+        Check(activeReport.Applications.Single(app => app.Outcome == "Updated") is { ContentStatus: "Active" } active &&
+            active.Summary.Contains("(Active)") &&
+            store.LoadRuns(job.Id).First().Applications.Single(app => app.Outcome == "Updated").ContentStatus == "Active",
+            "Run history lost the confirmed upload status when the job status changed.");
 
         var old = new AutomationRun { JobId = job.Id, Started = DateTimeOffset.UtcNow.AddDays(-40),
             Finished = DateTimeOffset.UtcNow.AddDays(-40), Outcome = "Succeeded" };
@@ -105,13 +207,71 @@ internal static class AutomationTests
             xml.Descendants(ns + "Enabled").First(element => element.Parent!.Name == ns + "Settings").Value == "false" &&
             xml.Descendants(ns + "Arguments").Single().Value == $"--run {job.Id}" &&
             xml.Descendants(ns + "CalendarTrigger").Any(), "Task definition did not enforce disabled SYSTEM execution and job isolation.");
+        ValidateTaskXml(xml);
         job.Frequency = "Weekly";
         job.DayOfWeek = 5;
         xml = XDocument.Parse(AutomationTaskScheduler.PreviewXml(job));
         Check(xml.Descendants(ns + "DaysOfWeek").Single().Element(ns + "Friday") is not null, "Weekly task day was incorrect.");
+        ValidateTaskXml(xml);
         xml = XDocument.Parse(AutomationTaskScheduler.PreviewXml(job, verification: true));
         Check(!xml.Descendants(ns + "CalendarTrigger").Any() && xml.Descendants(ns + "Arguments").Single().Value == $"--verify {job.Id}",
             "Verification scheduled recurring work or ran updates.");
+        ValidateTaskXml(xml);
+        Check(!xml.Descendants(ns + "RestartOnFailure").Any(),
+            "One-shot SYSTEM verification must not specify an incomplete retry policy.");
+
+        var oldTask = new MigrationTask { State = 3, Enabled = true };
+        var oldFolder = new MigrationFolder(oldTask);
+        var newFolder = new MigrationFolder(oldTask);
+        AutomationTaskScheduler.ReplaceTask(newFolder, oldFolder, job.Id, job.Name, new object());
+        Check(newFolder.RegisteredName == job.Name && oldFolder.DeletedName == job.Id && !oldTask.Enabled &&
+            AutomationTaskScheduler.GetTaskId(newFolder.RegisteredName, $"--run {job.Id}") == job.Id,
+            "Renaming a GUID task failed to use the job name, preserve its identity, or remove the disabled original.");
+        oldTask = new MigrationTask { State = 4, Enabled = true };
+        oldFolder = new MigrationFolder(oldTask);
+        newFolder = new MigrationFolder(oldTask);
+        rejected = false;
+        try { AutomationTaskScheduler.ReplaceTask(newFolder, oldFolder, job.Id, job.Name, new object()); }
+        catch (InvalidOperationException) { rejected = true; }
+        Check(rejected && oldTask.Enabled && newFolder.RegisteredName is null && oldFolder.DeletedName is null,
+            "Moving a running legacy task was allowed.");
+        oldTask = new MigrationTask { State = 3, Enabled = true };
+        oldFolder = new MigrationFolder(oldTask);
+        newFolder = new MigrationFolder(oldTask) { FailRegistration = true };
+        rejected = false;
+        try { AutomationTaskScheduler.ReplaceTask(newFolder, oldFolder, job.Id, job.Name, new object()); }
+        catch (IOException) { rejected = true; }
+        Check(rejected && !oldTask.Enabled && oldFolder.DeletedName is null,
+            "Failed task registration removed the legacy task or left it enabled.");
+        Check(AutomationTaskScheduler.GetTaskId("Verify-app updates", $"--run {job.Id}") == job.Id &&
+            AutomationTaskScheduler.GetTaskId($"Verify-{job.Id}", $"--verify {job.Id}") == $"Verify-{job.Id}" &&
+            AutomationTaskScheduler.GetTaskId("Unmanaged task", "--run invalid") == "Unmanaged task",
+            "Friendly task names confused update, verification, or unmanaged task identities.");
+
+        var names = new AutomationStore(Path.Combine(root, "names"));
+        var originalName = job.Name;
+        job.Name = new string('N', AutomationJob.MaxNameLength);
+        names.SaveJob(job);
+        foreach (var invalidName in new[] { new string('N', AutomationJob.MaxNameLength + 1), @"Nightly\apps", "Nightly: apps", "Nightly apps.", " Nightly apps" })
+        {
+            job.Name = invalidName;
+            rejected = false;
+            try { names.ValidateJobName(job); }
+            catch (InvalidDataException) { rejected = true; }
+            Check(rejected, $"An invalid Windows task name was accepted: '{invalidName}'.");
+        }
+        job.Name = originalName;
+        names.SaveJob(job);
+        var duplicate = new AutomationJob
+        {
+            Name = job.Name.ToUpperInvariant(), Server = job.Server, RunnerPath = job.RunnerPath,
+            Applications = job.Applications
+        };
+        rejected = false;
+        try { names.SaveJob(duplicate); }
+        catch (InvalidDataException) { rejected = true; }
+        Check(rejected && names.LoadJobs().Single().Id == job.Id && names.LoadJob(job.Id).Name == job.Name,
+            "Task-name collisions were allowed or renaming lost the saved job identity.");
         _ = new AutomationTaskScheduler().List();
         var pidPath = Path.Combine(root, "contained-child.pid");
         var info = new ProcessStartInfo(AutomationEnvironment.PowerShellPath) { UseShellExecute = false, CreateNoWindow = true };
@@ -139,7 +299,32 @@ internal static class AutomationTests
             if (child is not null) { if (!child.HasExited) child.Kill(); child.Dispose(); }
         }
         Console.WriteLine("PASS: saved automation jobs, SYSTEM verification gates, partial failures, idempotency, overlap locks, retention, and task definitions");
+        Console.WriteLine("PASS: Windows validates daily, weekly, and SYSTEM verification XML without creating tasks; friendly-name migration disables first and preserves failed registrations");
+        Console.WriteLine("PASS: job/task names preserve GUID identity, allow 120 characters, reject invalid names and case-insensitive collisions");
         Console.WriteLine("PASS: unattended worker and descendants terminate when the runner's process-job handle closes");
+    }
+
+    public sealed class MigrationTask
+    {
+        public int State { get; set; }
+        public bool Enabled { get; set; }
+    }
+
+    public sealed class MigrationFolder(MigrationTask task)
+    {
+        public string? RegisteredName { get; private set; }
+        public string? DeletedName { get; private set; }
+        public bool FailRegistration { get; init; }
+        public MigrationTask GetTask(string name) => task;
+        public void RegisterTaskDefinition(string name, object definition, int flags, string user,
+            object? password, int logonType, string security)
+        {
+            if (task.Enabled) throw new InvalidOperationException("The legacy task was not disabled before registration.");
+            if (flags != 2) throw new InvalidOperationException("Renaming must create a new task without overwriting an existing task.");
+            if (FailRegistration) throw new IOException("Fixture registration failure.");
+            RegisteredName = name;
+        }
+        public void DeleteTask(string name, int flags) => DeletedName = name;
     }
 
     private sealed class FakeState
@@ -148,7 +333,7 @@ internal static class AutomationTests
         public bool FailVlc, UnknownBuild, Updated;
     }
 
-    private sealed class FakeBackend(FakeState state) : IAutomationBackend
+    private sealed class FakeBackend(FakeState state, string status) : IAutomationBackend
     {
         public Task VerifyEnvironmentAsync(CancellationToken token) => Task.CompletedTask;
         public Task<AutomationInventory> CheckAsync(AutomationApplication app, CancellationToken token)
@@ -171,7 +356,7 @@ internal static class AutomationTests
         {
             state.Uploads++;
             state.Updated = true;
-            return Task.FromResult(new AutomationUpload(false, 4));
+            return Task.FromResult(new AutomationUpload(false, 4, status));
         }
         public void Dispose() { }
     }

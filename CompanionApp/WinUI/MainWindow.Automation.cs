@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -10,7 +12,12 @@ public sealed partial class MainWindow
     public sealed record AutomationJobRow(AutomationJob Job, AutomationTaskStatus? Task, bool Verified)
     {
         public string Name => Job.Name;
-        public string Details => $"{Job.Schedule}\n{Job.ApplicationSummary}\n{Task?.Summary ?? "Task missing - save to recreate"}\nSYSTEM check: {(Verified ? "Passed for saved configuration" : "Required")}";
+        public string State => Task is null ? "Task missing" : Task.Running ? Task.State : Task.Enabled ? "Enabled" : "Disabled";
+        public string Schedule => Job.Schedule;
+        public string NextRun => Task is { Enabled: true } ? Task.NextRun?.ToString("g") ?? "Not scheduled" : "Not scheduled";
+        public string LastResult => Task?.LastRun is null ? "Not run" : Task.Running ? Task.State :
+            Task.LastResult == 0 ? "Successful" : $"0x{unchecked((uint)Task.LastResult):X8}";
+        public string Details => $"{Job.Schedule}\n{Job.ApplicationSummary}\nVersion handling: {Job.VersionMode}; status: {Job.VersionStatus}\n{Task?.Summary ?? "Task missing - save to recreate"}\nSYSTEM check: {(Verified ? "Passed for saved configuration" : "Required")}";
     }
 
     private sealed record AutomationAppFields(ApplicationDefinition Definition, CheckBox Selected, ComboBox Architecture, ComboBox Language, TextBlock Binding)
@@ -24,9 +31,15 @@ public sealed partial class MainWindow
     private string? editingAutomationId;
     private bool loadingAutomation;
     private bool refreshingAutomation;
+    private enum AutomationView { List, Details, Editor }
+    private AutomationView automationView;
+    private string automationEditorBaseline = "";
+    private bool AutomationEditorIsDirty => automationView == AutomationView.Editor &&
+        AutomationEditorSnapshot() != automationEditorBaseline;
 
     private void InitializeAutomation()
     {
+        AutomationName.MaxLength = AutomationJob.MaxNameLength;
         foreach (var app in ApplicationPackage.Catalog)
         {
             var selected = new CheckBox { Content = app.Name };
@@ -49,7 +62,21 @@ public sealed partial class MainWindow
             panel.Children.Add(binding);
             AutomationApplicationFields.Children.Add(panel);
             automationAppFields.Add(new AutomationAppFields(app, selected, architecture, language, binding));
+            selected.Checked += (_, _) => UpdateAutomationDraft();
+            selected.Unchecked += (_, _) => UpdateAutomationDraft();
+            architecture.SelectionChanged += (_, _) => UpdateAutomationDraft();
+            language.SelectionChanged += (_, _) => UpdateAutomationDraft();
         }
+        AutomationName.TextChanged += (_, _) => UpdateAutomationDraft();
+        AutomationFrequency.SelectionChanged += (_, _) =>
+        {
+            AutomationDay.IsEnabled = AutomationFrequency.SelectedIndex == 1;
+            UpdateAutomationDraft();
+        };
+        foreach (var combo in new[] { AutomationDay, AutomationVersionMode, AutomationVersionStatus })
+            combo.SelectionChanged += (_, _) => UpdateAutomationDraft();
+        AutomationTime.SelectedTimeChanged += (_, _) => UpdateAutomationDraft();
+        AutomationRetention.ValueChanged += (_, _) => UpdateAutomationDraft();
         automationTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
         automationTimer.Tick += async (_, _) =>
         {
@@ -81,34 +108,29 @@ public sealed partial class MainWindow
             {
                 AutomationManage.IsEnabled = false;
                 AutomationAvailability.Text = registryWarning ?? "Scheduled Tasks are available only on the DeployR server. Remote task creation is not supported.";
-                AutomationSummary.Text = "Run Companion as administrator on the server to create jobs and view protected reports.";
+                AutomationSummary.Text = "Run Companion as administrator on the server to create tasks and view reports.";
                 return;
             }
             if (!AutomationEnvironment.IsAdministrator)
             {
                 AutomationManage.IsEnabled = false;
                 AutomationAvailability.Text = "Run DeployR Companion as administrator on the DeployR server to manage Scheduled Tasks and read protected logs.";
-                AutomationSummary.Text = "Jobs run as Local SYSTEM independently of the signed-in user.";
+                AutomationSummary.Text = "Tasks run as Local SYSTEM independently of the signed-in user.";
                 return;
             }
             AutomationEnvironment.RequireServer();
+            if (Directory.Exists(AutomationEnvironment.LegacyDataRoot))
+            {
+                AutomationManage.IsEnabled = false;
+                AutomationAvailability.Text = $"Legacy automation data exists at {AutomationEnvironment.LegacyDataRoot}. An administrator must migrate it to {AutomationEnvironment.DataRoot} before managing tasks.";
+                AutomationSummary.Text = "This version does not migrate legacy data. Existing tasks and logs have not been changed.";
+                return;
+            }
             AutomationEnvironment.RequireSecureData();
-            AutomationAvailability.Text = $"Local server: {registryConnection.Server} | Task Scheduler: {AutomationTaskScheduler.FolderPath} | Logs: {automationStore.Root}\nThese jobs use this server's registry connection, not the selected server profile.";
+            AutomationAvailability.Text = $"Local server: {registryConnection.Server} | Task Scheduler: {AutomationTaskScheduler.FolderPath} | Logs: {automationStore.Root}\nThese tasks use this server's registry connection, not the selected server profile.";
             var selectedId = (AutomationJobs.SelectedItem as AutomationJobRow)?.Job.Id;
             var selectedRunId = (AutomationHistory.SelectedItem as AutomationRun)?.Id;
-            var snapshot = await Task.Run(() =>
-            {
-                token.ThrowIfCancellationRequested();
-                var jobs = automationStore.LoadJobs();
-                var tasks = new AutomationTaskScheduler().List();
-                var runs = automationStore.LoadRuns();
-                foreach (var run in runs.Where(run => run.Finished is null))
-                {
-                    var taskId = run.Kind == "Verification" ? $"Verify-{run.JobId}" : run.JobId;
-                    if (!tasks.Any(task => task.Id == taskId && task.Running)) run.Outcome = "Interrupted (no completion recorded)";
-                }
-                return (jobs, tasks, runs);
-            }, token);
+            var snapshot = await ReadAutomationSnapshotAsync(token);
             var rows = snapshot.jobs.Select(job => new AutomationJobRow(job, snapshot.tasks.SingleOrDefault(task => task.Id == job.Id),
                 snapshot.runs.FirstOrDefault(run => run.JobId == job.Id && run.ConfigurationHash == job.Fingerprint &&
                     run.Kind == "Verification") is { Outcome: "Succeeded", Finished: not null, Identity: "S-1-5-18" })).ToList();
@@ -123,14 +145,16 @@ public sealed partial class MainWindow
             }
             finally { loadingAutomation = false; }
             ShowAutomationReport();
+            UpdateAutomationDetails();
+            AutomationEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             var orphaned = snapshot.tasks.Where(task => !task.Id.StartsWith("Verify-", StringComparison.Ordinal) &&
                 !snapshot.jobs.Any(job => job.Id == task.Id)).Select(task => task.Id).ToArray();
-            AutomationSummary.Text = $"{rows.Count} job(s), {snapshot.tasks.Count(task => task.Enabled && !task.Id.StartsWith("Verify-", StringComparison.Ordinal))} enabled, " +
+            AutomationSummary.Text = $"{rows.Count} task(s), {snapshot.tasks.Count(task => task.Enabled && !task.Id.StartsWith("Verify-", StringComparison.Ordinal))} enabled, " +
                 $"{snapshot.tasks.Count(task => task.Running)} running. Reports refresh every 15 seconds." +
                 (orphaned.Length == 0 ? "" : $"\nUnmanaged tasks in this folder (not modified): {string.Join(", ", orphaned)}");
             var recent = snapshot.runs.Where(run => run.Kind == "Update" && run.Started >= DateTimeOffset.UtcNow.AddDays(-7))
                 .SelectMany(run => run.Applications.Where(app => app.Outcome == "Updated").Select(app =>
-                    $"{run.Started.ToLocalTime():g}: {app.Name} -> {app.AvailableVersion}, DeployR v{app.ContentVersion} (In Development) [{run.JobName}]")).Take(15).ToArray();
+                    $"{run.Started.ToLocalTime():g}: {app.Name} -> {app.AvailableVersion}, DeployR v{app.ContentVersion} ({app.ContentStatus}) [{run.JobName}]")).Take(15).ToArray();
             AutomationRecent.Text = recent.Length == 0 ? "No recorded updates in the last 7 days." : string.Join(Environment.NewLine, recent);
             AutomationManage.IsEnabled = true;
             automationTimer?.Start();
@@ -138,15 +162,36 @@ public sealed partial class MainWindow
         finally { refreshingAutomation = false; }
     }
 
+    private Task<(List<AutomationJob> jobs, List<AutomationTaskStatus> tasks, List<AutomationRun> runs)> ReadAutomationSnapshotAsync(CancellationToken token) =>
+        Task.Run(() =>
+        {
+            token.ThrowIfCancellationRequested();
+            var jobs = automationStore.LoadJobs();
+            var tasks = new AutomationTaskScheduler().List();
+            var runs = automationStore.LoadRuns();
+            foreach (var run in runs.Where(run => run.Finished is null))
+            {
+                var taskId = run.Kind == "Verification" ? $"Verify-{run.JobId}" : run.JobId;
+                if (!tasks.Any(task => task.Id == taskId && task.Running)) run.Outcome = "Interrupted (no completion recorded)";
+            }
+            return (jobs, tasks, runs);
+        }, token);
+
     private void ShowAutomationEditor(AutomationJob? job)
     {
         editingAutomationId = job?.Id;
-        AutomationEditorTitle.Text = job is null ? "Create update job" : $"Edit: {job.Name}";
+        AutomationEditorTitle.Text = job is null ? "New scheduled task" : $"Edit: {job.Name}";
+        AutomationSave.Content = job is null ? "Create task (disabled)" : "Save changes (disables task)";
+        AutomationSaveHint.Text = job is null
+            ? "Create the task disabled, then Verify SYSTEM and Enable. No existing task will be changed."
+            : "Saving changes disables this task. Verify SYSTEM and Enable again before it can run.";
         AutomationName.Text = job?.Name ?? "";
         AutomationFrequency.SelectedIndex = job?.Frequency == "Weekly" ? 1 : 0;
         AutomationDay.SelectedIndex = job?.DayOfWeek ?? 1;
         AutomationTime.SelectedTime = new TimeSpan(job?.Hour ?? 2, job?.Minute ?? 0, 0);
         AutomationRetention.Value = job?.RetentionDays ?? 30;
+        AutomationVersionMode.SelectedIndex = job?.VersionMode == "Overwrite" ? 1 : 0;
+        AutomationVersionStatus.SelectedIndex = job?.VersionStatus == "Active" ? 1 : 0;
         foreach (var fields in automationAppFields)
         {
             var app = job?.Applications.SingleOrDefault(app => app.AppId == fields.Definition.Id);
@@ -156,10 +201,87 @@ public sealed partial class MainWindow
             fields.ContentId = app?.ContentId ?? "";
             fields.Binding.Text = app is null ? "Existing item resolved when saved." : $"Bound content GUID: {app.ContentId}";
         }
+        automationEditorBaseline = AutomationEditorSnapshot();
+        SetAutomationView(AutomationView.Editor);
+        UpdateAutomationDraft();
+        AutomationName.Focus(FocusState.Programmatic);
+    }
+
+    private string AutomationEditorSnapshot() => JsonSerializer.Serialize(new
+    {
+        AutomationName.Text, Frequency = AutomationFrequency.SelectedIndex, Day = AutomationDay.SelectedIndex,
+        Time = AutomationTime.SelectedTime, Retention = AutomationRetention.Value.ToString(CultureInfo.InvariantCulture),
+        VersionMode = AutomationVersionMode.SelectedIndex, VersionStatus = AutomationVersionStatus.SelectedIndex,
+        Applications = automationAppFields.Select(fields => new
+        {
+            fields.Selected.IsChecked, Architecture = fields.Architecture.SelectedIndex,
+            Language = fields.Language.SelectedIndex, fields.ContentId
+        })
+    }, CompanionJson.Options);
+
+    private void UpdateAutomationDraft()
+    {
+        if (automationView != AutomationView.Editor) return;
+        AutomationEditorState.Text = editingAutomationId is null ? "New task | Not saved yet" :
+            AutomationEditorIsDirty ? "Editing saved task | Unsaved changes" : "Editing saved task | No changes";
+    }
+
+    private void SetAutomationView(AutomationView view)
+    {
+        automationView = view;
+        AutomationListPane.Visibility = view == AutomationView.List ? Visibility.Visible : Visibility.Collapsed;
+        AutomationDetailsPane.Visibility = view == AutomationView.Details ? Visibility.Visible : Visibility.Collapsed;
+        AutomationEditorPane.Visibility = view == AutomationView.Editor ? Visibility.Visible : Visibility.Collapsed;
+        if (view == AutomationView.Details) UpdateAutomationDetails();
+    }
+
+    private void ShowAutomationList()
+    {
+        loadingAutomation = true;
+        try { AutomationJobs.SelectedItem = null; }
+        finally { loadingAutomation = false; }
+        SetAutomationView(AutomationView.List);
+    }
+
+    private void UpdateAutomationDetails()
+    {
+        if (AutomationJobs.SelectedItem is not AutomationJobRow row)
+        {
+            if (automationView == AutomationView.Details) ShowAutomationList();
+            return;
+        }
+        AutomationDetailsTitle.Text = row.Name;
+        AutomationDetailsState.Text = $"Existing task | {row.State}";
+        AutomationSavedConfiguration.Text = $"{row.Job.Schedule}\n\nApplications: {row.Job.ApplicationSummary}\n\n" +
+            $"{row.Job.VersionHandling}\n\nKeep completed logs and downloads: {row.Job.RetentionDays} days\n" +
+            $"Download SourceRepo: {(row.Job.SourceRepo.Length == 0 ? "ProgramData" : row.Job.SourceRepo)}\n\n" +
+            $"{row.Task?.Summary ?? "Task missing - select Edit task and save to recreate it."}";
+        AutomationVerification.Title = row.Verified ? "SYSTEM access verified" : "SYSTEM verification required";
+        AutomationVerification.Severity = row.Verified ? InfoBarSeverity.Success : InfoBarSeverity.Warning;
+        AutomationVerification.Message = row.Verified
+            ? "Read-only SYSTEM checks passed for the saved configuration. Upload permission is checked during an actual update."
+            : "Verify SYSTEM before enabling this task. After editing and saving, verification is required again.";
+        var running = row.Task?.Running == true;
+        AutomationEdit.IsEnabled = !running;
+        AutomationVerify.IsEnabled = row.Task is not null && !running;
+        AutomationEnable.IsEnabled = row.Verified && row.Task is { Enabled: false } && !running;
+        AutomationDisable.IsEnabled = row.Task?.Enabled == true;
+        AutomationRun.IsEnabled = row.Verified && row.Task is { Enabled: true } && !running;
+        AutomationStop.IsEnabled = running;
+        AutomationDelete.IsEnabled = !running;
+    }
+
+    private async Task<bool> ConfirmDiscardAutomationAsync()
+    {
+        if (!AutomationEditorIsDirty) return true;
+        if (dialogOpen) return false;
+        return await AskAsync("Discard unsaved task changes?",
+            "Your task changes have not been saved. Discard them and leave this form? Saved tasks will not be changed.",
+            "Discard changes", "Keep editing") == ContentDialogResult.Primary;
     }
 
     private AutomationJob SelectedAutomationJob() => (AutomationJobs.SelectedItem as AutomationJobRow)?.Job
-        ?? throw new InvalidOperationException("Select a saved job first.");
+        ?? throw new InvalidOperationException("Select a saved task first.");
 
     private static void RequireAutomationManagement()
     {
@@ -178,10 +300,22 @@ public sealed partial class MainWindow
         ShowAutomationEditor(null);
     }
 
+    private void AutomationEdit_Click(object sender, RoutedEventArgs args) => ShowAutomationEditor(SelectedAutomationJob());
+
+    private void AutomationBack_Click(object sender, RoutedEventArgs args) => ShowAutomationList();
+
+    private async void AutomationCancel_Click(object sender, RoutedEventArgs args)
+    {
+        if (!await ConfirmDiscardAutomationAsync()) return;
+        if (editingAutomationId is not null && AutomationJobs.SelectedItem is AutomationJobRow)
+            SetAutomationView(AutomationView.Details);
+        else ShowAutomationList();
+    }
+
     private async void AutomationJob_Changed(object sender, SelectionChangedEventArgs args)
     {
-        if (loadingAutomation || AutomationJobs.SelectedItem is not AutomationJobRow row) return;
-        ShowAutomationEditor(row.Job);
+        if (loadingAutomation || AutomationJobs.SelectedItem is not AutomationJobRow) return;
+        SetAutomationView(AutomationView.Details);
         await ExecuteAsync(RefreshAutomationAsync);
     }
 
@@ -196,7 +330,7 @@ public sealed partial class MainWindow
             ? $"{run.Summary}\nStarted: {run.Started.ToLocalTime():O}\nFinished: {run.Finished?.ToLocalTime().ToString("O") ?? "Not recorded"}\n" +
                 $"Identity: {run.Identity}\n{run.Error}\n\n{string.Join(Environment.NewLine, run.Applications.Select(app => app.Summary))}\n\n" +
                 $"Log: {Path.Combine(automationStore.RunDirectory(run), "activity.log")}"
-            : "Select a saved job and a run to view results.";
+            : "Select a run to view its results. This task has no selected run.";
     }
 
     private async void AutomationSave_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
@@ -209,8 +343,18 @@ public sealed partial class MainWindow
         var job = new AutomationJob
         {
             Id = editingAutomationId ?? Guid.NewGuid().ToString("N"), Name = AutomationName.Text.Trim(), Server = connection.Server,
+            SourceRepo = UsingLocalServer ? SourceRepoBox.Text.Trim()
+                : settings.ServerProfiles.FirstOrDefault(profile => SameServer(profile.Server, connection.Server))?.SourceRepo ?? "",
             Frequency = AutomationFrequency.SelectedIndex == 1 ? "Weekly" : "Daily", DayOfWeek = AutomationDay.SelectedIndex,
             Hour = time.Hours, Minute = time.Minutes, RetentionDays = checked((int)AutomationRetention.Value),
+            VersionMode = AutomationVersionMode.SelectedIndex switch
+            {
+                0 => "Append", 1 => "Overwrite", _ => throw new InvalidDataException("Choose Append or Overwrite for content version handling.")
+            },
+            VersionStatus = AutomationVersionStatus.SelectedIndex switch
+            {
+                0 => "In Development", 1 => "Active", _ => throw new InvalidDataException("Choose In Development or Active for uploaded version status.")
+            },
             Applications = automationAppFields.Where(fields => fields.Selected.IsChecked == true).Select(fields => new AutomationApplication
             {
                 AppId = fields.Definition.Id, ContentId = fields.ContentId.Length == 0 ? Guid.Empty.ToString() : fields.ContentId,
@@ -218,10 +362,13 @@ public sealed partial class MainWindow
             }).ToList()
         };
         job.Validate(requireRunner: false);
-        if (await AskAsync("Save disabled update job?", $"Save '{job.Name}' for {job.ApplicationSummary}?\n\n{job.Schedule}. Keep completed runs for {job.RetentionDays} days. This installs the headless runner under Program Files and creates/replaces a disabled SYSTEM task. Existing tasks are disabled on edit. No applications are uploaded until you verify, enable, and run the saved job.", "Save job") != ContentDialogResult.Primary) return;
+        automationStore.ValidateJobName(job);
+        if (await AskAsync(editingAutomationId is null ? "Create disabled task?" : "Save task changes?",
+            $"Save '{job.Name}' for {job.ApplicationSummary}?\n\n{job.Schedule}. Keep completed runs for {job.RetentionDays} days.\n\n{job.VersionHandling}\n\nThis installs the headless runner under Program Files and creates/replaces a disabled SYSTEM task. Existing tasks are disabled on edit. No applications are uploaded until you verify, enable, and run the saved task.",
+            editingAutomationId is null ? "Create task" : "Save changes") != ContentDialogResult.Primary) return;
         await Task.Run(async () =>
         {
-            AutomationEnvironment.SecureDirectory(automationStore.Root);
+            AutomationEnvironment.SecureDirectory(automationStore.Root, readableByUsers: true);
             var scheduler = new AutomationTaskScheduler();
             job.RunnerPath = scheduler.InstallRunner(Path.Combine(AppContext.BaseDirectory, "Runner"));
             var managementDirectory = Path.Combine(automationStore.Root, "Management", Guid.NewGuid().ToString("N"));
@@ -244,9 +391,9 @@ public sealed partial class MainWindow
         loadingAutomation = true;
         AutomationJobs.SelectedItem = rows.Single(row => row.Job.Id == job.Id);
         loadingAutomation = false;
-        ShowAutomationEditor(job);
+        SetAutomationView(AutomationView.Details);
         await RefreshAutomationAsync(token);
-        Notify("Job saved and disabled", "Verify SYSTEM access, then enable the job. App Settings were not saved or changed.", InfoBarSeverity.Success);
+        Notify("Task saved and disabled", "Verify SYSTEM access, then enable the task. App Settings were not saved or changed.", InfoBarSeverity.Success);
     });
 
     private async void AutomationVerify_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
@@ -257,7 +404,7 @@ public sealed partial class MainWindow
         await RefreshAutomationAsync(token);
         if (run.Outcome != "Succeeded")
             throw new InvalidOperationException($"SYSTEM verification failed. {run.Error}\n{string.Join("\n", run.Applications.Where(app => app.Outcome == "Failed").Select(app => app.Summary))}");
-        Notify("SYSTEM access verified", "Read-only checks passed. You can enable the saved job. Upload write permission will be verified during the first actual update.", InfoBarSeverity.Success);
+        Notify("SYSTEM access verified", "Read-only checks passed. You can enable the saved task. Upload write permission will be verified during the first actual update.", InfoBarSeverity.Success);
     });
 
     private async Task ManageAutomationAsync(Action<AutomationTaskScheduler, AutomationJob> action, CancellationToken token)
@@ -275,34 +422,33 @@ public sealed partial class MainWindow
     private async void AutomationRun_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
     {
         var job = SelectedAutomationJob();
-        if (await AskAsync("Run saved update job?", $"Run '{job.Name}' now? Newer installers will be downloaded and uploaded as new versions In Development. This uses the saved application choices, not unsaved editor changes.", "Run now") == ContentDialogResult.Primary)
+        if (await AskAsync("Run saved task?", $"Run '{job.Name}' now? Newer installers will be downloaded and uploaded.\n\n{job.VersionHandling}\n\nThis uses the saved application choices and version handling.", "Run now") == ContentDialogResult.Primary)
             await ManageAutomationAsync((scheduler, saved) => scheduler.Run(saved), token);
     });
     private async void AutomationStop_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
     {
-        if (await AskAsync("Stop scheduled update?", "Completed updates remain. Stopping an upload can leave an incomplete version; review its run log and server content before retrying.", "Stop job") == ContentDialogResult.Primary)
+        if (await AskAsync("Stop scheduled update?", "Completed updates remain. Stopping an upload can leave an incomplete version; review its run log and server content before retrying.", "Stop task") == ContentDialogResult.Primary)
             await ManageAutomationAsync((scheduler, job) => scheduler.Stop(job), token);
     });
     private async void AutomationDelete_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
     {
         RequireAutomationManagement();
         var job = SelectedAutomationJob();
-        if (await AskAsync("Delete scheduled update job?", $"Delete '{job.Name}' and its task? DeployR content and existing run logs are retained.", "Delete job") != ContentDialogResult.Primary) return;
+        if (await AskAsync("Delete scheduled task?", $"Delete '{job.Name}' and its saved configuration? DeployR content and existing run logs are retained.", "Delete task") != ContentDialogResult.Primary) return;
         await Task.Run(() =>
         {
             var scheduler = new AutomationTaskScheduler();
             if (scheduler.List().Any(task => task.Id == job.Id)) scheduler.Delete(job);
             File.Delete(automationStore.JobPath(job.Id));
         }, token);
-        ShowAutomationEditor(null);
-        AutomationJobs.SelectedItem = null;
+        ShowAutomationList();
         await RefreshAutomationAsync(token);
     });
 
     private async void AutomationOpenLogs_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(_ =>
     {
         RequireAutomationManagement();
-        if (!Directory.Exists(automationStore.Root)) throw new DirectoryNotFoundException("No automation logs yet. Save a job first.");
+        if (!Directory.Exists(automationStore.Root)) throw new DirectoryNotFoundException("No automation logs yet. Create a task first.");
         Process.Start(new ProcessStartInfo(automationStore.Root) { UseShellExecute = true });
         return Task.CompletedTask;
     });

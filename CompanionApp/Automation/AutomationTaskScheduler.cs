@@ -13,49 +13,135 @@ public sealed record AutomationTaskStatus(string Id, string State, bool Enabled,
 
 public sealed class AutomationTaskScheduler
 {
-    public const string FolderPath = @"\DeployRMarket";
+    public const string FolderPath = @"\DeployR Companion";
+    private const string LegacyFolderPath = @"\DeployRMarket";
     private const string TaskSecurity = "D:P(A;;GA;;;SY)(A;;GA;;;BA)";
 
-    private static dynamic? OpenFolder(bool create = false)
+    private static dynamic? OpenFolder(bool create = false, string path = FolderPath)
     {
         var type = Type.GetTypeFromProgID("Schedule.Service") ?? throw new InvalidOperationException("Windows Task Scheduler is not available.");
         dynamic service = Activator.CreateInstance(type)!;
         service.Connect();
-        try { return service.GetFolder(FolderPath); }
+        try { return service.GetFolder(path); }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException ||
             exception is COMException && (exception.HResult is unchecked((int)0x80070002) or unchecked((int)0x80070003)))
         {
             if (!create) return null;
-            return service.GetFolder(@"\").CreateFolder("DeployRMarket", TaskSecurity);
+            return service.GetFolder(@"\").CreateFolder(path.TrimStart('\\'), TaskSecurity);
         }
+    }
+
+    private static dynamic? FindTask(string name, string path)
+    {
+        dynamic? folder = OpenFolder(path: path);
+        if (folder is null) return null;
+        try { return folder.GetTask(name); }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException ||
+            exception is COMException && (exception.HResult is unchecked((int)0x80070002) or unchecked((int)0x80070003)))
+        {
+            return null;
+        }
+    }
+
+    internal static string GetTaskId(string name, string arguments)
+    {
+        var parts = arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 2 && parts[0] is "--run" or "--verify" && Guid.TryParseExact(parts[1], "N", out _)
+            ? (parts[0] == "--verify" ? $"Verify-{parts[1]}" : parts[1]) : name;
+    }
+
+    private static string ReadTaskId(dynamic task)
+    {
+        dynamic actions = task.Definition.Actions;
+        var arguments = (int)actions.Count == 1 && (int)actions.Item(1).Type == 0
+            ? (string)actions.Item(1).Arguments : "";
+        return GetTaskId((string)task.Name, arguments);
+    }
+
+    private static dynamic? FindJobTask(string id)
+    {
+        dynamic? found = null;
+        foreach (var path in new[] { FolderPath, LegacyFolderPath })
+        {
+            dynamic? folder = OpenFolder(path: path);
+            if (folder is null) continue;
+            foreach (dynamic task in folder.GetTasks(1))
+            {
+                string taskId = ReadTaskId(task);
+                if (!string.Equals(taskId, id, StringComparison.OrdinalIgnoreCase)) continue;
+                if (found is not null)
+                    throw new InvalidOperationException("Multiple tasks refer to this Companion job. Disable and remove the duplicate in Windows Task Scheduler, then refresh.");
+                found = task;
+            }
+        }
+        return found;
     }
 
     public List<AutomationTaskStatus> List()
     {
-        dynamic? folder = OpenFolder();
         var result = new List<AutomationTaskStatus>();
-        if (folder is null) return result;
-        foreach (dynamic task in folder.GetTasks(1))
+        foreach (var path in new[] { FolderPath, LegacyFolderPath })
         {
-            var state = (int)task.State;
-            DateTime last = task.LastRunTime;
-            DateTime next = task.NextRunTime;
-            result.Add(new AutomationTaskStatus((string)task.Name,
-                state switch { 1 => "Disabled", 2 => "Queued", 3 => "Ready", 4 => "Running", _ => "Unknown" },
-                (bool)task.Enabled, last.Year < 2000 ? null : last, next.Year < 2000 ? null : next, (int)task.LastTaskResult));
+            dynamic? folder = OpenFolder(path: path);
+            if (folder is null) continue;
+            foreach (dynamic task in folder.GetTasks(1))
+            {
+                var state = (int)task.State;
+                string id = ReadTaskId(task);
+                DateTime last = task.LastRunTime;
+                DateTime next = task.NextRunTime;
+                result.Add(new AutomationTaskStatus(id,
+                    state switch { 1 => "Disabled", 2 => "Queued", 3 => "Ready", 4 => "Running", _ => "Unknown" },
+                    (bool)task.Enabled, last.Year < 2000 ? null : last, next.Year < 2000 ? null : next, (int)task.LastTaskResult));
+            }
         }
+        if (result.GroupBy(task => task.Id, StringComparer.OrdinalIgnoreCase).Any(group => group.Count() > 1))
+            throw new InvalidOperationException("Multiple tasks refer to the same Companion job. Disable and remove duplicates in Windows Task Scheduler, then refresh.");
         return result;
     }
 
     public void Register(AutomationJob job, bool verification = false)
     {
         job.Validate();
+        var store = new AutomationStore(AutomationEnvironment.DataRoot);
+        if (!verification) store.ValidateJobName(job);
         AutomationEnvironment.RequireTrustedPath(job.RunnerPath);
         dynamic folder = OpenFolder(create: true)!;
-        var name = verification ? $"Verify-{job.Id}" : job.Id;
-        if (List().Any(task => task.Id == name && task.Running))
-            throw new InvalidOperationException("Stop the running task before changing it.");
-        folder.RegisterTaskDefinition(name, CreateDefinition(job, verification), 6, "SYSTEM", null, 5, TaskSecurity);
+        var name = verification ? $"Verify-{job.Id}" : job.Name;
+        var id = verification ? $"Verify-{job.Id}" : job.Id;
+        dynamic? previous = FindJobTask(id);
+        dynamic? target = FindTask(name, FolderPath);
+        if (target is not null && (previous is null ||
+            !string.Equals((string)target.Path, (string)previous.Path, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException($"A task named '{name}' already exists in {FolderPath}. Choose a different job name; the existing task was not changed.");
+        if (previous is null)
+            folder.RegisterTaskDefinition(name, CreateDefinition(job, verification), 2, "SYSTEM", null, 5, TaskSecurity);
+        else
+        {
+            RequireOwnedTask(previous, store.LoadJob(job.Id), verification);
+            if ((int)previous.State is 2 or 4)
+                throw new InvalidOperationException("Stop the running task before changing it.");
+            if (target is not null)
+                folder.RegisterTaskDefinition(name, CreateDefinition(job, verification), 4, "SYSTEM", null, 5, TaskSecurity);
+            else
+            {
+                var previousPath = Path.GetDirectoryName((string)previous.Path)!;
+                dynamic previousFolder = OpenFolder(path: previousPath)!;
+                ReplaceTask(folder, previousFolder, (string)previous.Name, name, CreateDefinition(job, verification));
+                if (previousPath == LegacyFolderPath && (int)previousFolder.GetTasks(1).Count == 0)
+                    OpenFolder(path: @"\")!.DeleteFolder(LegacyFolderPath.TrimStart('\\'), 0);
+            }
+        }
+    }
+
+    internal static void ReplaceTask(dynamic folder, dynamic sourceFolder, string previousName, string name, object definition)
+    {
+        dynamic previous = sourceFolder.GetTask(previousName);
+        if ((int)previous.State is 2 or 4)
+            throw new InvalidOperationException("Stop the running task before renaming or moving it.");
+        previous.Enabled = false;
+        folder.RegisterTaskDefinition(name, definition, 2, "SYSTEM", null, 5, TaskSecurity);
+        sourceFolder.DeleteTask(previousName, 0);
     }
 
     internal static string PreviewXml(AutomationJob job, bool verification = false) => (string)CreateDefinition(job, verification).XmlText;
@@ -67,7 +153,7 @@ public sealed class AutomationTaskScheduler
         dynamic service = Activator.CreateInstance(type)!;
         service.Connect();
         dynamic definition = service.NewTask(0);
-        definition.RegistrationInfo.Description = $"DeployR Companion: {job.Name}. Existing applications only; uploads remain In Development.";
+        definition.RegistrationInfo.Description = $"DeployR Companion: {job.Name}. Existing applications only; upload status: {job.VersionStatus}.";
         definition.RegistrationInfo.Author = "DeployR Companion";
         definition.Principal.UserId = "SYSTEM";
         definition.Principal.LogonType = 5;
@@ -78,8 +164,11 @@ public sealed class AutomationTaskScheduler
         definition.Settings.StopIfGoingOnBatteries = false;
         definition.Settings.MultipleInstances = 2;
         definition.Settings.ExecutionTimeLimit = "PT2H";
-        definition.Settings.RestartInterval = "PT15M";
-        definition.Settings.RestartCount = verification ? 0 : 2;
+        if (!verification)
+        {
+            definition.Settings.RestartInterval = "PT15M";
+            definition.Settings.RestartCount = 2;
+        }
         if (!verification)
         {
             dynamic trigger = definition.Triggers.Create(job.Frequency == "Daily" ? 2 : 3);
@@ -99,16 +188,22 @@ public sealed class AutomationTaskScheduler
 
     private dynamic GetOwnedTask(AutomationJob job, bool verification = false)
     {
-        dynamic folder = OpenFolder() ?? throw new InvalidOperationException("The DeployRMarket task folder does not exist.");
-        dynamic task = folder.GetTask(verification ? $"Verify-{job.Id}" : job.Id);
+        var name = verification ? $"Verify-{job.Id}" : job.Id;
+        dynamic task = FindJobTask(name)
+            ?? throw new InvalidOperationException($"The DeployR Companion task '{name}' does not exist. Save the job again to recreate it.");
+        RequireOwnedTask(task, job, verification);
+        return task;
+    }
+
+    private static void RequireOwnedTask(dynamic task, AutomationJob job, bool verification)
+    {
         dynamic definition = task.Definition;
-        if ((int)definition.Actions.Count != 1 ||
+        if ((int)definition.Actions.Count != 1 || (int)definition.Actions.Item(1).Type != 0 ||
             !string.Equals((string)definition.Actions.Item(1).Path, job.RunnerPath, StringComparison.OrdinalIgnoreCase) ||
             (string)definition.Actions.Item(1).Arguments != $"{(verification ? "--verify" : "--run")} {job.Id}" ||
             ((string)definition.Principal.UserId is not ("SYSTEM" or "S-1-5-18") &&
                 !string.Equals((string)definition.Principal.UserId, @"NT AUTHORITY\SYSTEM", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("This task was changed outside Companion. Save and verify the job again before managing it.");
-        return task;
     }
 
     public void SetEnabled(AutomationJob job, bool enabled)
@@ -131,7 +226,7 @@ public sealed class AutomationTaskScheduler
     {
         dynamic task = GetOwnedTask(job, verification);
         if ((int)task.State is 2 or 4) throw new InvalidOperationException("Stop the running task before deleting it.");
-        OpenFolder()!.DeleteTask(verification ? $"Verify-{job.Id}" : job.Id, 0);
+        OpenFolder(path: Path.GetDirectoryName((string)task.Path)!)!.DeleteTask((string)task.Name, 0);
     }
 
     public async Task<AutomationRun> VerifyAsync(AutomationJob job, AutomationStore store, CancellationToken token)
@@ -186,7 +281,7 @@ public sealed class AutomationTaskScheduler
 
     public string InstallRunner(string source)
     {
-        if (List().Any(task => task.Running)) throw new InvalidOperationException("Wait for running DeployRMarket tasks to finish before installing or saving a job.");
+        if (List().Any(task => task.Running)) throw new InvalidOperationException("Wait for running DeployR Companion tasks to finish before installing or saving a job.");
         if (!File.Exists(Path.Combine(source, "DeployRMarket.Runner.exe")))
             throw new FileNotFoundException("The portable Runner folder is missing. Extract the complete release.");
         AutomationStore.EnsureNoLinks(source, recursive: true);

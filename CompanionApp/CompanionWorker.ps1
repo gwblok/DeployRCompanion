@@ -54,12 +54,19 @@
     2026-12-14 - Maintain GUID-bound existing applications through unattended new-version uploads.
     2026-12-13 - Load existing application tags and replace item/version tag sets on upload.
     2026-12-13 - Upload remote application content through the authenticated Dashboard API.
+    2026-12-14 - Expose server-local 2Pint release discovery and explicitly confirmed upgrades.
+    2026-12-14 - Separate generated application item descriptions from per-version application numbers.
+    2026-12-14 - Preserve application status tag arrays when they contain zero, one, or multiple tags.
+    2026-12-14 - Expose read-only DeployRService status for local connection-failure diagnostics.
+    2026-12-14 - Allow scheduled single-version replacement; append instead when multiple content versions exist.
+    2026-12-14 - Apply and verify the scheduled job's Active or In Development status after content upload.
+    2026-12-14 - Prepare verified StifleR Client packages and publish user-supplied settings through DeployR.
 #>
 
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'Connect', 'Inventory', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'Session')]
+    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'Session')]
     [string]$Action,
 
     [Parameter(Mandatory)]
@@ -687,7 +694,7 @@ if ($Action -eq 'Session') {
         $errorMessage = $null
         $errorKind = $null
         try {
-            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'Connect', 'Inventory', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload')) { throw 'Invalid session operation.' }
+            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload')) { throw 'Invalid session operation.' }
             if ($command.resetConnection) { $connection.Clear() }
             $dashboardCredential = $null
             if ($command.dashboardCredentials) {
@@ -726,6 +733,27 @@ if ($Action -eq 'Session') {
 try {
     $request = Get-Content -LiteralPath (Join-Path $WorkDirectory 'request.json') -Raw | ConvertFrom-Json
     switch ($Action) {
+        { $_ -in @('StifleRClientStatus', 'StifleRClientPrepare') } {
+            . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
+            . (Join-Path $PSScriptRoot 'CompanionStifleRClient.ps1')
+            $result = if ($Action -eq 'StifleRClientStatus') { Get-StifleRClientStatus $request } else { Save-StifleRClient $request }
+            $result | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $resultPath -Encoding utf8
+        }
+        'ServiceStatus' {
+            $service = Get-Service -Name 'DeployRService' -ErrorAction Stop
+            @{ name = $service.Name; status = [string]$service.Status } |
+                ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
+            Write-Activity "Local DeployRService status: $($service.Status). No service changes made."
+        }
+        'ProductStatus' {
+            . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
+            @{ products = @(Get-TwoPintProductStatus ([string]$request.server) ([bool]$request.includePreview)) } |
+                ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $resultPath -Encoding utf8
+        }
+        'ProductUpgrade' {
+            . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
+            Invoke-TwoPintUpgrade $request | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $resultPath -Encoding utf8
+        }
         'Refresh' {
             Write-Activity 'Downloading companion catalog.'
             $manifest = Invoke-RestMethod -Uri "$repoRoot/StepDefinitions.json" -Headers $headers -TimeoutSec 60
@@ -872,12 +900,12 @@ try {
                     name = $name
                     lastModifiedDate = $updated
                     uploadedBuild = if ($build) { $build.ToString() } else { '' }
-                    itemTags = if ($Action -eq 'ApplicationStatus' -and $item) {
-                        @($item.tags | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
-                    } else { @() }
-                    versionTags = if ($tagVersion) {
-                        @($tagVersion.tags | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
-                    } else { @() }
+                    itemTags = @(if ($Action -eq 'ApplicationStatus' -and $item) {
+                        $item.tags | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }
+                    })
+                    versionTags = @(if ($tagVersion) {
+                        $tagVersion.tags | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }
+                    })
                 }
             })
             $result = if ($Action -eq 'OfficeStatus') { $statuses[0] } else { @{ items = $statuses } }
@@ -898,7 +926,13 @@ try {
             }
             $result | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $resultPath -Encoding utf8
         }
-        { $_ -in @('ApplicationCheck', 'ApplicationUpload') } {
+        { $_ -in @('ApplicationCheck', 'ApplicationUpload', 'StifleRClientCheck', 'StifleRClientUpload') } {
+            $stifleRClient = $Action -in @('StifleRClientCheck', 'StifleRClientUpload')
+            if ($stifleRClient) {
+                . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
+                . (Join-Path $PSScriptRoot 'CompanionStifleRClient.ps1')
+                Assert-TwoPintLocalServer ([string]$request.server)
+            }
             $server = Get-ServerUrl ([string]$request.server)
             $clientInfo = Get-CompanionClientInfo -ModulePath ([string]$request.modulePath)
             if (-not $PSBoundParameters.ContainsKey('ConnectionPasscode')) { $passcode = [Console]::In.ReadLine() }
@@ -907,6 +941,16 @@ try {
             $name = ([string]$request.name).Trim()
             if ($null -ne $request.scheduled -and $request.scheduled -isnot [bool]) { throw 'Scheduled mode must be true or false.' }
             $scheduled = $request.scheduled -eq $true
+            $targetStatus = 2
+            $targetStatusName = 'In Development'
+            if (($scheduled -or $stifleRClient) -and $null -ne $request.versionStatus) {
+                if ($request.versionStatus -isnot [string] -or $request.versionStatus -cnotin @('Active', 'In Development')) {
+                    throw 'Scheduled uploaded version status must be Active or In Development.'
+                }
+                $targetStatusName = $request.versionStatus
+                if ($targetStatusName -eq 'Active') { $targetStatus = 0 }
+            }
+            $expectedStatusValues = if ($targetStatus -eq 0) { @('0', 'Active') } else { @('2', 'In_Development') }
             if ($scheduled) {
                 if (-not [guid]::TryParse([string]$request.existingId, [ref]([guid]::Empty))) { throw 'Scheduled updates require an existing content item GUID.' }
                 if ([string]$request.architecture -notin @('x64', 'x86', 'arm64') -or
@@ -928,7 +972,14 @@ try {
                 $existing = Get-ApplicationContentMatch -Name $name
                 $uploadedBuild = Get-UploadedApplicationBuild -Item $existing
             }
-            if ($Action -eq 'ApplicationCheck') {
+            if ($stifleRClient) {
+                $stifleRState = Get-StifleRContentState $existing
+                $uploadedBuild = if ($stifleRState.uploadedBuild) { [version]$stifleRState.uploadedBuild } else { $null }
+            }
+            if ($Action -eq 'StifleRClientCheck') {
+                $stifleRState | ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
+            }
+            elseif ($Action -eq 'ApplicationCheck') {
                 @{ id = if ($existing) { [string]$existing.id } else { '' }; name = $name
                     uploadedBuild = if ($uploadedBuild) { $uploadedBuild.ToString() } else { '' } } |
                     ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
@@ -950,7 +1001,10 @@ try {
                 if ($versionText -notmatch '^\d+\.\d+(?:\.\d+){0,2}$') { throw 'Invalid application version.' }
                 $value = [version]$versionText
                 $downloadedBuild = [version]::new($value.Major, $value.Minor, [Math]::Max($value.Build, 0), [Math]::Max($value.Revision, 0))
-                if ($uploadedBuild -and $downloadedBuild -le $uploadedBuild) {
+                if ($stifleRClient -and $uploadedBuild -and $downloadedBuild -lt $uploadedBuild) {
+                    throw 'The prepared StifleR Client is older than the uploaded client. No content was changed.'
+                }
+                if (-not $stifleRClient -and $uploadedBuild -and $downloadedBuild -le $uploadedBuild) {
                     Write-Activity "Application version $versionText is not newer than $uploadedBuild. No server changes made."
                     @{ id = $currentId; skipped = $true; contentFolder = $folder } |
                         ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
@@ -974,33 +1028,59 @@ try {
                 }
                 $itemTags = @($platformTags + @($request.itemTags | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) | Sort-Object -Unique)
                 $versionTags = @($platformTags + @($request.versionTags | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) | Sort-Object -Unique)
-                if ($scheduled) {
-                    if ($request.createNewVersion -ne $true) { throw 'Scheduled updates must create a new version.' }
+                if ($scheduled -or $stifleRClient) {
+                    if ($null -eq $request.createNewVersion) { throw 'Scheduled updates require an explicit Append or Overwrite choice.' }
                     $previousVersion = $existing.versions | Where-Object {
-                        $_.contentSize -gt 0 -and [string]$request.architecture -in @($_.tags) -and
+                        $_.contentSize -gt 0 -and ($stifleRClient -or [string]$request.architecture -in @($_.tags)) -and
                         (-not [string]$request.language -or "Language:$($request.language)" -in @($_.tags))
                     } | Sort-Object { [int]$_.versionNo } -Descending | Select-Object -First 1
                     $itemTags = @($platformTags + @($existing.tags) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Sort-Object -Unique)
                     $versionTags = @($platformTags + @($previousVersion.tags) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Sort-Object -Unique)
                 }
-                $description = "Application version: $versionText"
+                $itemDescription = 'Generated by DeployR Companion'
+                $versionDescription = $versionText
                 $imagePath = Join-Path $WorkDirectory 'application-content.wim'
+                $clientLeases = [Collections.Generic.List[IO.FileStream]]::new()
                 try {
+                    if ($stifleRClient) {
+                        foreach ($file in @('StifleR-ClientApp-x64.msi', 'StifleRClient.2psImport')) {
+                            $clientLeases.Add([IO.File]::Open((Join-Path $folder $file), 'Open', 'Read', 'Read'))
+                        }
+                        Assert-StifleRPreparedContent $request
+                        if ($stifleRState.latestVersion -ne $request.expectedVersion) { throw 'The content version changed. Refresh and review again.' }
+                    }
                     # Prepare the WIM before changing server metadata, so local capture failures leave no partial item/version.
                     Write-Activity "Creating a local application WIM for $name before any server changes."
                     New-ApplicationContentImage -Folder $folder -Installer $installer -ImagePath $imagePath
                     if (-not $existing) {
                         Write-Activity "Creating folder-type application '$name' through DeployR."
-                        $existing = New-DeployRContentItem -Name $name -Description $description -Type Folder -Purpose Application -Tags $itemTags -ErrorAction Stop
+                        $existing = New-DeployRContentItem -Name $name -Description $itemDescription -Type Folder -Purpose Application -Tags $itemTags -ErrorAction Stop
                         if (-not $existing.id) { throw 'The server did not return the new content item ID. Check the server before retrying.' }
                     }
                     $id = [string]$existing.id
                     if (-not [guid]::TryParse($id, [ref]([guid]::Empty))) { throw 'The server returned an invalid content item ID.' }
+                    if ($scheduled -or $stifleRClient) {
+                        $existing = Get-DeployRMetadata -Type ContentItem -Id $id -ErrorAction Stop
+                        if ($null -eq $existing -or [string]$existing.id -ne $id -or
+                            [string]$existing.contentItemType -notin @('1', 'Folder') -or
+                            [string]$existing.contentItemPurpose -notin @('1', 'Application')) {
+                            throw 'The scheduled content item changed during preparation. No content was uploaded.'
+                        }
+                        if ($stifleRClient -and (Get-StifleRContentState $existing).latestVersion -ne $request.expectedVersion) {
+                            throw 'The content version changed during preparation. No content was uploaded.'
+                        }
+                    }
                     $versionOne = @($existing.versions | Where-Object { [int]$_.versionNo -eq 1 } | Select-Object -First 1)
+                    $replacement = @(if ($stifleRClient) {
+                        @($existing.versions | Sort-Object { [int]$_.versionNo } -Descending | Select-Object -First 1)
+                    } elseif ($scheduled) { @($existing.versions) } else { $versionOne })
                     $highestVersion = @($existing.versions | ForEach-Object { [int]$_.versionNo } | Measure-Object -Maximum).Maximum
                     $expectedVersion = if ($highestVersion) { $highestVersion + 1 } else { 1 }
-                    if ($request.createNewVersion -or $versionOne.Count -eq 0) {
-                        $version = New-DeployRContentItemVersion -ContentItemId $id -Description $description `
+                    if ($request.createNewVersion -or @($replacement).Count -ne 1) {
+                        if ($scheduled -and -not $request.createNewVersion) {
+                            Write-Activity "Overwrite requested, but $(@($replacement).Count) content versions exist. Appending a new version instead."
+                        }
+                        $version = New-DeployRContentItemVersion -ContentItemId $id -Description $versionDescription `
                             -InstallationCommandLine $installCommand -Tags $versionTags -ErrorAction Stop
                         $versionNumber = [int]$version.versionNo
                         if ($versionNumber -ne $expectedVersion) {
@@ -1008,31 +1088,36 @@ try {
                         }
                     }
                     else {
-                        $versionNumber = 1
+                        $versionNumber = [int]@($replacement)[0].versionNo
+                        if ($versionNumber -le 0) { throw 'The replacement content version number is invalid. No content was uploaded.' }
+                        Write-Activity "Overwriting DeployR content version $versionNumber. Existing references will use the new content; its status will be $targetStatusName."
                     }
                     $upload = @{ files = Get-Item -LiteralPath $imagePath -ErrorAction Stop }
                     Invoke-DeployRRestMethod -RelativeUri "/v1/ContentItem/$id/Versions/$versionNumber/Upload?precompressed=true" `
                         -Method POST -Form $upload -ErrorAction Stop | Out-Null
                     $version = Get-DeployRMetadata -Type ContentItemVersion -Id $id -Version $versionNumber -ErrorAction Stop
                     if ($null -eq $version) { throw "The uploaded version $versionNumber could not be read back." }
-                    $version.description = $description
-                    $version.status = 2
+                    if ([int]$version.versionNo -ne $versionNumber -or $version.contentSize -le 0) {
+                        throw "The uploaded version $versionNumber does not have confirmed content. The requested status was not applied."
+                    }
+                    $version.description = $versionDescription
+                    $version.status = $targetStatus
                     $version.installationCommandLine = $installCommand
                     $version.tags = @($versionTags)
                     Set-DeployRMetadata -Type ContentItemVersion -Object $version -ErrorAction Stop | Out-Null
                     $item = Get-DeployRMetadata -Type ContentItem -Id $id -ErrorAction Stop
                     if ($null -eq $item) { throw "The uploaded content item $id could not be read back." }
-                    $item.description = $description
+                    $item.description = $itemDescription
                     $item.tags = @($itemTags)
                     Set-DeployRMetadata -Type ContentItem -Object $item -ErrorAction Stop | Out-Null
                     $savedItem = Get-DeployRMetadata -Type ContentItem -Id $id -ErrorAction Stop
                     $savedVersion = Get-DeployRMetadata -Type ContentItemVersion -Id $id -Version $versionNumber -ErrorAction Stop
-                    if ($null -eq $savedItem -or $savedItem.description -ne $description -or
+                    if ($null -eq $savedItem -or $savedItem.description -ne $itemDescription -or
                         $null -eq $savedVersion -or [int]$savedVersion.versionNo -ne $versionNumber -or
-                        $savedVersion.contentSize -le 0 -or $savedVersion.description -ne $description -or
+                        $savedVersion.contentSize -le 0 -or $savedVersion.description -ne $versionDescription -or
                         [string]$savedVersion.installationCommandLine -ne $installCommand -or
-                        [string]$savedVersion.status -notin @('2', 'In_Development')) {
-                        throw 'Application content uploaded, but the build description, content, or in-development status could not be verified.'
+                        [string]$savedVersion.status -notin $expectedStatusValues) {
+                        throw "Application content uploaded, but the build description, content, or requested status '$targetStatusName' could not be verified."
                     }
                     $savedItemTags = @($savedItem.tags | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Sort-Object -Unique)
                     $savedVersionTags = @($savedVersion.tags | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Sort-Object -Unique)
@@ -1040,11 +1125,12 @@ try {
                         @(Compare-Object -ReferenceObject $versionTags -DifferenceObject $savedVersionTags).Count -gt 0) {
                         throw 'Application content uploaded, but the item/version tag sets could not be verified.'
                     }
-                    @{ id = $id; version = $versionNumber; contentFolder = $folder } |
+                    @{ id = $id; version = $versionNumber; contentFolder = $folder; status = $targetStatusName } |
                         ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
-                    Write-Activity "Application content uploaded and verified through DeployR: $id version $versionNumber."
+                    Write-Activity "Application content uploaded and verified through DeployR: $id version $versionNumber ($targetStatusName)."
                 }
                 finally {
+                    foreach ($lease in $clientLeases) { $lease.Dispose() }
                     if (Test-Path -LiteralPath $imagePath) { Remove-Item -LiteralPath $imagePath -Force -ErrorAction Stop }
                 }
             }
@@ -1104,7 +1190,8 @@ try {
                         throw 'Office configuration must specify explicit language IDs for tagging.'
                     }
                     $officeTags = @('Windows', $(if ($architecture -eq '64') { 'x64' } else { 'x86' })) + $languages
-                    $description = "Offline Office installation - build $($builds -join ', ')"
+                    $versionDescription = "Offline Office installation - build $($builds -join ', ')"
+                    $itemDescription = $versionDescription
                     $installCommand = 'setup.exe /configure configuration.xml'
                 }
                 else {
@@ -1133,7 +1220,8 @@ try {
                         if ([string]$request.language -notin @('en-US', 'de', 'fr', 'es-ES')) { throw 'Invalid application language.' }
                         $officeTags += "Language:$($request.language)"
                     }
-                    $description = "Application version: $versionText"
+                    $itemDescription = 'Generated by DeployR Companion'
+                    $versionDescription = $versionText
                 }
                 foreach ($field in @('itemTags', 'versionTags')) {
                     if ($null -ne $request.$field -and @($request.$field | Where-Object { $_ -isnot [string] }).Count -gt 0) {
@@ -1163,7 +1251,7 @@ try {
                 if ($null -eq $version) {
                     Write-Activity "Creating an in-development version for content item $id."
                     $body = @{ contentItemId = $id; status = 2; installationCommandLine = $installCommand
-                        description = $description; tags = @() } | ConvertTo-Json -Compress
+                        description = $versionDescription; tags = @() } | ConvertTo-Json -Compress
                     $version = Invoke-DashboardRequest -Uri "$dashboard/api/content-items/versions" -Method POST -Body $body
                 }
                 else {
@@ -1181,18 +1269,18 @@ try {
                 if ([int]$uploaded.versionNo -ne [int]$version.versionNo -or $uploaded.contentSize -le 0) {
                     throw "Upload could not be verified for $id version $($version.versionNo). Check the server before retrying."
                 }
-                $uploaded.description = $description
+                $uploaded.description = $versionDescription
                 $uploaded.status = 2
                 $uploaded.installationCommandLine = $installCommand
                 $uploaded.tags = @(@($uploaded.tags) + $versionTags | Where-Object { $_ } | Sort-Object -Unique)
                 Invoke-DashboardRequest -Uri "$dashboard/api/content-items/versions" -Method PUT -Body ($uploaded | ConvertTo-Json -Depth 30 -Compress) | Out-Null
                 $item = Invoke-DashboardRequest -Uri "$dashboard/api/content-items/$id"
-                $item.description = $description
+                $item.description = $itemDescription
                 $item.tags = @(@($item.tags) + $itemTags | Where-Object { $_ } | Sort-Object -Unique)
                 Invoke-DashboardRequest -Uri "$dashboard/api/content-items" -Method PUT -Body ($item | ConvertTo-Json -Depth 30 -Compress) | Out-Null
                 $savedItem = Invoke-DashboardRequest -Uri "$dashboard/api/content-items/$id"
                 $savedVersion = Invoke-DashboardRequest -Uri $endpoint
-                if ($savedItem.description -ne $description -or $savedVersion.description -ne $description -or [int]$savedVersion.status -ne 2 -or $savedVersion.installationCommandLine -ne $installCommand) {
+                if ($savedItem.description -ne $itemDescription -or $savedVersion.description -ne $versionDescription -or [int]$savedVersion.status -ne 2 -or $savedVersion.installationCommandLine -ne $installCommand) {
                     throw 'Office content uploaded, but the build description or version status could not be verified.'
                 }
                 if (@($itemTags | Where-Object { $_ -notin $savedItem.tags }).Count -gt 0 -or
