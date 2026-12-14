@@ -1,6 +1,6 @@
 # Scripts Changelog
 
-Changes to the market's standalone DeployR scripts.
+Changes to the companion's standalone DeployR scripts.
 
 ## 2026-12-10
 

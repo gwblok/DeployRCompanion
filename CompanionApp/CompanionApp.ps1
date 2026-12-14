@@ -2,20 +2,20 @@
 
 <#
 .SYNOPSIS
-    Opens the DeployR Market Windows application.
+    Opens the DeployR Companion Windows application.
 .DESCRIPTION
-    Browses the DeployRMarket step-definition catalog and imports selected items
+    Browses the DeployRCompanion step-definition catalog and imports selected items
     and their referenced content into a local or remote DeployR server. Settings,
     operation logs, client downloads, and the default content downloads are stored
-    under ProgramData\DeployRMarket. Requires Windows and PowerShell 7. Automatic
+    under ProgramData\DeployRCompanion. Requires Windows and PowerShell 7. Automatic
     client extraction requires administrator rights. Imports can update items.
 .EXAMPLE
-    pwsh -NoProfile -STA -File .\MarketApp.ps1
+    pwsh -NoProfile -STA -File .\CompanionApp.ps1
 .NOTES
     Author: Copilot
     Created: 2026-12-10
     Change History:
-    2026-12-10 - Initial Windows market browser and importer.
+    2026-12-10 - Initial Windows companion browser and importer.
     2026-12-10 - Save settings automatically when the app closes.
     2026-12-10 - Show connection verification and local client/module versions.
     2026-12-11 - Retain authenticated worker sessions and allow cancellation during sign-in.
@@ -26,6 +26,7 @@
     2026-12-13 - Preserve WinUI Office selections in shared settings.
     2026-12-13 - Preserve the WinUI Office variants and selected profile.
     2026-12-13 - Preserve WinUI application selections and independent item/version tags.
+    2026-12-13 - Rebrand the app, worker, GitHub sources, and shared data folder as DeployR Companion.
 #>
 
 [CmdletBinding()]
@@ -34,12 +35,12 @@ param()
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName System.Windows.Forms
-. (Join-Path $PSScriptRoot 'MarketClient.ps1')
+. (Join-Path $PSScriptRoot 'CompanionClient.ps1')
 
-$dataRoot = Join-Path $env:ProgramData 'DeployRMarket'
+$dataRoot = Join-Path $env:ProgramData 'DeployRCompanion'
 $settingsPath = Join-Path $dataRoot 'settings.json'
 $catalogPath = Join-Path $dataRoot 'StepDefinitions.json'
-$workerPath = Join-Path $PSScriptRoot 'MarketWorker.ps1'
+$workerPath = Join-Path $PSScriptRoot 'CompanionWorker.ps1'
 $defaultModule = Join-Path $env:ProgramFiles '2Pint Software\DeployR\Client\PSModules\DeployR.Utility'
 New-Item -ItemType Directory -Path $dataRoot -Force | Out-Null
 $settings = [ordered]@{
@@ -70,7 +71,7 @@ if (Test-Path -LiteralPath $settingsPath) {
         }
     }
     catch {
-        [System.Windows.MessageBox]::Show("Unable to read settings: $($_.Exception.Message)", 'DeployR Market') | Out-Null
+        [System.Windows.MessageBox]::Show("Unable to read settings: $($_.Exception.Message)", 'DeployR Companion') | Out-Null
         return
     }
 }
@@ -78,7 +79,7 @@ if (Test-Path -LiteralPath $settingsPath) {
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="DeployR Market" Height="720" Width="1050" MinHeight="600" MinWidth="800" WindowStartupLocation="CenterScreen">
+        Title="DeployR Companion" Height="720" Width="1050" MinHeight="600" MinWidth="800" WindowStartupLocation="CenterScreen">
     <Window.Resources>
         <SolidColorBrush x:Key="Surface" Color="#FFFFFFFF"/>
         <SolidColorBrush x:Key="Text" Color="#FF1E293B"/>
@@ -92,7 +93,7 @@ if (Test-Path -LiteralPath $settingsPath) {
     <Grid Background="{DynamicResource Surface}" Margin="18">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="150"/></Grid.RowDefinitions>
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
-            <TextBlock Text="DeployR Market" FontSize="26" FontWeight="SemiBold"/>
+            <TextBlock Text="DeployR Companion" FontSize="26" FontWeight="SemiBold"/>
             <TextBlock Text="Browse and import community content into DeployR" Margin="0,2,0,0"/>
             <Grid Margin="0,10,0,0">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -186,7 +187,7 @@ if ($settings.savePasscode -and $settings.protectedPasscode) {
         finally { $securePasscode.Dispose() }
     }
     catch {
-        [System.Windows.MessageBox]::Show($window, 'Unable to decrypt the saved passcode for this Windows user and computer. Re-enter it in Settings.', 'DeployR Market', 'OK', 'Warning') | Out-Null
+        [System.Windows.MessageBox]::Show($window, 'Unable to decrypt the saved passcode for this Windows user and computer. Re-enter it in Settings.', 'DeployR Companion', 'OK', 'Warning') | Out-Null
     }
 }
 $script:manifest = $null
@@ -199,7 +200,7 @@ $script:connected = $false
 
 function Show-Error {
     param([string]$Message)
-    [System.Windows.MessageBox]::Show($window, $Message, 'DeployR Market', 'OK', 'Error') | Out-Null
+    [System.Windows.MessageBox]::Show($window, $Message, 'DeployR Companion', 'OK', 'Error') | Out-Null
 }
 
 function Set-Theme {
@@ -255,7 +256,7 @@ function Set-ConnectionStatus {
 
 function Update-ModuleStatus {
     try {
-        $info = Get-MarketClientInfo -ModulePath $ModuleBox.Text.Trim()
+        $info = Get-CompanionClientInfo -ModulePath $ModuleBox.Text.Trim()
         $moduleVersion = if ($info.moduleVersion) { $info.moduleVersion } else { 'unknown (no manifest)' }
         $clientVersion = if ($info.clientVersion) { $info.clientVersion } else { 'unknown (client assembly not found)' }
         $programDataPrefix = [IO.Path]::GetFullPath($dataRoot).TrimEnd('\') + '\'
@@ -293,7 +294,7 @@ function Update-Catalog {
 function Load-Catalog {
     param([string]$Path)
     $manifest = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
-    if (-not $manifest.stepDefinitions) { throw 'The saved market catalog is empty or invalid.' }
+    if (-not $manifest.stepDefinitions) { throw 'The saved companion catalog is empty or invalid.' }
     $script:manifest = $manifest
     Update-Catalog
 }
@@ -344,7 +345,7 @@ function Start-Worker {
     }
     $process = [Diagnostics.Process]::new()
     $process.StartInfo = $info
-    if (-not $process.Start()) { throw 'Could not start the market worker.' }
+    if (-not $process.Start()) { throw 'Could not start the companion worker.' }
     $script:stdoutTask = $process.StandardOutput.ReadLineAsync()
     $script:stderrTask = $process.StandardError.ReadLineAsync()
     $script:process = $process
@@ -565,7 +566,7 @@ $PasscodeBox.Add_PasswordChanged({
 $window.Add_Closing({
     param($sender, $eventArgs)
     if ($script:busy) {
-        $answer = [System.Windows.MessageBox]::Show($window, 'Cancel the running operation and close? Any server items already imported will remain.', 'Close DeployR Market', 'YesNo', 'Warning')
+        $answer = [System.Windows.MessageBox]::Show($window, 'Cancel the running operation and close? Any server items already imported will remain.', 'Close DeployR Companion', 'YesNo', 'Warning')
         if ($answer -ne 'Yes') {
             $eventArgs.Cancel = $true
             return
@@ -575,7 +576,7 @@ $window.Add_Closing({
         Save-Settings
     }
     catch {
-        $answer = [System.Windows.MessageBox]::Show($window, "Could not save settings: $($_.Exception.Message)`n`nClose without saving?", 'DeployR Market', 'YesNo', 'Warning')
+        $answer = [System.Windows.MessageBox]::Show($window, "Could not save settings: $($_.Exception.Message)`n`nClose without saving?", 'DeployR Companion', 'YesNo', 'Warning')
         if ($answer -ne 'Yes') { $eventArgs.Cancel = $true }
     }
 })
@@ -585,7 +586,7 @@ Update-ModuleStatus
 if (Test-Path -LiteralPath $catalogPath) {
     try { Load-Catalog $catalogPath } catch { Show-Error "Unable to load cached catalog: $($_.Exception.Message)" }
 }
-else { $ActivityBox.Text = 'Select Refresh catalog to load the market.' }
+else { $ActivityBox.Text = 'Select Refresh catalog to load the companion.' }
 try {
     $null = $window.ShowDialog()
 }

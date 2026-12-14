@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
-namespace DeployRMarket;
+namespace DeployRCompanion;
 
 public sealed class SettingsStore
 {
@@ -16,12 +16,12 @@ public sealed class SettingsStore
         Directory.CreateDirectory(DataRoot);
     }
 
-    public MarketSettings Load()
+    public CompanionSettings Load()
     {
         var settings = File.Exists(SettingsPath)
-            ? JsonSerializer.Deserialize<MarketSettings>(File.ReadAllText(SettingsPath), MarketJson.Options)
+            ? JsonSerializer.Deserialize<CompanionSettings>(File.ReadAllText(SettingsPath), CompanionJson.Options)
                 ?? throw new InvalidDataException("The settings file contains no settings.")
-            : new MarketSettings { DownloadPath = Path.Combine(DataRoot, "Downloads") };
+            : new CompanionSettings { DownloadPath = Path.Combine(DataRoot, "Downloads") };
         if (settings.Server is null || settings.DashboardUrl is null || settings.DownloadPath is null || settings.OfficePath is null || settings.ModulePath is null ||
             settings.Theme is null || settings.ProtectedPasscode is null || HasNullOfficeValues(settings.Office) ||
             settings.OfficeVariants is null || settings.OfficeVariants.Any(HasNullOfficeValues) ||
@@ -35,7 +35,7 @@ public sealed class SettingsStore
         return settings;
     }
 
-    public void Save(MarketSettings settings, string passcode)
+    public void Save(CompanionSettings settings, string passcode)
     {
         if (string.IsNullOrWhiteSpace(settings.DownloadPath) || !Path.IsPathFullyQualified(settings.DownloadPath))
             throw new InvalidDataException("Download folder must be an absolute path.");
@@ -71,14 +71,14 @@ public sealed class SettingsStore
         current.Applications[id] = application;
         WriteSettings(current);
     }
-    private void WriteSettings(MarketSettings settings)
+    private void WriteSettings(CompanionSettings settings)
     {
         var temporary = SettingsPath + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(settings, MarketJson.Options), new UTF8Encoding(false));
+        File.WriteAllText(temporary, JsonSerializer.Serialize(settings, CompanionJson.Options), new UTF8Encoding(false));
         File.Move(temporary, SettingsPath, overwrite: true);
     }
 
-    public string RestorePasscode(MarketSettings settings)
+    public string RestorePasscode(CompanionSettings settings)
     {
         if (!settings.SavePasscode || settings.ProtectedPasscode.Length == 0) return "";
         var encrypted = Convert.FromHexString(settings.ProtectedPasscode);

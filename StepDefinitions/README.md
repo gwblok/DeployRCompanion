@@ -9,7 +9,7 @@ folder are grouped in a friendly-name folder under `StepDefRefContent`.
 `StepDefinitions.json` maps each step definition to its JSON export and referenced content.
 
 The recommended way to import these steps is to use
-`Import-StepDefinitionsFromMarket.ps1`. The script reads the market manifest, displays an
+`Import-StepDefinitionsFromCompanion.ps1`. The script reads the companion manifest, displays an
 Out-GridView selection window, downloads only the selected exports and referenced content,
 and imports the content items before importing the step definitions.
 
@@ -27,11 +27,11 @@ and imports the content items before importing the step definitions.
 
 ## Import the steps
 
-Download [Import-StepDefinitionsFromMarket.ps1](./Import-StepDefinitionsFromMarket.ps1),
+Download [Import-StepDefinitionsFromCompanion.ps1](./Import-StepDefinitionsFromCompanion.ps1),
 open PowerShell 7 as Administrator on the DeployR server, and run it from its download folder:
 
 ```powershell
-.\Import-StepDefinitionsFromMarket.ps1
+.\Import-StepDefinitionsFromCompanion.ps1
 ```
 
 In the selection window, use Ctrl+click to select multiple step definitions, then select
@@ -41,7 +41,7 @@ By default, downloads are retained under `D:\DeployRGitHubImports` in a timestam
 folder. To use another parent directory, pass `-DownloadPath`:
 
 ```powershell
-.\Import-StepDefinitionsFromMarket.ps1 -DownloadPath 'E:\DeployRImports'
+.\Import-StepDefinitionsFromCompanion.ps1 -DownloadPath 'E:\DeployRImports'
 ```
 
 The script starts `DeployRService` if it is stopped, connects to the local DeployR instance,

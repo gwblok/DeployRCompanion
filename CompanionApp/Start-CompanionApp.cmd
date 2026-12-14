@@ -5,5 +5,5 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-pwsh.exe -NoLogo -NoProfile -STA -File "%~dp0MarketApp.ps1"
+pwsh.exe -NoLogo -NoProfile -STA -File "%~dp0CompanionApp.ps1"
 if errorlevel 1 pause

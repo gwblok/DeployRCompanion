@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace DeployRMarket;
+namespace DeployRCompanion;
 
 public sealed class WorkerUnavailableException(string message) : IOException(message);
 
@@ -19,14 +19,14 @@ public sealed class WorkerSession(string workerPath, string dataRoot) : IDisposa
     public async Task<WorkerResult> RunAsync(string action, object request, string passcode, bool resetConnection,
         IProgress<string> progress, CancellationToken cancellationToken, DashboardCredentials? dashboardCredentials = null)
     {
-        if (running) throw new InvalidOperationException("Another market operation is already running.");
+        if (running) throw new InvalidOperationException("Another companion operation is already running.");
         running = true;
         try
         {
             var run = Path.Combine(dataRoot, "Runs", $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
             Directory.CreateDirectory(run);
             await File.WriteAllTextAsync(Path.Combine(run, "request.json"),
-                JsonSerializer.Serialize(request, MarketJson.Options), cancellationToken);
+                JsonSerializer.Serialize(request, CompanionJson.Options), cancellationToken);
             Start();
             lock (outputLock) diagnostics.Clear();
             var command = JsonSerializer.Serialize(new { action, workDirectory = run, passcode, resetConnection, dashboardCredentials });
@@ -44,7 +44,7 @@ public sealed class WorkerSession(string workerPath, string dataRoot) : IDisposa
             }
             await ReportActivityAsync(activityPath, progress, cancellationToken);
             var completion = JsonSerializer.Deserialize<WorkerCompletion>(
-                await File.ReadAllTextAsync(completionPath, cancellationToken), MarketJson.Options)
+                await File.ReadAllTextAsync(completionPath, cancellationToken), CompanionJson.Options)
                 ?? throw new InvalidDataException("The worker returned an empty completion.");
             JsonObject? result = null;
             if (completion.Success)
@@ -124,7 +124,7 @@ public sealed class WorkerSession(string workerPath, string dataRoot) : IDisposa
         {
             // End only this worker; do not terminate its sign-in browser or other PowerShell sessions.
             process.Kill();
-            if (!process.WaitForExit(5000)) throw new IOException("The market worker did not exit after cancellation.");
+            if (!process.WaitForExit(5000)) throw new IOException("The companion worker did not exit after cancellation.");
         }
         process.Dispose();
         process = null;

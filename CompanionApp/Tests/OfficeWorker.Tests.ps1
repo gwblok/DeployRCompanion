@@ -18,13 +18,14 @@
     2026-12-13 - Verify build descriptions, version 1 replacement, and optional new versions.
     2026-12-13 - Verify platform/language tags and skip same or older Office builds.
     2026-12-13 - Verify separate user tags and application installer uploads using the shared folder protocol.
+    2026-12-13 - Run upload regressions against the renamed Companion worker.
 #>
 
 [CmdletBinding()]
 param()
 
 $ErrorActionPreference = 'Stop'
-$worker = Join-Path (Split-Path $PSScriptRoot) 'MarketWorker.ps1'
+$worker = Join-Path (Split-Path $PSScriptRoot) 'CompanionWorker.ps1'
 $root = Join-Path ([IO.Path]::GetTempPath()) "OfficeWorkerTests-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $root | Out-Null
 $global:officeTest = @{ item = $null; writes = [System.Collections.Generic.List[string]]::new()

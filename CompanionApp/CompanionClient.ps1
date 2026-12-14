@@ -4,21 +4,22 @@
 .SYNOPSIS
     Reads local DeployR client and module version information.
 .DESCRIPTION
-    Shared by the market window and worker. Reads the module manifest and client
+    Shared by the companion window and worker. Reads the module manifest and client
     file version without importing or executing the client. A standalone script
     module without a manifest has no declared module version.
 .EXAMPLE
-    . .\MarketClient.ps1
-    Get-MarketClientInfo -ModulePath 'C:\ProgramData\DeployRMarket\Clients\example\PSModules\DeployR.Utility'
+    . .\CompanionClient.ps1
+    Get-CompanionClientInfo -ModulePath 'C:\ProgramData\DeployRCompanion\Clients\example\PSModules\DeployR.Utility'
 .NOTES
     Author: Copilot
     Created: 2026-12-10
     Change History:
     2026-12-10 - Read DeployR module and client versions for status and download tagging.
+    2026-12-13 - Rename the shared client helper for DeployR Companion.
 #>
 
 
-function Get-MarketClientInfo {
+function Get-CompanionClientInfo {
     param(
         [Parameter(Mandatory)]
         [string]$ModulePath

@@ -3,10 +3,10 @@
 
 <#
 .SYNOPSIS
-    Selects step definitions from DeployRMarket, downloads their files, and imports them into DeployR.
+    Selects step definitions from DeployRCompanion, downloads their files, and imports them into DeployR.
 
 .DESCRIPTION
-    Downloads the DeployRMarket manifest first and presents its step definitions for multi-selection.
+    Downloads the DeployRCompanion manifest first and presents its step definitions for multi-selection.
     Only after selection does the script download the selected step-definition JSON files, each
     selected definition's unique referenced content items, and the content files under those items.
     Referenced content is imported before its step definitions.
@@ -20,20 +20,21 @@
     passcode in the registry or D:\DeployRPasscode.txt.
 
 .EXAMPLE
-    .\Import-StepDefinitionsFromMarket.ps1
+    .\Import-StepDefinitionsFromCompanion.ps1
 
 .EXAMPLE
-    .\Import-StepDefinitionsFromMarket.ps1 -DownloadPath 'E:\DeployRImports'
+    .\Import-StepDefinitionsFromCompanion.ps1 -DownloadPath 'E:\DeployRImports'
 
 .PARAMETER DownloadPath
-    Parent directory for downloaded market exports. Each run creates a new subdirectory here.
+    Parent directory for downloaded companion exports. Each run creates a new subdirectory here.
 
 .NOTES
     Author: Not specified
     Created: 2026-12-10
     Change History:
-    2026-12-10 - Initial manifest-driven step-definition market importer.
+    2026-12-10 - Initial manifest-driven step-definition companion importer.
     2026-12-10 - Support referenced content grouped in friendly-name folders.
+    2026-12-13 - Rebrand the importer and point to the renamed Companion repository.
 #>
 
 [CmdletBinding()]
@@ -42,11 +43,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$script:GitHubRepo = 'gwblok/DeployRMarket'
+$script:GitHubRepo = 'gwblok/DeployRCompanion'
 $script:GitHubBranch = 'main'
 $script:GitHubHeaders = @{
     Accept = 'application/vnd.github+json'
-    'User-Agent' = 'DeployRMarket-StepDefinitionImporter'
+    'User-Agent' = 'DeployRCompanion-StepDefinitionImporter'
 }
 
 $manifestRepositoryPath = 'StepDefinitions/StepDefinitions.json'
@@ -63,7 +64,7 @@ function ConvertTo-SafeRelativePath {
         $RelativePath.StartsWith('/') -or
         $RelativePath.Contains('\') -or
         $RelativePath.Contains(':')) {
-        throw "Invalid relative path in market manifest: '$RelativePath'"
+        throw "Invalid relative path in companion manifest: '$RelativePath'"
     }
 
     $segments = $RelativePath -split '/'
@@ -73,13 +74,13 @@ function ConvertTo-SafeRelativePath {
         }
     )
     if ($segments.Count -eq 0 -or $invalidSegments.Count -gt 0) {
-        throw "Invalid relative path in market manifest: '$RelativePath'"
+        throw "Invalid relative path in companion manifest: '$RelativePath'"
     }
 
     foreach ($segment in $segments) {
         foreach ($invalidCharacter in [System.IO.Path]::GetInvalidFileNameChars()) {
             if ($segment.Contains([string]$invalidCharacter)) {
-                throw "Invalid character in market manifest path: '$RelativePath'"
+                throw "Invalid character in companion manifest path: '$RelativePath'"
             }
         }
     }
@@ -130,7 +131,7 @@ function Get-GitHubApiUrl {
     return "https://api.github.com/repos/$script:GitHubRepo/contents/$encodedPath`?ref=$encodedBranch"
 }
 
-function Download-MarketFile {
+function Download-CompanionFile {
     param(
         [Parameter(Mandatory)]
         [string]$RelativePath,
@@ -156,7 +157,7 @@ function Download-MarketFile {
     return $destinationPath
 }
 
-function Download-MarketDirectory {
+function Download-CompanionDirectory {
     param(
         [Parameter(Mandatory)]
         [string]$RepositoryPath,
@@ -184,7 +185,7 @@ function Download-MarketDirectory {
         $destinationPath = Join-PathUnderRoot -RootPath $DestinationRoot -RelativePath $relativeItemPath
         if ($item.type -eq 'dir') {
             New-Item -Path $destinationPath -ItemType Directory -Force | Out-Null
-            $downloadedCount += Download-MarketDirectory -RepositoryPath $itemPath -BaseRepositoryPath $safeBaseRepositoryPath -DestinationRoot $DestinationRoot
+            $downloadedCount += Download-CompanionDirectory -RepositoryPath $itemPath -BaseRepositoryPath $safeBaseRepositoryPath -DestinationRoot $DestinationRoot
         }
         elseif ($item.type -eq 'file') {
             $destinationDirectory = Split-Path -Path $destinationPath -Parent
@@ -209,25 +210,25 @@ $manifestResponse = Invoke-WebRequest -Uri $manifestUrl -Headers $script:GitHubH
 $manifest = $manifestResponse.Content | ConvertFrom-Json -ErrorAction Stop
 $availableStepDefinitions = @($manifest.stepDefinitions)
 if ($availableStepDefinitions.Count -eq 0) {
-    throw 'The DeployRMarket manifest does not contain any step definitions.'
+    throw 'The DeployRCompanion manifest does not contain any step definitions.'
 }
 
 $selectionItems = foreach ($definition in $availableStepDefinitions) {
     $definitionId = [string]$definition.id
     if ($definitionId -notmatch '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$') {
-        throw "Invalid step-definition ID in market manifest: '$definitionId'"
+        throw "Invalid step-definition ID in companion manifest: '$definitionId'"
     }
 
     $stepJsonPath = ConvertTo-SafeRelativePath -RelativePath ([string]$definition.jsonFile)
     if (-not $stepJsonPath.StartsWith('StepDefJSONs/', [System.StringComparison]::OrdinalIgnoreCase)) {
-        throw "Invalid step-definition JSON path in market manifest: '$stepJsonPath'"
+        throw "Invalid step-definition JSON path in companion manifest: '$stepJsonPath'"
     }
 
     $contentReferences = @($definition.referencedContentItems | Where-Object { $_ })
     foreach ($reference in $contentReferences) {
         $contentId = [string]$reference.id
         if ($contentId -notmatch '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$') {
-            throw "Invalid referenced content-item ID in market manifest: '$contentId'"
+            throw "Invalid referenced content-item ID in companion manifest: '$contentId'"
         }
 
         $contentFolder = ConvertTo-SafeRelativePath -RelativePath ([string]$reference.contentFolder)
@@ -257,7 +258,7 @@ $selectionItems = foreach ($definition in $availableStepDefinitions) {
 $selectedItems = @(
     $selectionItems |
         Sort-Object -Property Name |
-        Out-GridView -Title 'Select DeployRMarket step definitions to import (Ctrl+click for multiple)' -OutputMode Multiple
+        Out-GridView -Title 'Select DeployRCompanion step definitions to import (Ctrl+click for multiple)' -OutputMode Multiple
 )
 if ($selectedItems.Count -eq 0) {
     Write-Host 'No step definitions selected; nothing was downloaded or imported.' -ForegroundColor Yellow
@@ -313,24 +314,24 @@ Connect-DeployR -Passcode $clientPasscode -ErrorAction Stop
 
 # Give each run a clean download tree without deleting earlier downloads.
 New-Item -Path $DownloadPath -ItemType Directory -Force | Out-Null
-$runFolderName = 'StepDefinitionsFromMarket-{0}-{1}' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), ([guid]::NewGuid().ToString('N').Substring(0, 8))
+$runFolderName = 'StepDefinitionsFromCompanion-{0}-{1}' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), ([guid]::NewGuid().ToString('N').Substring(0, 8))
 $downloadRoot = Join-Path -Path $DownloadPath -ChildPath $runFolderName
 New-Item -Path $downloadRoot -ItemType Directory -ErrorAction Stop | Out-Null
 
 $downloadedFileCount = 0
 foreach ($definition in $selectedStepDefinitions) {
-    $null = Download-MarketFile -RelativePath ([string]$definition.jsonFile) -DestinationRoot $downloadRoot
+    $null = Download-CompanionFile -RelativePath ([string]$definition.jsonFile) -DestinationRoot $downloadRoot
     $downloadedFileCount++
 }
 
 foreach ($contentId in @($selectedContentItems.Keys | Sort-Object)) {
     $reference = $selectedContentItems[$contentId]
-    $metadataLocalPath = Download-MarketFile -RelativePath ([string]$reference.metadataFile) -DestinationRoot $downloadRoot
+    $metadataLocalPath = Download-CompanionFile -RelativePath ([string]$reference.metadataFile) -DestinationRoot $downloadRoot
     $downloadedFileCount++
     $contentLocalPath = Join-PathUnderRoot -RootPath $downloadRoot -RelativePath ([string]$reference.contentFolder)
     $repositoryContentPath = "StepDefinitions/$($reference.contentFolder)"
     New-Item -Path $contentLocalPath -ItemType Directory -Force | Out-Null
-    $downloadedFileCount += Download-MarketDirectory -RepositoryPath $repositoryContentPath -BaseRepositoryPath $repositoryContentPath -DestinationRoot $contentLocalPath
+    $downloadedFileCount += Download-CompanionDirectory -RepositoryPath $repositoryContentPath -BaseRepositoryPath $repositoryContentPath -DestinationRoot $contentLocalPath
 
     $contentMetadata = Get-Content -LiteralPath $metadataLocalPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
     if ([string]$contentMetadata.id -ne $contentId) {

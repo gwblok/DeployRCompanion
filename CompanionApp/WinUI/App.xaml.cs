@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 
-namespace DeployRMarket;
+namespace DeployRCompanion;
 
 public partial class App : Application
 {
@@ -28,7 +28,7 @@ public partial class App : Application
         }
         catch (Exception exception)
         {
-            MessageBoxW(0, $"DeployR Market could not start.\n\n{exception}\n\n{string.Join("\n", startupResourceFailures.TakeLast(10))}", "DeployR Market", 0x10);
+            MessageBoxW(0, $"DeployR Companion could not start.\n\n{exception}\n\n{string.Join("\n", startupResourceFailures.TakeLast(10))}", "DeployR Companion", 0x10);
             Exit();
         }
     }

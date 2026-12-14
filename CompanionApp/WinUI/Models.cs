@@ -1,9 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace DeployRMarket;
+namespace DeployRCompanion;
 
-public static class MarketJson
+public static class CompanionJson
 {
     public static readonly JsonSerializerOptions Options = new()
     {
@@ -13,7 +13,7 @@ public static class MarketJson
     };
 }
 
-public sealed class MarketSettings
+public sealed class CompanionSettings
 {
     public string Server { get; set; } = "";
     public string DashboardUrl { get; set; } = "";
@@ -74,23 +74,23 @@ public sealed class OfficeSettings
     public bool CreateNewVersion { get; set; }
 }
 
-public sealed class MarketCatalog
+public sealed class CompanionCatalog
 {
-    public List<MarketDefinition> StepDefinitions { get; set; } = [];
+    public List<CompanionDefinition> StepDefinitions { get; set; } = [];
 }
 
-public sealed class MarketDefinition
+public sealed class CompanionDefinition
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string JsonFile { get; set; } = "";
-    public List<MarketReference> ReferencedContentItems { get; set; } = [];
+    public List<CompanionReference> ReferencedContentItems { get; set; } = [];
     public string ReferenceSummary => ReferencedContentItems.Count == 0
         ? "No referenced content"
         : string.Join(", ", ReferencedContentItems.Select(item => item.Name).Distinct());
 }
 
-public sealed class MarketReference
+public sealed class CompanionReference
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
@@ -170,7 +170,7 @@ public sealed class ImportPlanItem
     public string Name { get; set; } = "";
     public string Action { get; set; } = "";
     public string ExistingName { get; set; } = "";
-    public List<MarketReference> NameMatches { get; set; } = [];
+    public List<CompanionReference> NameMatches { get; set; } = [];
     public List<string> References { get; set; } = [];
 }
 

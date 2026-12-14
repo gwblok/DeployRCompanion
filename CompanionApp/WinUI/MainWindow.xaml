@@ -1,8 +1,8 @@
 <Window
-    x:Class="DeployRMarket.MainWindow"
+    x:Class="DeployRCompanion.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="DeployR Market">
+    Title="DeployR Companion">
     <Grid x:Name="Root" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" Loaded="Root_Loaded">
         <Grid.RowDefinitions>
             <RowDefinition Height="40" />
@@ -11,7 +11,7 @@
         <Grid x:Name="AppTitleBar" Background="Transparent">
             <StackPanel Orientation="Horizontal" Spacing="12" Margin="16,0,0,0" VerticalAlignment="Center">
                 <FontIcon Glyph="&#xE719;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                <TextBlock Text="DeployR Market" Style="{ThemeResource CaptionTextBlockStyle}" />
+                <TextBlock Text="DeployR Companion" Style="{ThemeResource CaptionTextBlockStyle}" />
             </StackPanel>
         </Grid>
         <NavigationView x:Name="Navigation" Grid.Row="1" PaneDisplayMode="Auto" OpenPaneLength="220"
@@ -21,7 +21,7 @@
             <NavigationView.PaneHeader>
                 <StackPanel Margin="16,12,16,24" Spacing="4">
                     <TextBlock Text="DeployR" Style="{ThemeResource TitleTextBlockStyle}" />
-                    <TextBlock Text="COMMUNITY MARKET" FontSize="11" CharacterSpacing="120"
+                    <TextBlock Text="COMPANION" FontSize="11" CharacterSpacing="120"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </StackPanel>
             </NavigationView.PaneHeader>
@@ -148,7 +148,7 @@
                                     <TextBlock x:Name="DetailName" Text="Make it yours" Style="{ThemeResource SubtitleTextBlockStyle}" TextWrapping="Wrap" />
                                     <TextBlock x:Name="DetailHint" Text="Select a step to see its identity and required content. Select multiple steps to import them together."
                                                TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <TextBlock Text="MARKET GUID" FontSize="11" CharacterSpacing="100" />
+                                    <TextBlock Text="COMPANION GUID" FontSize="11" CharacterSpacing="100" />
                                     <TextBlock x:Name="DetailId" Text="No selection" FontFamily="Consolas" FontSize="12" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                                     <TextBlock Text="REFERENCED CONTENT" FontSize="11" CharacterSpacing="100" />
                                     <TextBlock x:Name="DetailContent" Text="Content is checked and imported before its steps." TextWrapping="Wrap"

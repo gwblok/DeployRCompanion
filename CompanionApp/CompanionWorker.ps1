@@ -2,9 +2,9 @@
 
 <#
 .SYNOPSIS
-    Performs catalog, client setup, imports, and content metadata edits for DeployR Market.
+    Performs catalog, client setup, imports, and content metadata edits for DeployR Companion.
 .DESCRIPTION
-    This helper is launched by MarketApp.ps1. Client setup downloads and extracts
+    This helper is launched by CompanionApp.ps1. Client setup downloads and extracts
     the server's x64 client WIM and requires administrator rights. Imports connect
     to the configured server and can replace existing items after confirmation in
     the app. Session mode retains authentication in a background process. Passcodes
@@ -26,12 +26,12 @@
 .PARAMETER DashboardCredential
     StifleR Dashboard Windows credential used only for Office operations.
 .EXAMPLE
-    pwsh -NoProfile -File .\MarketWorker.ps1 -Action Refresh -WorkDirectory C:\Temp\MarketRun
+    pwsh -NoProfile -File .\CompanionWorker.ps1 -Action Refresh -WorkDirectory C:\Temp\CompanionRun
 .NOTES
     Author: Copilot
     Created: 2026-12-10
     Change History:
-    2026-12-10 - Initial market operations.
+    2026-12-10 - Initial companion operations.
     2026-12-10 - Verify server connections and store downloaded clients in version-named folders.
     2026-12-11 - Keep authenticated connections in a persistent worker session.
     2026-12-11 - Distinguish forbidden imports from failed server connections.
@@ -49,6 +49,7 @@
     2026-12-13 - Read Office item existence, update time, and uploaded builds through the connected DeployR session.
     2026-12-13 - Normalize DeployR Unix-second update timestamps for the Office status panel.
     2026-12-13 - Share folder uploads with application installers and add separate item/version tags.
+    2026-12-13 - Rebrand worker functions, protocol identifiers, scripts, and GitHub sources as Companion.
 #>
 
 [CmdletBinding()]
@@ -73,12 +74,12 @@ $ErrorActionPreference = 'Stop'
 $persistent = $PSBoundParameters.ContainsKey('Session')
 if ($null -eq $Session) { $Session = @{} }
 $passcode = if ($PSBoundParameters.ContainsKey('ConnectionPasscode')) { $ConnectionPasscode } else { $null }
-. (Join-Path $PSScriptRoot 'MarketClient.ps1')
+. (Join-Path $PSScriptRoot 'CompanionClient.ps1')
 $logPath = Join-Path $WorkDirectory 'activity.log'
 $resultPath = Join-Path $WorkDirectory 'result.json'
-$headers = @{ 'User-Agent' = 'DeployRMarketApp'; Accept = 'application/vnd.github+json' }
-$repoRoot = 'https://raw.githubusercontent.com/gwblok/DeployRMarket/main/StepDefinitions'
-$apiRoot = 'https://api.github.com/repos/gwblok/DeployRMarket/contents'
+$headers = @{ 'User-Agent' = 'DeployRCompanionApp'; Accept = 'application/vnd.github+json' }
+$repoRoot = 'https://raw.githubusercontent.com/gwblok/DeployRCompanion/main/StepDefinitions'
+$apiRoot = 'https://api.github.com/repos/gwblok/DeployRCompanion/contents'
 $importContext = $null
 
 function Write-Activity {
@@ -89,14 +90,14 @@ function Write-Activity {
 function Get-SafePath {
     param([string]$Path)
     if ([string]::IsNullOrWhiteSpace($Path) -or $Path.StartsWith('/') -or $Path.Contains('\') -or $Path.Contains(':')) {
-        throw "Invalid market path: '$Path'."
+        throw "Invalid companion path: '$Path'."
     }
     $segments = $Path -split '/'
     foreach ($segment in $segments) {
         if ([string]::IsNullOrWhiteSpace($segment) -or $segment -in @('.', '..') -or
             $segment.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0 -or
             $segment.EndsWith('.') -or $segment.EndsWith(' ')) {
-            throw "Invalid market path: '$Path'."
+            throw "Invalid companion path: '$Path'."
         }
     }
     return ($segments -join '/')
@@ -118,12 +119,12 @@ function Get-LocalPath {
     return $fullPath
 }
 
-function Save-MarketFile {
+function Save-CompanionFile {
     param([string]$RelativePath, [string]$Root)
     $safe = Get-SafePath $RelativePath
     if (-not $safe.StartsWith('StepDefJSONs/', [StringComparison]::OrdinalIgnoreCase) -and
         -not $safe.StartsWith('StepDefRefContent/', [StringComparison]::OrdinalIgnoreCase)) {
-        throw "Unexpected market file path: '$safe'."
+        throw "Unexpected companion file path: '$safe'."
     }
     $destination = Get-LocalPath $Root $safe
     New-Item -ItemType Directory -Path (Split-Path $destination) -Force | Out-Null
@@ -147,7 +148,7 @@ function Save-ContentDirectory {
         }
         elseif ($item.type -eq 'file') {
             $relative = $path.Substring('StepDefinitions/'.Length)
-            $null = Save-MarketFile -RelativePath $relative -Root $DestinationRoot
+            $null = Save-CompanionFile -RelativePath $relative -Root $DestinationRoot
         }
         else {
             throw "Unsupported GitHub content type '$($item.type)' at '$path'."
@@ -216,7 +217,7 @@ function Test-ContentAlreadyCurrent {
     return $expectedJson -ceq $existingJson
 }
 
-function Connect-MarketServer {
+function Connect-CompanionServer {
     param([string]$Server, [string]$ModulePath, [string]$Passcode)
     if ($Session.server -eq $Server -and $Session.modulePath -eq $ModulePath) {
         Write-Activity "Reusing authenticated connection to $Server."
@@ -272,7 +273,7 @@ function New-ImportPlanItem {
     }
 }
 
-function Get-MarketInventory {
+function Get-CompanionInventory {
     param(
         [ValidateSet('steps', 'content', 'boot')][string]$Section,
         [string]$ContentId
@@ -470,14 +471,14 @@ function Invoke-ContentMetadataEdit {
     }
 }
 
-function Update-MarketContent {
+function Update-CompanionContent {
     param([object]$Item)
     Set-DeployRMetadata -Type ContentItem -Object $Item.expected -ErrorAction Stop | Out-Null
     foreach ($version in @($Item.expected.versions)) {
         $folder = Join-Path (Split-Path $Item.sourceFile) "$($Item.id)\$($version.versionNo)"
         $compressed = Join-Path $folder "$($Item.id).wim"
         if ($Item.expected.contentItemType -eq 'Folder' -and (Test-Path -LiteralPath $compressed -PathType Leaf)) {
-            # The normal update helper captures a new WIM; preserve precompressed market exports.
+            # The normal update helper captures a new WIM; preserve precompressed companion exports.
             $files = @(Get-ChildItem -LiteralPath $folder -Recurse -File)
             Invoke-DeployRRestMethod -RelativeUri "/v1/ContentItem/$($Item.id)/Versions/$($version.versionNo)/Upload?precompressed=true" -Method POST -Form @{ files = $files } -ErrorAction Stop | Out-Null
         }
@@ -632,7 +633,7 @@ if ($Action -eq 'Session') {
         }
         catch {
             $errorMessage = $_.Exception.Message
-            $errorKind = [string]$_.Exception.Data['MarketErrorKind']
+            $errorKind = [string]$_.Exception.Data['CompanionErrorKind']
             [Console]::Error.WriteLine($_.Exception.ToString())
         }
         finally {
@@ -660,7 +661,7 @@ try {
     $request = Get-Content -LiteralPath (Join-Path $WorkDirectory 'request.json') -Raw | ConvertFrom-Json
     switch ($Action) {
         'Refresh' {
-            Write-Activity 'Downloading market catalog.'
+            Write-Activity 'Downloading companion catalog.'
             $manifest = Invoke-RestMethod -Uri "$repoRoot/StepDefinitions.json" -Headers $headers -TimeoutSec 60
             if (-not $manifest.stepDefinitions -or @($manifest.stepDefinitions).Count -eq 0) {
                 throw 'The step-definition catalog is empty or invalid.'
@@ -672,7 +673,7 @@ try {
             $server = Get-ServerUrl ([string]$request.server)
             $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
             if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-                throw 'Client extraction requires an elevated app. Restart MarketApp as administrator.'
+                throw 'Client extraction requires an elevated app. Restart CompanionApp as administrator.'
             }
             if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne [System.Runtime.InteropServices.Architecture]::X64) {
                 throw 'Automatic client setup currently supports x64 Windows only.'
@@ -687,13 +688,13 @@ try {
             Expand-WindowsImage -ImagePath $wim -Index 1 -ApplyPath $stagingRoot -ErrorAction Stop | Out-Null
             $module = Join-Path $stagingRoot 'PSModules\DeployR.Utility\DeployR.Utility.psd1'
             if (-not (Test-Path -LiteralPath $module -PathType Leaf)) { throw 'The extracted client does not contain DeployR.Utility.' }
-            $clientInfo = Get-MarketClientInfo -ModulePath $module
+            $clientInfo = Get-CompanionClientInfo -ModulePath $module
             if (-not $clientInfo.clientVersion) { throw 'Cannot determine the downloaded client version. The staged files were retained in the operation folder.' }
             $clientsRoot = Join-Path ([string]$request.dataRoot) 'Clients'
             $clientRoot = Join-Path $clientsRoot $clientInfo.clientVersion
             New-Item -ItemType Directory -Path $clientsRoot -Force | Out-Null
             if (Test-Path -LiteralPath $clientRoot) {
-                $existing = Get-MarketClientInfo -ModulePath (Join-Path $clientRoot 'PSModules\DeployR.Utility\DeployR.Utility.psd1')
+                $existing = Get-CompanionClientInfo -ModulePath (Join-Path $clientRoot 'PSModules\DeployR.Utility\DeployR.Utility.psd1')
                 if ($existing.clientVersion -ne $clientInfo.clientVersion -or $existing.moduleVersion -ne $clientInfo.moduleVersion) {
                     throw "The existing client folder '$clientRoot' has different version information. It was not overwritten."
                 }
@@ -703,7 +704,7 @@ try {
             else {
                 Move-Item -LiteralPath $stagingRoot -Destination $clientRoot -ErrorAction Stop
             }
-            $clientInfo = Get-MarketClientInfo -ModulePath (Join-Path $clientRoot 'PSModules\DeployR.Utility\DeployR.Utility.psd1')
+            $clientInfo = Get-CompanionClientInfo -ModulePath (Join-Path $clientRoot 'PSModules\DeployR.Utility\DeployR.Utility.psd1')
             $tag = [ordered]@{
                 server = $server
                 downloadedAt = [DateTimeOffset]::UtcNow.ToString('o')
@@ -711,21 +712,21 @@ try {
                 moduleVersion = $clientInfo.moduleVersion
                 clientVersion = $clientInfo.clientVersion
             }
-            $tag | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $clientRoot 'market-client.json') -Encoding utf8
+            $tag | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $clientRoot 'companion-client.json') -Encoding utf8
             Remove-Item -LiteralPath $wim -Force
             $tag | ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
             Write-Activity "Client extracted to $clientRoot; client version: $($clientInfo.clientVersion); module version: $($clientInfo.moduleVersion)"
         }
         'ClientInfo' {
-            Get-MarketClientInfo -ModulePath ([string]$request.modulePath) |
+            Get-CompanionClientInfo -ModulePath ([string]$request.modulePath) |
                 ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
             Write-Activity 'Read local DeployR client and module file versions.'
         }
         'Connect' {
             $server = Get-ServerUrl ([string]$request.server)
-            $clientInfo = Get-MarketClientInfo -ModulePath ([string]$request.modulePath)
+            $clientInfo = Get-CompanionClientInfo -ModulePath ([string]$request.modulePath)
             if (-not $PSBoundParameters.ContainsKey('ConnectionPasscode')) { $passcode = [Console]::In.ReadLine() }
-            Connect-MarketServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
+            Connect-CompanionServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
             $passcode = $null
             @{
                 server = $server
@@ -738,19 +739,19 @@ try {
         'Inventory' {
             $server = Get-ServerUrl ([string]$request.server)
             if (-not $PSBoundParameters.ContainsKey('ConnectionPasscode')) { $passcode = [Console]::In.ReadLine() }
-            $clientInfo = Get-MarketClientInfo -ModulePath ([string]$request.modulePath)
-            Connect-MarketServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
+            $clientInfo = Get-CompanionClientInfo -ModulePath ([string]$request.modulePath)
+            Connect-CompanionServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
             $passcode = $null
             Write-Activity "Reading server inventory: $($request.section). No server changes will be made."
-            Get-MarketInventory -Section ([string]$request.section) -ContentId ([string]$request.contentId) |
+            Get-CompanionInventory -Section ([string]$request.section) -ContentId ([string]$request.contentId) |
                 ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $resultPath -Encoding utf8
             Write-Activity 'Server inventory refreshed.'
         }
         { $_ -in @('OfficeStatus', 'ApplicationStatus') } {
             $server = Get-ServerUrl ([string]$request.server)
             if (-not $PSBoundParameters.ContainsKey('ConnectionPasscode')) { $passcode = [Console]::In.ReadLine() }
-            $clientInfo = Get-MarketClientInfo -ModulePath ([string]$request.modulePath)
-            Connect-MarketServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
+            $clientInfo = Get-CompanionClientInfo -ModulePath ([string]$request.modulePath)
+            Connect-CompanionServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
             $passcode = $null
             $names = if ($Action -eq 'OfficeStatus') { @([string]$request.name) } else { @($request.names) }
             if ($names.Count -eq 0) { throw 'Select an application to check.' }
@@ -805,8 +806,8 @@ try {
         { $_ -in @('EditInventory', 'EditContent') } {
             $server = Get-ServerUrl ([string]$request.server)
             if (-not $PSBoundParameters.ContainsKey('ConnectionPasscode')) { $passcode = [Console]::In.ReadLine() }
-            $clientInfo = Get-MarketClientInfo -ModulePath ([string]$request.modulePath)
-            Connect-MarketServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
+            $clientInfo = Get-CompanionClientInfo -ModulePath ([string]$request.modulePath)
+            Connect-CompanionServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
             $passcode = $null
             $result = if ($Action -eq 'EditInventory') {
                 @{ targets = @(Get-ContentEditTargets) }
@@ -974,7 +975,7 @@ try {
             if (-not (Test-Path -LiteralPath $module -PathType Leaf) -and -not (Test-Path -LiteralPath $module -PathType Container)) {
                 throw "DeployR.Utility was not found at '$module'. Set the module path or use Download client."
             }
-            $clientInfo = Get-MarketClientInfo -ModulePath $module
+            $clientInfo = Get-CompanionClientInfo -ModulePath $module
             if ($request.planId) {
                 $plan = $Session.importPlan
                 if ($null -eq $plan -or $plan.planId -ne $request.planId -or $plan.server -ne $server -or $plan.modulePath -ne $clientInfo.modulePath) {
@@ -1014,23 +1015,23 @@ try {
                         $contentItems[$contentId] = $reference
                     }
                 }
-                $downloadRoot = Join-Path ([string]$request.downloadPath) ("MarketImport-{0}-{1}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), [guid]::NewGuid().ToString('N').Substring(0, 8))
+                $downloadRoot = Join-Path ([string]$request.downloadPath) ("CompanionImport-{0}-{1}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), [guid]::NewGuid().ToString('N').Substring(0, 8))
                 New-Item -ItemType Directory -Path $downloadRoot -ErrorAction Stop | Out-Null
                 foreach ($definition in $definitions) {
-                    $path = Save-MarketFile -RelativePath ([string]$definition.jsonFile) -Root $downloadRoot
+                    $path = Save-CompanionFile -RelativePath ([string]$definition.jsonFile) -Root $downloadRoot
                     $json = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
                     if ([string]$json.id -ne [string]$definition.id) { throw "Step-definition ID mismatch in '$path'." }
                 }
                 foreach ($contentId in $contentItems.Keys) {
                     $reference = $contentItems[$contentId]
-                    $path = Save-MarketFile -RelativePath ([string]$reference.metadataFile) -Root $downloadRoot
+                    $path = Save-CompanionFile -RelativePath ([string]$reference.metadataFile) -Root $downloadRoot
                     $json = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
                     if ([string]$json.id -ne $contentId) { throw "Content-item ID mismatch in '$path'." }
                     $repoPath = "StepDefinitions/$($reference.contentFolder)"
                     Save-ContentDirectory -RepositoryPath $repoPath -ContentRoot $repoPath -DestinationRoot $downloadRoot
                 }
             }
-            Connect-MarketServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
+            Connect-CompanionServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
             $passcode = $null
             Write-Activity 'Scanning the server for matching GUIDs and names.'
             $inventory = @{
@@ -1126,7 +1127,7 @@ try {
                 $verb = if ($itemAction -eq 'Create') { 'Creating' } else { 'Updating' }
                 Write-Activity "$verb $($item.type) $($item.name) ($($item.id))."
                 if ($itemAction -eq 'Update') {
-                    if ($item.type -eq 'ContentItem') { Update-MarketContent -Item $item }
+                    if ($item.type -eq 'ContentItem') { Update-CompanionContent -Item $item }
                     else { Set-DeployRMetadata -Type StepDefinition -Object $item.expected -ErrorAction Stop | Out-Null }
                 }
                 elseif ($item.type -eq 'ContentItem') { Import-DeployRContentItem -SourceFile $item.sourceFile -ErrorAction Stop | Out-Null }
@@ -1142,7 +1143,7 @@ catch {
     if ($importContext -and (Get-HttpStatusCode -Exception $failure) -eq 403) {
         $message = "DeployR returned HTTP 403 (Forbidden) while $importContext. The connection and read check succeeded, but the server refused this write. Check that the signed-in account has DeployR permission to create or update content items and step definitions. Changing accounts requires a new connection. Downloads are retained at '$downloadRoot'."
         $failure = [UnauthorizedAccessException]::new($message, $failure)
-        $failure.Data['MarketErrorKind'] = 'ImportForbidden'
+        $failure.Data['CompanionErrorKind'] = 'ImportForbidden'
     }
     Write-Activity "ERROR: $($failure.Message)"
     if ($persistent) { throw $failure }

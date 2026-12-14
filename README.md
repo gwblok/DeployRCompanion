@@ -1,9 +1,12 @@
-# DeployRMarket
+# DeployR Companion
 
-DeployRMarket is a free community market for DeployR scripts and content. Everything
-available so far was created by me and shared for the DeployR community to use.
+DeployR Companion helps create applications, import community step definitions,
+and manage content on your DeployR server. The community exports are free to use.
 
 ## What's available
+
+- [DeployR Companion app](./CompanionApp/Readme.md) - native WinUI and PowerShell/WPF
+  editions, with application downloads, Office profiles, and server content tools.
 
 - [Custom step definitions](./StepDefinitions/README.md) - browse the available steps
   and learn how to import them and their referenced content into DeployR.
@@ -14,4 +17,4 @@ available so far was created by me and shared for the DeployR community to use.
 - [Applications](./Applications/README.md)
 - [Scripts](./Scripts/README.md)
 
-See the [market changelog](./CHANGELOG.md) for updates.
+See the [Companion changelog](./CHANGELOG.md) for updates.

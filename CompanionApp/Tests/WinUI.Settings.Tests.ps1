@@ -11,7 +11,7 @@
     Microsoft's public release metadata; no Office payload is downloaded.
     Temporary settings and mock server data are removed.
 .PARAMETER ExePath
-    Path to the published DeployRMarket.exe.
+    Path to the published DeployRCompanion.exe.
 .EXAMPLE
     .\Tests\WinUI.Settings.Tests.ps1
 .NOTES
@@ -32,23 +32,24 @@
     2026-12-13 - Verify all four Office profiles, editable suffixes, independent selections, and restart persistence.
     2026-12-13 - Verify the server's Unix-second Office update date displays in local time.
     2026-12-13 - Verify application cards, online/server versions, batch selection, scoped tags, and cancelled upload sign-in.
+    2026-12-13 - Verify Companion window branding, executable, data folder, and renamed worker scripts.
 #>
 
 [CmdletBinding()]
 param(
-    [string]$ExePath = (Join-Path (Split-Path $PSScriptRoot) 'WinUI\artifacts\win-x64\DeployRMarket.exe')
+    [string]$ExePath = (Join-Path (Split-Path $PSScriptRoot) 'WinUI\artifacts\win-x64\DeployRCompanion.exe')
 )
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 if (-not (Test-Path -LiteralPath $ExePath -PathType Leaf)) { throw 'Publish the WinUI app before running its UI tests.' }
-$root = Join-Path ([IO.Path]::GetTempPath()) "DeployRMarketWinUITests-$([guid]::NewGuid().ToString('N'))"
-$data = Join-Path $root 'DeployRMarket'
+$root = Join-Path ([IO.Path]::GetTempPath()) "DeployRCompanionWinUITests-$([guid]::NewGuid().ToString('N'))"
+$data = Join-Path $root 'DeployRCompanion'
 $originalProgramData = $env:ProgramData
-$originalFixture = $env:MARKET_NATIVE_UI_ROOT
+$originalFixture = $env:COMPANION_NATIVE_UI_ROOT
 $process = $null
 $env:ProgramData = $root
-$env:MARKET_NATIVE_UI_ROOT = $root
+$env:COMPANION_NATIVE_UI_ROOT = $root
 $definitionId = 'f773b057-22c4-4a8e-bbcc-a98919189b9e'
 
 function Find-Control {
@@ -176,12 +177,12 @@ function Start-Window {
         if ($script:process.HasExited) { throw "The native app exited during startup: $($script:process.ExitCode)" }
         $windows = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $condition)
         foreach ($candidate in $windows) {
-            if ($candidate.Current.Name -ne 'DeployR Market') { continue }
+            if ($candidate.Current.Name -ne 'DeployR Companion') { continue }
             if ($null -ne (Find-Control $candidate 'Id' 'ConnectButton')) { return $candidate }
         }
     }
     $diagnostic = foreach ($candidate in $windows) {
-        if ($candidate.Current.Name -ne 'DeployR Market') { continue }
+        if ($candidate.Current.Name -ne 'DeployR Companion') { continue }
         $textCondition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text)
         $texts = @($candidate.FindAll([Windows.Automation.TreeScope]::Descendants, $textCondition) | ForEach-Object { $_.Current.Name })
         "$($candidate.Current.Name): $($texts -join ' | ')"
@@ -217,30 +218,30 @@ $script:authenticated = $false
 function Connect-DeployR {
     [CmdletBinding()] param($Url, $Passcode)
     if ($Url -eq 'https://waiting.test:7281') {
-        'waiting' | Set-Content (Join-Path $env:MARKET_NATIVE_UI_ROOT 'waiting')
+        'waiting' | Set-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'waiting')
         Start-Sleep -Seconds 120
     }
     if ($Url -ne 'https://example.test:7281' -or $Passcode -ne 'fixture-ui-passcode') { throw 'Fixture authentication rejected.' }
-    Add-Content (Join-Path $env:MARKET_NATIVE_UI_ROOT 'connect.log') 'connect'
+    Add-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'connect.log') 'connect'
     $script:authenticated = $true
 }
 function Get-DeployRMetadata {
     [CmdletBinding()] param($Type, $Id, $Version)
     if (-not $script:authenticated) { throw 'Fixture authentication was lost.' }
     if ($Type -eq 'StepDefinition') {
-        Get-Content (Join-Path $env:MARKET_NATIVE_UI_ROOT 'server-steps.json') -Raw | ConvertFrom-Json
+        Get-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'server-steps.json') -Raw | ConvertFrom-Json
     }
     elseif ($Type -eq 'ContentItem') {
-        $item = Get-Content (Join-Path $env:MARKET_NATIVE_UI_ROOT 'server-content-item.json') -Raw | ConvertFrom-Json
+        $item = Get-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'server-content-item.json') -Raw | ConvertFrom-Json
         if ($Id) {
             $item | Add-Member -NotePropertyName versions -NotePropertyValue @(
-                Get-Content (Join-Path $env:MARKET_NATIVE_UI_ROOT 'server-content-versions.json') -Raw | ConvertFrom-Json
+                Get-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'server-content-versions.json') -Raw | ConvertFrom-Json
             ) -Force
         }
         return $item
     }
     elseif ($Type -eq 'ContentItemVersion') {
-        Get-Content (Join-Path $env:MARKET_NATIVE_UI_ROOT 'server-content-versions.json') -Raw | ConvertFrom-Json |
+        Get-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'server-content-versions.json') -Raw | ConvertFrom-Json |
             Where-Object versionNo -eq $Version
     }
     elseif ($Type -eq 'BootImage') {
@@ -255,32 +256,32 @@ function Get-DeployRMetadata {
 function Invoke-WebRequest {
     [CmdletBinding()] param($Uri, $Headers, $OutFile, $TimeoutSec)
     if ($Uri -notlike '*/StepDefJSONs/first.json') { throw 'Unexpected fixture download.' }
-    Copy-Item (Join-Path $env:MARKET_NATIVE_UI_ROOT 'definition.json') -Destination $OutFile
+    Copy-Item (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'definition.json') -Destination $OutFile
 }
 function Import-DeployRStepDefinition {
     [CmdletBinding()] param($SourceFile, [switch]$Force)
     if ($Force) { throw 'Unexpected forced create.' }
     $item = Get-Content $SourceFile -Raw | ConvertFrom-Json
-    Add-Content (Join-Path $env:MARKET_NATIVE_UI_ROOT 'writes.log') "create:$($item.id)"
+    Add-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'writes.log') "create:$($item.id)"
 }
 function Set-DeployRMetadata {
     [CmdletBinding()] param($Type, $Object)
-    if (Test-Path (Join-Path $env:MARKET_NATIVE_UI_ROOT 'forbidden')) {
+    if (Test-Path (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'forbidden')) {
         throw [Net.Http.HttpRequestException]::new('Fixture write forbidden.', $null, [Net.HttpStatusCode]::Forbidden)
     }
     if ($Type -eq 'ContentItem') {
-        $Object | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $env:MARKET_NATIVE_UI_ROOT 'server-content-item.json')
-        Add-Content (Join-Path $env:MARKET_NATIVE_UI_ROOT 'metadata-writes.log') 'item'
+        $Object | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'server-content-item.json')
+        Add-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'metadata-writes.log') 'item'
         return
     }
     if ($Type -eq 'ContentItemVersion') {
-        $versions = @(Get-Content (Join-Path $env:MARKET_NATIVE_UI_ROOT 'server-content-versions.json') -Raw | ConvertFrom-Json)
+        $versions = @(Get-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'server-content-versions.json') -Raw | ConvertFrom-Json)
         $versions = @($versions | ForEach-Object { if ($_.versionNo -eq $Object.versionNo) { $Object } else { $_ } })
-        ConvertTo-Json -InputObject $versions -Depth 20 | Set-Content (Join-Path $env:MARKET_NATIVE_UI_ROOT 'server-content-versions.json')
-        Add-Content (Join-Path $env:MARKET_NATIVE_UI_ROOT 'metadata-writes.log') "version:$($Object.versionNo)"
+        ConvertTo-Json -InputObject $versions -Depth 20 | Set-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'server-content-versions.json')
+        Add-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'metadata-writes.log') "version:$($Object.versionNo)"
         return
     }
-    Add-Content (Join-Path $env:MARKET_NATIVE_UI_ROOT 'writes.log') "update:$($Object.id)"
+    Add-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'writes.log') "update:$($Object.id)"
 }
 '@ | Set-Content (Join-Path $module 'DeployR.Utility.psm1')
     Copy-Item (Join-Path $PSHOME 'pwsh.exe') (Join-Path $root 'client\TwoPint.DeployR.ClientEngine.dll')
@@ -672,7 +673,7 @@ function Set-DeployRMetadata {
     for ($i = 0; $i -lt 100 -and -not (Test-Path (Join-Path $root 'waiting')); $i++) { Start-Sleep -Milliseconds 100 }
     if (-not (Test-Path (Join-Path $root 'waiting'))) { throw 'The second native sign-in wait did not start.' }
     $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
-    Invoke-DialogAction $window 'Close DeployR Market?' 'Cancel operation & close'
+    Invoke-DialogAction $window 'Close DeployR Companion?' 'Cancel operation & close'
     if (-not $process.WaitForExit(10000) -or $process.ExitCode -ne 0) { throw 'The native app could not close during sign-in.' }
     $process.Dispose()
     $process = $null
@@ -708,6 +709,6 @@ finally {
         $process.Dispose()
     }
     $env:ProgramData = $originalProgramData
-    $env:MARKET_NATIVE_UI_ROOT = $originalFixture
+    $env:COMPANION_NATIVE_UI_ROOT = $originalFixture
     Remove-Item -LiteralPath $root -Recurse -Force
 }

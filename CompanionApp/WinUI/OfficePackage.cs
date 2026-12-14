@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 
-namespace DeployRMarket;
+namespace DeployRCompanion;
 
 public static class OfficePackage
 {
@@ -142,9 +142,9 @@ public static class OfficePackage
 
         progress.Report($"Working folder: {work}\nChecking Microsoft's digital signature.");
         var signature = new ProcessStartInfo("pwsh.exe") { CreateNoWindow = true, UseShellExecute = false };
-        signature.Environment["MARKET_OFFICE_INSTALLER"] = installer;
+        signature.Environment["COMPANION_OFFICE_INSTALLER"] = installer;
         foreach (var arg in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-            "$s = Get-AuthenticodeSignature -LiteralPath $env:MARKET_OFFICE_INSTALLER; if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(^|,\\s*)O=Microsoft Corporation(,|$)') { throw 'Office Deployment Tool signature is not valid or not signed by Microsoft.' }" })
+            "$s = Get-AuthenticodeSignature -LiteralPath $env:COMPANION_OFFICE_INSTALLER; if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(^|,\\s*)O=Microsoft Corporation(,|$)') { throw 'Office Deployment Tool signature is not valid or not signed by Microsoft.' }" })
             signature.ArgumentList.Add(arg);
         await RunAsync(signature, token);
         progress.Report($"Working folder: {work}\nExtracting the Office Deployment Tool.");

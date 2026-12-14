@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace DeployRMarket;
+namespace DeployRCompanion;
 
 public sealed record ApplicationDefinition(string Id, string Name, string[] Architectures,
     string? Repository, string SilentArguments, string Publisher, bool Localized = false);
@@ -118,7 +118,7 @@ public static class ApplicationPackage
     private static HttpClient CreateClient()
     {
         var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMinutes(10) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("DeployRMarket/1.0");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("DeployRCompanion/1.0");
         return http;
     }
 
@@ -194,10 +194,10 @@ public static class ApplicationPackage
         {
             progress.Report($"Checking {app.Name}'s publisher signature.");
             var info = new ProcessStartInfo("pwsh.exe") { UseShellExecute = false, CreateNoWindow = true };
-            info.Environment["MARKET_APP_INSTALLER"] = file;
-            info.Environment["MARKET_APP_PUBLISHER"] = app.Publisher;
+            info.Environment["COMPANION_APP_INSTALLER"] = file;
+            info.Environment["COMPANION_APP_PUBLISHER"] = app.Publisher;
             foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-Command",
-                "$s=Get-AuthenticodeSignature -LiteralPath $env:MARKET_APP_INSTALLER; if($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch $env:MARKET_APP_PUBLISHER){throw 'Installer publisher signature could not be verified.'}" })
+                "$s=Get-AuthenticodeSignature -LiteralPath $env:COMPANION_APP_INSTALLER; if($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch $env:COMPANION_APP_PUBLISHER){throw 'Installer publisher signature could not be verified.'}" })
                 info.ArgumentList.Add(arg);
             await OfficePackage.RunAsync(info, token);
         }

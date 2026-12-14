@@ -1,6 +1,6 @@
 # Step Definitions Changelog
 
-Changes to the market's custom DeployR step definitions and their import tools.
+Changes to the companion's custom DeployR step definitions and their import tools.
 
 ## 2026-12-10
 

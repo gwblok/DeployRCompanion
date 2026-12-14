@@ -1,6 +1,11 @@
-# DeployRMarket Changelog
+# DeployR Companion Changelog
 
-Brief market updates; each category's changelog has more detail.
+Brief project updates; each category's changelog has more detail.
+
+## 2026-12-13
+
+- Rebranded the app, source folder, launchers, executable, and GitHub sources as DeployR Companion.
+- Added a data migration script that preserves settings, passcodes, profiles, and downloaded content.
 
 ## 2026-12-10
 

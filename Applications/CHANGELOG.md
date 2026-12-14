@@ -1,6 +1,6 @@
 # Applications Changelog
 
-Changes to the market's DeployR application content.
+Changes to the companion's DeployR application content.
 
 ## 2026-12-10
 

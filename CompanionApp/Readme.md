@@ -1,9 +1,38 @@
-# DeployR Market App
+# DeployR Companion App
 
-Browse DeployRMarket and import step definitions and their referenced content into
+Create applications, manage content, and import community step definitions into
 a local or remote DeployR server from Windows. Two editions share the same
 PowerShell 7 worker and settings: a native WinUI 3 application and the original
 PowerShell/WPF application. Both run without an app installer.
+
+## Rebranding and existing data
+
+Both editions now use `%ProgramData%\DeployRCompanion`; executables, scripts,
+launchers, and release ZIPs use the Companion name. The source app is under
+`CompanionApp`, and the GitHub repository is
+[DeployRCompanion](https://github.com/gwblok/DeployRCompanion).
+
+To keep data from the previous edition:
+
+1. Close both app editions. Ensure the new data directory does not already exist:
+   migration refuses to merge or overwrite an existing destination.
+2. In PowerShell 7, review the migration:
+
+   ```powershell
+   .\Migrate-CompanionData.ps1 -WhatIf
+   ```
+
+3. Run `.\Migrate-CompanionData.ps1`. Write access to the old directory and
+   destination parent is required; use an elevated terminal if needed.
+4. Start DeployR Companion and verify your server, client, Office profiles, and
+   application selections. The app starts disconnected as before.
+
+The migration moves the existing data directory without copying large downloads.
+Saved paths under that directory are updated; custom paths elsewhere and encrypted
+passcodes are preserved. Decryption still requires the same Windows user/computer.
+If migration fails, the error is explicit and the directory move is rolled back.
+The previous data-directory name remains only in the migration tool for compatibility.
+Historical release archives are preserved unchanged.
 
 ## WinUI 3 edition
 
@@ -73,7 +102,7 @@ create and upload content. Office downloads can be several gigabytes.
 
 1. In **Settings**, enter the HTTPS StifleR Dashboard URL for the intended
    DeployR server, for example `https://server.example:9000/Dashboard`. Choose an Office working folder if the default
-   `%ProgramData%\DeployRMarket\Office` is not suitable. Files are retained
+   `%ProgramData%\DeployRCompanion\Office` is not suitable. Files are retained
    in a unique subfolder for each attempt, including failed or cancelled attempts.
 2. Open **Office**. Choose **Default**, **Variant 1**, **Variant 2**, or
    **Variant 3** from **Office Apps**, then choose
@@ -214,10 +243,10 @@ Each write is read back to verify its affected fields. The notification and acti
 log report updated, unchanged, and failed targets, including permission errors.
 If a connection is interrupted, refresh to verify the server's actual state.
 
-1. Run `Start-MarketApp-WinUI.cmd` from this checkout after building, or launch
-   `WinUI\artifacts\win-x64\DeployRMarket.exe` directly.
+1. Run `Start-CompanionApp-WinUI.cmd` from this checkout after building, or launch
+   `WinUI\artifacts\win-x64\DeployRCompanion.exe` directly.
 2. Existing settings and optionally saved passcodes load from
-   `%ProgramData%\DeployRMarket`. The native edition uses the same Windows DPAPI
+   `%ProgramData%\DeployRCompanion`. The native edition uses the same Windows DPAPI
    format as the PowerShell edition. It starts disconnected.
 3. Use **Settings** to configure your server and client. **Check client** reads
    the module manifest and the client engine DLL's file version without importing
@@ -232,30 +261,30 @@ If a connection is interrupted, refresh to verify the server's actual state.
 The x64 publish folder is self-contained for .NET and the Windows App SDK, but
 **PowerShell 7 must still be installed and available as `pwsh.exe`**. Copy or ZIP
 the **entire** publish folder, including its `Worker` subfolder and
-`DeployRMarket.pri`; copying just the EXE will not work. The initial release is
+`DeployRCompanion.pri`; copying just the EXE will not work. The initial release is
 approximately 215 MB uncompressed because it includes its runtimes. Windows 11
 is recommended; validation was performed on Windows 11 x64.
 Dependency licenses and notices are included under `ThirdPartyNotices`; retain
 them when redistributing the release.
 
-The original `Start-MarketApp.cmd` still launches the WPF edition. Avoid editing
+The original `Start-CompanionApp.cmd` still launches the WPF edition. Avoid editing
 settings in both editions simultaneously: they share one settings file.
 
 ### Build the native edition
 
 Requires Windows x64, a .NET 10 SDK, and NuGet access. The project restores
 Windows build tools from NuGet; a full Visual Studio installation is not needed.
-From the `MarketApp` directory:
+From the `CompanionApp` directory:
 
 ```powershell
 .\Build-WinUI.ps1
 ```
 
 The build script prefers the SDK at
-`%LOCALAPPDATA%\DeployRMarket\BuildTools\dotnet\dotnet.exe`, if present, then
+`%LOCALAPPDATA%\DeployRCompanion\BuildTools\dotnet\dotnet.exe`, if present, then
 `dotnet.exe` on PATH. An explicit SDK can be selected with `-DotNetPath`.
 The default publish output remains `WinUI\artifacts\win-x64`. Each successful
-build also creates `WinUI\releases\1.0.YYMM.DDHH\DeployRMarket-1.0.YYMM.DDHH-win-x64.zip`
+build also creates `WinUI\releases\1.0.YYMM.DDHH\DeployRCompanion-1.0.YYMM.DDHH-win-x64.zip`
 and sets the application version to `1.0.YYMM.DDHH` using local build time
 (for example, `1.0.2612.1210` for December 12, 2026 at 10 AM). Both output
 directories are excluded from Git. The version has hourly precision: an existing
@@ -282,14 +311,14 @@ the app does not independently verify the client package signature.
 
 ## Get started with the PowerShell/WPF edition
 
-1. Copy the entire `MarketApp` folder to the Windows computer and run
-   `Start-MarketApp.cmd`. If downloading the client, run the launcher as
+1. Copy the entire `CompanionApp` folder to the Windows computer and run
+   `Start-CompanionApp.cmd`. If downloading the client, run the launcher as
    administrator. The app does not install PowerShell.
 2. Open **Settings** and enter the server URL, for example
    `https://deployr.example.com:7281`. Choose the download folder and theme.
 3. If the client is installed, check its DeployR.Utility module path. Otherwise,
    select **Download client** to download and extract it under
-   `C:\ProgramData\DeployRMarket\Clients\<ClientVersion>`. The folder name is read
+   `C:\ProgramData\DeployRCompanion\Clients\<ClientVersion>`. The folder name is read
    from the downloaded client assembly, not generated randomly. An existing
    folder with matching client and module versions is reused. The module path
    is updated on success.
@@ -353,7 +382,7 @@ The header shows whether DeployR.Utility is available in ProgramData or at an
 external path, along with the module manifest version and client assembly
 version. The path is available in the status tooltip. Missing or unreadable
 modules are reported explicitly; unavailable version information is shown as
-unknown rather than guessed. Downloaded clients have a `market-client.json` tag
+unknown rather than guessed. Downloaded clients have a `companion-client.json` tag
 in their version folder containing the source server, download time, module
 path, module version, and client version. Versions are read again from the local
 files on launch, including clients downloaded by earlier app versions.
@@ -384,7 +413,7 @@ items are not rolled back. Select Connect to sign in again after cancelling.
 ## Storage and settings
 
 By default, settings, the cached catalog, operation requests and logs, downloaded
-clients, and downloaded market content are under `C:\ProgramData\DeployRMarket`.
+clients, and downloaded companion content are under `C:\ProgramData\DeployRCompanion`.
 The content download folder can be changed in **Settings**. Light, dark, and
 Windows system theme options are available.
 
@@ -405,10 +434,10 @@ administrators and users: the app loads executable code from the client director
 
 ## Tests
 
-Run the isolated worker and settings tests from the `MarketApp` folder:
+Run the isolated worker and settings tests from the `CompanionApp` folder:
 
 ```powershell
-pwsh -NoProfile -File .\Tests\MarketWorker.Tests.ps1
+pwsh -NoProfile -File .\Tests\CompanionWorker.Tests.ps1
 pwsh -NoProfile -File .\Tests\Settings.Tests.ps1
 pwsh -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1
 ```
@@ -422,7 +451,7 @@ dotnet run --project .\Tests\WinUITests\WinUITests.csproj
 If using the user-local SDK rather than PATH:
 
 ```powershell
-& "$env:LOCALAPPDATA\DeployRMarket\BuildTools\dotnet\dotnet.exe" run --project .\Tests\WinUITests\WinUITests.csproj
+& "$env:LOCALAPPDATA\DeployRCompanion\BuildTools\dotnet\dotnet.exe" run --project .\Tests\WinUITests\WinUITests.csproj
 ```
 
 The worker tests use mock GitHub responses and a mock DeployR module; they do not
@@ -454,7 +483,7 @@ in both directions, actual worker process reuse, cancellation, and recovery.
   whether downloaded files are blocked by Windows.
 - If the native app reports a XAML startup error, rebuild with `Build-WinUI.ps1`
   and copy the complete release folder. The build verifies the application's
-  compiled XAML resource index is present; do not omit `DeployRMarket.pri`.
+  compiled XAML resource index is present; do not omit `DeployRCompanion.pri`.
 - The native EXE is an unsigned development build. Organizations requiring
   signed applications need a code-signing step before distributing it.
 - Only the Step Definitions catalog is implemented. Applications, Scripts, and

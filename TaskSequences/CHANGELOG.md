@@ -1,6 +1,6 @@
 # Task Sequences Changelog
 
-Changes to the market's DeployR task sequences.
+Changes to the companion's DeployR task sequences.
 
 ## 2026-12-10
 

@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
-using DeployRMarket;
+using DeployRCompanion;
 
 if (args.Contains("--check-app-releases"))
 {
@@ -14,7 +14,7 @@ if (args.Contains("--check-app-releases"))
 }
 if (args.Contains("--check-app-download"))
 {
-    var downloadRoot = Path.Combine(Path.GetTempPath(), $"DeployRMarketDownloadTest-{Guid.NewGuid():N}");
+    var downloadRoot = Path.Combine(Path.GetTempPath(), $"DeployRCompanionDownloadTest-{Guid.NewGuid():N}");
     try
     {
         var app = ApplicationPackage.Catalog.Single(app => app.Id == "jiffshot");
@@ -30,11 +30,11 @@ if (args.Contains("--check-app-download"))
     return;
 }
 
-var root = Path.Combine(Path.GetTempPath(), $"DeployRMarketNativeTests-{Guid.NewGuid():N}");
+var root = Path.Combine(Path.GetTempPath(), $"DeployRCompanionNativeTests-{Guid.NewGuid():N}");
 Directory.CreateDirectory(root);
-var oldLog = Environment.GetEnvironmentVariable("MARKET_NATIVE_TEST_LOG");
+var oldLog = Environment.GetEnvironmentVariable("COMPANION_NATIVE_TEST_LOG");
 var log = Path.Combine(root, "connect.log");
-Environment.SetEnvironmentVariable("MARKET_NATIVE_TEST_LOG", log);
+Environment.SetEnvironmentVariable("COMPANION_NATIVE_TEST_LOG", log);
 try
 {
     foreach (var app in ApplicationPackage.Catalog)
@@ -227,7 +227,7 @@ try
         "Office tag save lost application settings.");
 
     var legacyDecoded = await PowerShellAsync(
-        "$s = Get-Content -LiteralPath $env:MARKET_TEST_SETTINGS -Raw | ConvertFrom-Json; " +
+        "$s = Get-Content -LiteralPath $env:COMPANION_TEST_SETTINGS -Raw | ConvertFrom-Json; " +
         "$secure = ConvertTo-SecureString $s.protectedPasscode; [Net.NetworkCredential]::new('', $secure).Password",
         store.SettingsPath);
     Check(legacyDecoded.Trim() == passcode, "PowerShell could not decrypt the native saved passcode.");
@@ -235,7 +235,7 @@ try
         "$value = [Console]::In.ReadLine(); ConvertTo-SecureString -String $value -AsPlainText -Force | ConvertFrom-SecureString",
         store.SettingsPath, passcode);
     defaults.ProtectedPasscode = legacyCipher.Trim();
-    File.WriteAllText(store.SettingsPath, JsonSerializer.Serialize(defaults, MarketJson.Options));
+    File.WriteAllText(store.SettingsPath, JsonSerializer.Serialize(defaults, CompanionJson.Options));
     Check(store.RestorePasscode(store.Load()) == passcode, "Native code could not decrypt the PowerShell saved passcode.");
     defaults.SavePasscode = false;
     store.Save(defaults, passcode);
@@ -264,17 +264,17 @@ try
             [CmdletBinding()] param($Url, $Passcode)
             if ($Url -eq 'https://exit.test:7281') { [Environment]::Exit(7) }
             if ($Url -eq 'https://waiting.test:7281') {
-                Set-Content -LiteralPath "$env:MARKET_NATIVE_TEST_LOG.waiting" -Value 'waiting'
+                Set-Content -LiteralPath "$env:COMPANION_NATIVE_TEST_LOG.waiting" -Value 'waiting'
                 Start-Sleep -Seconds 120
             }
             if ($Url -ne 'https://example.test:7281' -or $Passcode -ne 'fixture-native-passcode') { throw 'Fixture authentication rejected.' }
-            Add-Content -LiteralPath $env:MARKET_NATIVE_TEST_LOG -Value 'connect'
+            Add-Content -LiteralPath $env:COMPANION_NATIVE_TEST_LOG -Value 'connect'
             $script:authenticated = $true
         }
         function Get-DeployRMetadata {
             [CmdletBinding()] param($Type)
             if (-not $script:authenticated) { throw 'Authentication was lost.' }
-            if (Test-Path -LiteralPath "$env:MARKET_NATIVE_TEST_LOG.expired") { throw 'Fixture session expired.' }
+            if (Test-Path -LiteralPath "$env:COMPANION_NATIVE_TEST_LOG.expired") { throw 'Fixture session expired.' }
         }
         """);
     var pwsh = Environment.GetEnvironmentVariable("PATH")!.Split(Path.PathSeparator)
@@ -283,7 +283,7 @@ try
     File.Copy(pwsh, clientAssembly);
     var version = FileVersionInfo.GetVersionInfo(clientAssembly);
     var expectedClient = $"{version.FileMajorPart}.{version.FileMinorPart}.{version.FileBuildPart}.{version.FilePrivatePart}";
-    var workerPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, @"..\..\..\..\..\MarketWorker.ps1"));
+    var workerPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, @"..\..\..\..\..\CompanionWorker.ps1"));
     using var worker = new WorkerSession(workerPath, store.DataRoot);
     var progress = new Progress<string>(_ => { });
     var info = await worker.RunAsync("ClientInfo", new { defaults.ModulePath }, "", true, progress, CancellationToken.None);
@@ -330,7 +330,7 @@ try
 }
 finally
 {
-    Environment.SetEnvironmentVariable("MARKET_NATIVE_TEST_LOG", oldLog);
+    Environment.SetEnvironmentVariable("COMPANION_NATIVE_TEST_LOG", oldLog);
     Directory.Delete(root, recursive: true);
 }
 
@@ -346,7 +346,7 @@ static async Task<string> PowerShellAsync(string script, string settingsPath, st
         UseShellExecute = false, CreateNoWindow = true,
         RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
     };
-    info.Environment["MARKET_TEST_SETTINGS"] = settingsPath;
+    info.Environment["COMPANION_TEST_SETTINGS"] = settingsPath;
     foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script }) info.ArgumentList.Add(argument);
     using var process = Process.Start(info) ?? throw new IOException("Could not start the test PowerShell process.");
     var output = process.StandardOutput.ReadToEndAsync();

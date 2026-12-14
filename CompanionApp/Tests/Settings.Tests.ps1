@@ -2,7 +2,7 @@
 
 <#
 .SYNOPSIS
-    Tests settings persistence in the DeployR Market window.
+    Tests settings persistence in the DeployR Companion window.
 .DESCRIPTION
     Launches the app twice with an isolated ProgramData directory and verifies
     settings persistence and the response to an invalid download folder.
@@ -23,6 +23,7 @@
     2026-12-13 - Verify nested Office selections survive WPF settings saves.
     2026-12-13 - Verify Office variants and selected profile survive WPF settings saves.
     2026-12-13 - Verify separate application item/version tags survive WPF settings saves.
+    2026-12-13 - Verify the Companion window, data folder, and renamed worker protocol.
 #>
 
 [CmdletBinding()]
@@ -31,17 +32,17 @@ param()
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 
-$appPath = Join-Path (Split-Path $PSScriptRoot) 'MarketApp.ps1'
-$root = Join-Path ([IO.Path]::GetTempPath()) "DeployRMarketSettingsTests-$([guid]::NewGuid().ToString('N'))"
+$appPath = Join-Path (Split-Path $PSScriptRoot) 'CompanionApp.ps1'
+$root = Join-Path ([IO.Path]::GetTempPath()) "DeployRCompanionSettingsTests-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $root -ErrorAction Stop | Out-Null
 $originalProgramData = $env:ProgramData
-$originalConnectLog = $env:MARKET_UI_CONNECT_LOG
-$env:MARKET_UI_CONNECT_LOG = Join-Path $root 'connect-calls.log'
+$originalConnectLog = $env:COMPANION_UI_CONNECT_LOG
+$env:COMPANION_UI_CONNECT_LOG = Join-Path $root 'connect-calls.log'
 $env:ProgramData = $root
 $process = $null
 $server = 'https://example.test:7281'
 $downloads = Join-Path $root 'Downloads'
-$modulePath = Join-Path $root 'DeployRMarket\Clients\fixture\PSModules\DeployR.Utility'
+$modulePath = Join-Path $root 'DeployRCompanion\Clients\fixture\PSModules\DeployR.Utility'
 $passcode = 'test-passcode-not-for-storage'
 
 function Find-Control {
@@ -67,7 +68,7 @@ function Start-TestWindow {
         if ($script:process.HasExited) { break }
         $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $condition)
         foreach ($candidate in $windows) {
-            if ($candidate.Current.Name -eq 'DeployR Market') { return $candidate }
+            if ($candidate.Current.Name -eq 'DeployR Companion') { return $candidate }
         }
     }
     $errorText = if (Test-Path -LiteralPath $err) { Get-Content -LiteralPath $err -Raw } else { '' }
@@ -181,7 +182,7 @@ function Connect-DeployR {
     if ($Url -ne 'https://example.test:7281' -or $Passcode -ne 'test-passcode-not-for-storage') {
         throw 'Connection rejected by fixture.'
     }
-    Add-Content -LiteralPath $env:MARKET_UI_CONNECT_LOG -Value 'connect'
+    Add-Content -LiteralPath $env:COMPANION_UI_CONNECT_LOG -Value 'connect'
     $script:authenticated = $true
 }
 function Get-DeployRMetadata {
@@ -189,38 +190,38 @@ function Get-DeployRMetadata {
     if (-not $script:authenticated) { throw 'Module authentication was lost.' }
     if ($Type -eq 'ContentItem') { return }
     if ($Type -ne 'StepDefinition') { throw 'Incorrect metadata type.' }
-    if (Test-Path -LiteralPath "$env:MARKET_UI_CONNECT_LOG.server-step") {
-        Get-Content -LiteralPath "$env:MARKET_UI_CONNECT_LOG.server-step" -Raw | ConvertFrom-Json
+    if (Test-Path -LiteralPath "$env:COMPANION_UI_CONNECT_LOG.server-step") {
+        Get-Content -LiteralPath "$env:COMPANION_UI_CONNECT_LOG.server-step" -Raw | ConvertFrom-Json
     }
 }
 function Invoke-WebRequest {
     [CmdletBinding()] param([string]$Uri, $Headers, [string]$OutFile, [int]$TimeoutSec)
     if ($Uri -notlike '*/StepDefJSONs/ui-test.json') { throw 'Unexpected fixture download.' }
-    Copy-Item -LiteralPath (Join-Path (Split-Path $env:MARKET_UI_CONNECT_LOG) 'step-definition.json') -Destination $OutFile
+    Copy-Item -LiteralPath (Join-Path (Split-Path $env:COMPANION_UI_CONNECT_LOG) 'step-definition.json') -Destination $OutFile
 }
 function Import-DeployRStepDefinition {
     [CmdletBinding()] param([string]$SourceFile, [switch]$Force)
     if (-not $script:authenticated -or $Force -or -not (Test-Path -LiteralPath $SourceFile)) { throw 'Invalid fixture import.' }
     $definition = Get-Content -LiteralPath $SourceFile -Raw | ConvertFrom-Json
-    Add-Content -LiteralPath "$env:MARKET_UI_CONNECT_LOG.writes" -Value "create:$($definition.id)"
-    if (Test-Path -LiteralPath "$env:MARKET_UI_CONNECT_LOG.allow-writes") { return }
+    Add-Content -LiteralPath "$env:COMPANION_UI_CONNECT_LOG.writes" -Value "create:$($definition.id)"
+    if (Test-Path -LiteralPath "$env:COMPANION_UI_CONNECT_LOG.allow-writes") { return }
     throw [Net.Http.HttpRequestException]::new('Fixture server denied this write.', $null, [Net.HttpStatusCode]::Forbidden)
 }
 function Set-DeployRMetadata {
     [CmdletBinding()] param([string]$Type, [object]$Object)
     if (-not $script:authenticated -or $Type -ne 'StepDefinition') { throw 'Invalid fixture update.' }
-    Add-Content -LiteralPath "$env:MARKET_UI_CONNECT_LOG.writes" -Value "update:$($Object.id)"
+    Add-Content -LiteralPath "$env:COMPANION_UI_CONNECT_LOG.writes" -Value "update:$($Object.id)"
 }
 '@ | Set-Content (Join-Path $modulePath 'DeployR.Utility.psm1')
     $definitionId = 'f773b057-22c4-4a8e-bbcc-a98919189b9e'
     @{ id = $definitionId; name = 'UI test definition' } | ConvertTo-Json | Set-Content (Join-Path $root 'step-definition.json')
     @{
         stepDefinitions = @(@{ id = $definitionId; name = 'UI test definition'; jsonFile = 'StepDefJSONs/ui-test.json'; referencedContentItems = @() })
-    } | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $root 'DeployRMarket\StepDefinitions.json')
+    } | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $root 'DeployRCompanion\StepDefinitions.json')
     $clientRoot = Split-Path (Split-Path $modulePath)
     Copy-Item -LiteralPath (Join-Path $PSHOME 'pwsh.exe') -Destination (Join-Path $clientRoot 'TwoPint.DeployR.ClientEngine.dll')
-    . (Join-Path (Split-Path $PSScriptRoot) 'MarketClient.ps1')
-    $expectedClient = Get-MarketClientInfo -ModulePath $modulePath
+    . (Join-Path (Split-Path $PSScriptRoot) 'CompanionClient.ps1')
+    $expectedClient = Get-CompanionClientInfo -ModulePath $modulePath
 
     # Change every persisted field without using the Save settings button.
     $window = Start-TestWindow
@@ -238,7 +239,7 @@ function Set-DeployRMetadata {
     Wait-Status $window 'Connected to https://example.test:7281 (verified *)'
     $connectButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     Wait-Status $window 'Connected to https://example.test:7281 (verified *)'
-    if (@(Get-Content -LiteralPath $env:MARKET_UI_CONNECT_LOG).Count -ne 1) { throw 'Connect prompted for authentication again.' }
+    if (@(Get-Content -LiteralPath $env:COMPANION_UI_CONNECT_LOG).Count -ne 1) { throw 'Connect prompted for authentication again.' }
 
     Start-TestImport $window
     Wait-Status $window 'Connected to * | Import forbidden (403)'
@@ -253,42 +254,42 @@ function Set-DeployRMetadata {
     $permissionTexts = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $textCondition) | ForEach-Object { $_.Current.Name })
     if (@($permissionTexts | Where-Object { $_ -like '*403*DeployR permission*' }).Count -eq 0) { throw 'The permission error dialog omitted the actionable error.' }
     $okButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    if (@(Get-Content -LiteralPath $env:MARKET_UI_CONNECT_LOG).Count -ne 1) { throw 'A forbidden import triggered another sign-in.' }
+    if (@(Get-Content -LiteralPath $env:COMPANION_UI_CONNECT_LOG).Count -ne 1) { throw 'A forbidden import triggered another sign-in.' }
 
     # Declining or cancelling conflicts must not call a write API.
-    @{ id = $definitionId; name = 'UI test definition' } | ConvertTo-Json | Set-Content "$env:MARKET_UI_CONNECT_LOG.server-step"
-    'allowed' | Set-Content "$env:MARKET_UI_CONNECT_LOG.allow-writes"
-    $writesBefore = @(Get-Content "$env:MARKET_UI_CONNECT_LOG.writes").Count
+    @{ id = $definitionId; name = 'UI test definition' } | ConvertTo-Json | Set-Content "$env:COMPANION_UI_CONNECT_LOG.server-step"
+    'allowed' | Set-Content "$env:COMPANION_UI_CONNECT_LOG.allow-writes"
+    $writesBefore = @(Get-Content "$env:COMPANION_UI_CONNECT_LOG.writes").Count
     Start-TestImport $window
     Invoke-DialogButton -Window $window -Title 'Overwrite existing item?' -Button 'No'
     Wait-Activity $window '*Import complete.*skipped: 1*'
     Start-TestImport $window
     Invoke-DialogButton -Window $window -Title 'Overwrite existing item?' -Button 'Cancel'
     Wait-Activity $window '*Import cancelled before any server changes.*'
-    if (@(Get-Content "$env:MARKET_UI_CONNECT_LOG.writes").Count -ne $writesBefore) { throw 'Declined or cancelled overwrite attempted a write.' }
+    if (@(Get-Content "$env:COMPANION_UI_CONNECT_LOG.writes").Count -ne $writesBefore) { throw 'Declined or cancelled overwrite attempted a write.' }
 
     Open-Settings $window
     Set-Checkbox $window 'OverwriteBox' $true
     Start-TestImport $window
     Wait-Activity $window '*Import complete.*updated: 1*'
-    if ((Get-Content "$env:MARKET_UI_CONNECT_LOG.writes" | Select-Object -Last 1) -ne "update:$definitionId") { throw 'Always-overwrite must directly update the existing GUID.' }
+    if ((Get-Content "$env:COMPANION_UI_CONNECT_LOG.writes" | Select-Object -Last 1) -ne "update:$definitionId") { throw 'Always-overwrite must directly update the existing GUID.' }
     $otherId = 'c0bfca9c-b7ca-440e-ad83-c9959455d94a'
-    @{ id = $otherId; name = 'UI test definition' } | ConvertTo-Json | Set-Content "$env:MARKET_UI_CONNECT_LOG.server-step"
-    $writesBefore = @(Get-Content "$env:MARKET_UI_CONNECT_LOG.writes").Count
+    @{ id = $otherId; name = 'UI test definition' } | ConvertTo-Json | Set-Content "$env:COMPANION_UI_CONNECT_LOG.server-step"
+    $writesBefore = @(Get-Content "$env:COMPANION_UI_CONNECT_LOG.writes").Count
     Start-TestImport $window
     Invoke-DialogButton -Window $window -Title 'Same name, different GUID' -Button 'No'
     Wait-Activity $window '*Import complete.*skipped: 1*'
-    if (@(Get-Content "$env:MARKET_UI_CONNECT_LOG.writes").Count -ne $writesBefore) { throw 'A declined name-only conflict attempted a write.' }
+    if (@(Get-Content "$env:COMPANION_UI_CONNECT_LOG.writes").Count -ne $writesBefore) { throw 'A declined name-only conflict attempted a write.' }
     Start-TestImport $window
     Invoke-DialogButton -Window $window -Title 'Same name, different GUID' -Button 'Yes'
     Wait-Activity $window '*Import complete.*Created: 1*'
-    if ((Get-Content "$env:MARKET_UI_CONNECT_LOG.writes" | Select-Object -Last 1) -ne "create:$definitionId") { throw 'A name-only collision remapped the incoming GUID.' }
+    if ((Get-Content "$env:COMPANION_UI_CONNECT_LOG.writes" | Select-Object -Last 1) -ne "create:$definitionId") { throw 'A name-only collision remapped the incoming GUID.' }
     $disconnectButton = Find-Control $window 'Id' 'DisconnectButton'
     $disconnectButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     Wait-Status $window 'Disconnected - select Connect*'
     $connectButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     Wait-Status $window 'Connected to https://example.test:7281 (verified *)'
-    if (@(Get-Content -LiteralPath $env:MARKET_UI_CONNECT_LOG).Count -ne 2) { throw 'Disconnect did not discard the authenticated session.' }
+    if (@(Get-Content -LiteralPath $env:COMPANION_UI_CONNECT_LOG).Count -ne 2) { throw 'Disconnect did not discard the authenticated session.' }
     Open-Settings $window
 
     Set-Field $window 'ServerBox' 'https://denied.test:7281'
@@ -326,7 +327,7 @@ function Set-DeployRMetadata {
     $themeBox.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse()
     Close-TestWindow $window
 
-    $settingsFile = Join-Path $root 'DeployRMarket\settings.json'
+    $settingsFile = Join-Path $root 'DeployRCompanion\settings.json'
     $settingsText = Get-Content -LiteralPath $settingsFile -Raw
     $settings = $settingsText | ConvertFrom-Json
     if ($settings.server -ne $server -or $settings.downloadPath -ne $downloads -or
@@ -422,7 +423,7 @@ function Set-DeployRMetadata {
     if ($settingsText.Contains($passcode) -or $settings.savePasscode -ne $true -or -not $settings.protectedPasscode) {
         throw 'Opt-in did not save an encrypted passcode.'
     }
-    $requestFiles = Get-ChildItem -LiteralPath (Join-Path $root 'DeployRMarket\Runs') -File -Recurse
+    $requestFiles = Get-ChildItem -LiteralPath (Join-Path $root 'DeployRCompanion\Runs') -File -Recurse
     foreach ($file in $requestFiles) {
         if ((Get-Content -LiteralPath $file.FullName -Raw).Contains($passcode)) { throw 'A passcode leaked into an operation file.' }
     }
@@ -478,7 +479,7 @@ finally {
         $process.Dispose()
     }
     $env:ProgramData = $originalProgramData
-    $env:MARKET_UI_CONNECT_LOG = $originalConnectLog
+    $env:COMPANION_UI_CONNECT_LOG = $originalConnectLog
     Start-Sleep -Milliseconds 500
     Remove-Item -LiteralPath $root -Recurse -Force
 }

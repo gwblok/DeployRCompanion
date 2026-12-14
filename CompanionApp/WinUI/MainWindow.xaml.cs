@@ -11,14 +11,14 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.Windows.Storage.Pickers;
 using Windows.Graphics;
 
-namespace DeployRMarket;
+namespace DeployRCompanion;
 
 public sealed partial class MainWindow : Window
 {
     private readonly SettingsStore store;
     private readonly WorkerSession worker;
-    private readonly MarketSettings settings;
-    private List<MarketDefinition> definitions = [];
+    private readonly CompanionSettings settings;
+    private List<CompanionDefinition> definitions = [];
     private List<ServerInventoryItem> serverItems = [];
     private string? serverSection;
     private List<ContentEditTarget> contentEditTargets = [];
@@ -38,9 +38,9 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         store = new SettingsStore(Path.Combine(Environment.GetEnvironmentVariable("ProgramData")
-            ?? Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "DeployRMarket"));
+            ?? Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "DeployRCompanion"));
         settings = store.Load();
-        worker = new WorkerSession(Path.Combine(AppContext.BaseDirectory, "Worker", "MarketWorker.ps1"), store.DataRoot);
+        worker = new WorkerSession(Path.Combine(AppContext.BaseDirectory, "Worker", "CompanionWorker.ps1"), store.DataRoot);
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
@@ -104,7 +104,7 @@ public sealed partial class MainWindow : Window
             "steps" => "Step definitions", "settings" => "Settings", "applications" => "Applications",
             "scripts" => "Scripts", "tasks" => "Task sequences", "office" => "Office",
             "server-steps" => "Your custom step definitions", "server-content" => "Your content items",
-            "server-boot" => "Windows x64 boot images", "server-edit" => "Bulk edit content", _ => "DeployR Market"
+            "server-boot" => "Windows x64 boot images", "server-edit" => "Bulk edit content", _ => "DeployR Companion"
         };
         PageSubtitle.Text = tag == "office" ? "Create an offline Microsoft 365 Apps application for DeployR."
             : tag == "applications" ? "Compare available installers and create or update your DeployR applications."
@@ -132,7 +132,7 @@ public sealed partial class MainWindow : Window
         ServerCount.Text = "No server inventory loaded. If loading fails, use Refresh server to retry.";
         var result = await RunOperationAsync("Inventory",
             new { settings.Server, settings.ModulePath, section = serverSection }, token);
-        var inventory = result.Deserialize<ServerInventory>(MarketJson.Options)
+        var inventory = result.Deserialize<ServerInventory>(CompanionJson.Options)
             ?? throw new InvalidDataException("The server inventory is invalid.");
         if (inventory.Section != serverSection || inventory.Items is null ||
             inventory.Items.Any(item => string.IsNullOrWhiteSpace(item.Id) || string.IsNullOrWhiteSpace(item.Name) || item.References is null))
@@ -175,7 +175,7 @@ public sealed partial class MainWindow : Window
         ServerDetailText.Text = "Full content-item details have not loaded. Reselect the item to retry if loading fails.";
         var result = await RunOperationAsync("Inventory",
             new { settings.Server, settings.ModulePath, section = "content", contentId = item.Id }, token);
-        var inventory = result.Deserialize<ServerInventory>(MarketJson.Options);
+        var inventory = result.Deserialize<ServerInventory>(CompanionJson.Options);
         if (inventory?.Section != "content" || inventory.Items is null || inventory.Items.Count != 1 ||
             inventory.Items[0].Id != item.Id || inventory.Items[0].References is null)
             throw new InvalidDataException("The server did not return the selected content item.");
@@ -215,7 +215,7 @@ public sealed partial class MainWindow : Window
         FilterContentEditor();
         ContentEditCount.Text = "Loading editable metadata. Refresh to retry if loading fails.";
         var result = await RunOperationAsync("EditInventory", new { settings.Server, settings.ModulePath }, token);
-        var inventory = result.Deserialize<ContentEditInventory>(MarketJson.Options)
+        var inventory = result.Deserialize<ContentEditInventory>(CompanionJson.Options)
             ?? throw new InvalidDataException("The editable content inventory is invalid.");
         if (inventory.Targets is null || inventory.Targets.Any(target => !Guid.TryParse(target.ContentId, out _) ||
             target.VersionNo is <= 0 || target.Tags is null))
@@ -279,7 +279,7 @@ public sealed partial class MainWindow : Window
         if (await AskAsync("Apply content metadata changes?", summary, "Apply changes") != ContentDialogResult.Primary) return;
         var result = await RunOperationAsync("EditContent",
             new { settings.Server, settings.ModulePath, targets, status, tagMode, tags, confirmed = true }, token);
-        var outcome = result.Deserialize<ContentEditResult>(MarketJson.Options)
+        var outcome = result.Deserialize<ContentEditResult>(CompanionJson.Options)
             ?? throw new InvalidDataException("The server returned no metadata-edit results.");
         var outcomeText = $"Updated: {outcome.Updated}, unchanged: {outcome.Unchanged}, failed: {outcome.Failed}.";
         var targetNames = targets.ToDictionary(target => target.Key, target => target.Title);
@@ -298,12 +298,12 @@ public sealed partial class MainWindow : Window
 
     private void LoadCatalog(string path)
     {
-        var catalog = JsonSerializer.Deserialize<MarketCatalog>(File.ReadAllText(path), MarketJson.Options)
+        var catalog = JsonSerializer.Deserialize<CompanionCatalog>(File.ReadAllText(path), CompanionJson.Options)
             ?? throw new InvalidDataException("The catalog is invalid.");
         SetCatalog(catalog);
     }
 
-    private void SetCatalog(MarketCatalog catalog)
+    private void SetCatalog(CompanionCatalog catalog)
     {
         if (catalog.StepDefinitions is null || catalog.StepDefinitions.Count == 0 ||
             catalog.StepDefinitions.Any(item => !Guid.TryParse(item.Id, out _) ||
@@ -316,7 +316,7 @@ public sealed partial class MainWindow : Window
     private void FilterCatalog()
     {
         if (loading) return;
-        var selected = CatalogList.SelectedItems.Cast<MarketDefinition>().Select(item => item.Id).ToHashSet();
+        var selected = CatalogList.SelectedItems.Cast<CompanionDefinition>().Select(item => item.Id).ToHashSet();
         var query = SearchBox.Text.Trim();
         var visible = definitions.Where(item => item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             item.ReferenceSummary.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -331,12 +331,12 @@ public sealed partial class MainWindow : Window
     private void Catalog_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
         if (loading) return;
-        var selected = args.AddedItems.OfType<MarketDefinition>().LastOrDefault()
-            ?? CatalogList.SelectedItems.OfType<MarketDefinition>().LastOrDefault();
+        var selected = args.AddedItems.OfType<CompanionDefinition>().LastOrDefault()
+            ?? CatalogList.SelectedItems.OfType<CompanionDefinition>().LastOrDefault();
         DetailName.Text = selected?.Name ?? "Make it yours";
         DetailId.Text = selected?.Id ?? "No selection";
         DetailContent.Text = selected?.ReferenceSummary ?? "Content is checked and imported before its steps.";
-        DetailHint.Text = selected is null ? "Choose a step, or select several to import together." : "Step definition from the community market.";
+        DetailHint.Text = selected is null ? "Choose a step, or select several to import together." : "Step definition from the community companion.";
         UpdateSelection();
     }
 
@@ -714,21 +714,21 @@ public sealed partial class MainWindow : Window
     {
         var result = await RunOperationAsync("Refresh", new { }, token);
         // Validate the download before replacing the catalog shared with the PowerShell app.
-        SetCatalog(result.Deserialize<MarketCatalog>(MarketJson.Options) ?? throw new InvalidDataException("The catalog is invalid."));
+        SetCatalog(result.Deserialize<CompanionCatalog>(CompanionJson.Options) ?? throw new InvalidDataException("The catalog is invalid."));
         var temporary = store.CatalogPath + ".tmp";
-        await File.WriteAllTextAsync(temporary, result.ToJsonString(MarketJson.Options), token);
+        await File.WriteAllTextAsync(temporary, result.ToJsonString(CompanionJson.Options), token);
         File.Move(temporary, store.CatalogPath, overwrite: true);
         Notify("Catalog refreshed", $"{definitions.Count} step definitions are ready to explore.", InfoBarSeverity.Success);
     });
 
     private async void Import_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
     {
-        var ids = CatalogList.SelectedItems.Cast<MarketDefinition>().Select(item => item.Id).ToArray();
+        var ids = CatalogList.SelectedItems.Cast<CompanionDefinition>().Select(item => item.Id).ToArray();
         if (ids.Length == 0) throw new InvalidOperationException("Select one or more step definitions.");
         SaveSettings();
         if (await AskAsync("Import selected steps?", $"Scan and import {ids.Length} step(s) into {settings.Server}? You can review or skip conflicts before any server changes.", "Scan & import") != ContentDialogResult.Primary) return;
         var result = await RunOperationAsync("Preflight", new { settings.Server, settings.ModulePath, settings.DownloadPath, ids, manifestPath = store.CatalogPath }, token, PasscodeBox.Password);
-        var plan = result.Deserialize<ImportPlan>(MarketJson.Options) ?? throw new InvalidDataException("The import scan returned no plan.");
+        var plan = result.Deserialize<ImportPlan>(CompanionJson.Options) ?? throw new InvalidDataException("The import scan returned no plan.");
         var decisions = new List<ImportDecision>();
         foreach (var item in plan.Items)
         {
@@ -1183,7 +1183,7 @@ public sealed partial class MainWindow : Window
         closing = true;
         try
         {
-            if (busy && await AskAsync("Close DeployR Market?", "Cancel the running operation and close? Already imported items and applied metadata changes will remain.", "Cancel operation & close", "Keep open") != ContentDialogResult.Primary) return;
+            if (busy && await AskAsync("Close DeployR Companion?", "Cancel the running operation and close? Already imported items and applied metadata changes will remain.", "Cancel operation & close", "Keep open") != ContentDialogResult.Primary) return;
             try { SaveSettings(); }
             catch (Exception exception)
             {

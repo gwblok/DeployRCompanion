@@ -2,7 +2,7 @@
 
 <#
 .SYNOPSIS
-    Publishes the portable x64 WinUI 3 edition of DeployR Market.
+    Publishes the portable x64 WinUI 3 edition of DeployR Companion.
 .DESCRIPTION
     Requires Windows x64, a .NET 10 SDK, and NuGet access. Restores build packages
     and publishes the .NET and Windows App SDK runtimes beside the executable.
@@ -13,7 +13,7 @@
     Absolute destination for the complete portable publish folder. It must not
     overlap the WinUI\releases directory.
 .PARAMETER DotNetPath
-    Optional dotnet executable. Otherwise prefers the user-local DeployR Market
+    Optional dotnet executable. Otherwise prefers the user-local DeployR Companion
     build tools SDK, then dotnet on PATH.
 .EXAMPLE
     .\Build-WinUI.ps1
@@ -23,6 +23,7 @@
     Change History:
     2026-12-11 - Build the self-contained unpackaged WinUI 3 application.
     2026-12-12 - Version builds and archive them in per-release folders.
+    2026-12-13 - Publish Companion-branded executables, worker scripts, migration tool, and releases.
 #>
 
 [CmdletBinding()]
@@ -43,10 +44,10 @@ if ((& $isWithin $releaseRelativeToOutput) -or (& $isWithin $outputRelativeToRel
 }
 $buildVersion = '1.0.' + (Get-Date -Format 'yyMM.ddHH')
 $releaseDirectory = Join-Path $releasesDirectory $buildVersion
-$releaseZip = Join-Path $releaseDirectory "DeployRMarket-$buildVersion-win-x64.zip"
+$releaseZip = Join-Path $releaseDirectory "DeployRCompanion-$buildVersion-win-x64.zip"
 if (Test-Path -LiteralPath $releaseZip) { throw "Release '$buildVersion' already exists at '$releaseZip'. Try again in a later hour." }
 if (-not $DotNetPath) {
-    $localSdk = Join-Path $env:LOCALAPPDATA 'DeployRMarket\BuildTools\dotnet\dotnet.exe'
+    $localSdk = Join-Path $env:LOCALAPPDATA 'DeployRCompanion\BuildTools\dotnet\dotnet.exe'
     $DotNetPath = if (Test-Path -LiteralPath $localSdk) { $localSdk } else { (Get-Command dotnet.exe -ErrorAction Stop).Source }
 }
 if (-not (Test-Path -LiteralPath $DotNetPath -PathType Leaf)) { throw "dotnet was not found at '$DotNetPath'." }
@@ -54,9 +55,9 @@ $sdks = & $DotNetPath --list-sdks
 if ($LASTEXITCODE -ne 0 -or -not ($sdks -match '^10\.')) { throw 'Install a .NET 10 SDK before building the WinUI app.' }
 
 # Bundle the native and managed runtimes; keep the worker scripts alongside the EXE.
-& $DotNetPath publish (Join-Path $PSScriptRoot 'WinUI\DeployRMarket.WinUI.csproj') -c Release -p:Platform=x64 "-p:Version=$buildVersion" -r win-x64 --self-contained true -o $OutputDirectory --nologo
+& $DotNetPath publish (Join-Path $PSScriptRoot 'WinUI\DeployRCompanion.WinUI.csproj') -c Release -p:Platform=x64 "-p:Version=$buildVersion" -r win-x64 --self-contained true -o $OutputDirectory --nologo
 if ($LASTEXITCODE -ne 0) { throw 'The WinUI publish failed. Review the build output above.' }
-foreach ($file in @('DeployRMarket.exe', 'DeployRMarket.pri', 'Worker\MarketWorker.ps1', 'Worker\MarketClient.ps1')) {
+foreach ($file in @('DeployRCompanion.exe', 'DeployRCompanion.pri', 'Worker\CompanionWorker.ps1', 'Worker\CompanionClient.ps1', 'Migrate-CompanionData.ps1')) {
     if (-not (Test-Path -LiteralPath (Join-Path $OutputDirectory $file) -PathType Leaf)) { throw "Publish is missing '$file'." }
 }
 
@@ -92,5 +93,5 @@ try {
 finally {
     if (Test-Path -LiteralPath $temporaryZip) { Remove-Item -LiteralPath $temporaryZip -Force }
 }
-Write-Host "Portable WinUI app: $(Join-Path $OutputDirectory 'DeployRMarket.exe')"
+Write-Host "Portable WinUI app: $(Join-Path $OutputDirectory 'DeployRCompanion.exe')"
 Write-Host "Release $($buildVersion): $releaseZip"
