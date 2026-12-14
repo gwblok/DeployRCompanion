@@ -4,16 +4,20 @@
 .SYNOPSIS
     Exercises the published WinUI app with an isolated data folder and mock server.
 .DESCRIPTION
-    Requires an interactive Windows desktop, PowerShell 7, and a published x64
+    Requires an interactive Windows desktop, PowerShell 7 in STA mode, and a published x64
     WinUI app. Tests actual native controls, conflict dialogs, theme persistence,
     saved-passcode compatibility, cancellation, and connection status. No real
-    DeployR server is contacted. Office status checks require internet access to
-    Microsoft's public release metadata; no Office payload is downloaded.
+    DeployR server is contacted. Office and application status checks require internet
+    access to public release metadata; no Office payload or installer is downloaded.
     Temporary settings and mock server data are removed.
 .PARAMETER ExePath
     Path to the published DeployRCompanion.exe.
+.PARAMETER ServerProfilesOnly
+    Run only the focused server-profile UI checks against isolated mock settings.
+.PARAMETER PersistenceOnly
+    Verify explicit Settings saves, server profiles, persistent Office profiles, and session-only app/step selections.
 .EXAMPLE
-    .\Tests\WinUI.Settings.Tests.ps1
+    pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1
 .NOTES
     Author: Copilot
     Created: 2026-12-11
@@ -36,11 +40,17 @@
     2026-12-13 - Verify Companion window branding, executable, data folder, and renamed worker scripts.
     2026-12-13 - Verify the Support page lists GitHub and Office destinations.
     2026-12-13 - Verify startup auto-connect requires an explicit opt-in and saved credentials.
+    2026-12-13 - Verify remote application uploads prompt for Dashboard credentials.
+    2026-12-13 - Verify server profiles, switching, default startup, and removing a profile.
+    2026-12-14 - Verify URL field copy shortcuts and connection URL pre-filling.
+    2026-12-14 - Verify explicit-only Settings persistence and reset application/step selections on restart.
 #>
 
 [CmdletBinding()]
 param(
-    [string]$ExePath = (Join-Path (Split-Path $PSScriptRoot) 'WinUI\artifacts\win-x64\DeployRCompanion.exe')
+    [string]$ExePath = (Join-Path (Split-Path $PSScriptRoot) 'WinUI\artifacts\win-x64\DeployRCompanion.exe'),
+    [switch]$ServerProfilesOnly,
+    [switch]$PersistenceOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -135,6 +145,10 @@ function Select-Navigation {
 function Toggle-Checkbox {
     param($Window, [string]$Id)
     $control = Find-Control $Window 'Id' $Id
+    for ($i = 0; $i -lt 100 -and $null -eq $control; $i++) {
+        Start-Sleep -Milliseconds 100
+        $control = Find-Control $Window 'Id' $Id
+    }
     if ($null -eq $control -and $Id -like 'Office*') {
         $parent = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent((Find-Control $Window 'Id' 'OfficeLanguage'))
         while ($null -ne $parent) {
@@ -155,6 +169,17 @@ function Toggle-Checkbox {
     for ($i = 0; $i -lt 100 -and -not $control.Current.IsEnabled; $i++) { Start-Sleep -Milliseconds 100 }
     if (-not $control.Current.IsEnabled) { throw "Checkbox '$Id' did not become available." }
     $control.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+}
+
+function Open-Applications {
+    param($Window)
+    Select-Navigation $Window 'Id' 'ApplicationsNav'
+    Wait-Text $Window 'ApplicationSelect_firefox' '*'
+    $refresh = Find-Control $Window 'Id' 'ApplicationsRefresh'
+    for ($i = 0; $i -lt 300 -and -not $refresh.Current.IsEnabled; $i++) {
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $refresh.Current.IsEnabled) { throw 'Application version refresh did not finish.' }
 }
 
 function Select-ComboValue {
@@ -210,6 +235,183 @@ function Start-Import {
     param($Window)
     Invoke-Control $Window 'Id' 'ImportButton'
     Invoke-DialogAction $Window 'Import selected steps?' 'Scan & import'
+}
+
+function Test-ConnectionUrlCopy {
+    param($Window)
+    Select-Navigation $Window 'Name' 'Settings'
+    Add-Type -AssemblyName System.Windows.Forms
+    $previousClipboard = [System.Windows.Forms.Clipboard]::GetDataObject()
+    try {
+        foreach ($field in @(
+            @('ServerBox', 'https://example.test:7281'), @('DashboardBox', 'https://example.test/Dashboard')
+        )) {
+            $control = Find-Control $Window 'Id' $field[0]
+            $control.SetFocus()
+            [System.Windows.Forms.SendKeys]::SendWait('^a')
+            [System.Windows.Forms.SendKeys]::SendWait('^c')
+            Start-Sleep -Milliseconds 300
+            if ([System.Windows.Forms.Clipboard]::GetText() -ne $field[1]) {
+                throw "Ctrl+C did not copy the selected URL from '$($field[0])'."
+            }
+        }
+    }
+    finally {
+        if ($null -ne $previousClipboard) { [System.Windows.Forms.Clipboard]::SetDataObject($previousClipboard, $true) }
+        else { [System.Windows.Forms.Clipboard]::Clear() }
+    }
+    Write-Host 'PASS: Ctrl+A and Ctrl+C copy the editable DeployR and Dashboard URLs'
+}
+
+function Test-ServerProfiles {
+    param($Window)
+    Select-Navigation $Window 'Name' 'Settings'
+    Invoke-Control $Window 'Id' 'ConnectButton'
+    Wait-Text $Window 'ConnectionText' 'Connected to https://example.test:7281*'
+    Set-Field $Window 'ServerProfileNameBox' 'Original server'
+    Invoke-Control $Window 'Id' 'SaveButton'
+    $savedBeforeAdd = Get-Content -LiteralPath $settingsFile -Raw
+    Invoke-Control $Window 'Id' 'AddServerButton'
+    Wait-Text $Window 'ServerBox' 'https://'
+    Wait-Text $Window 'DashboardBox' 'https://'
+    Wait-Text $Window 'ConnectionText' 'Not connected*'
+    if ((Get-Content -LiteralPath $settingsFile -Raw) -ne $savedBeforeAdd) {
+        throw 'Adding a server profile implicitly saved settings.'
+    }
+    Set-Field $Window 'ServerProfileNameBox' 'Second server'
+    Set-Field $Window 'ServerBox' 'https://second.example.test:7281'
+    Wait-Text $Window 'DashboardBox' 'https://second.example.test:9000/Dashboard'
+    Set-Field $Window 'ServerBox' 'https://renamed.example.test:7443'
+    Wait-Text $Window 'DashboardBox' 'https://renamed.example.test:9000/Dashboard'
+    Set-Field $Window 'DashboardBox' 'https://second.example.test:9000'
+    Set-Field $Window 'ServerBox' 'https://second.example.test:7281'
+    Wait-Text $Window 'DashboardBox' 'https://second.example.test:9000'
+    Invoke-Control $Window 'Id' 'DefaultServerButton'
+    Wait-Text $Window 'DefaultServerText' 'Startup default: Second server'
+    if ((Get-Content -LiteralPath $settingsFile -Raw) -ne $savedBeforeAdd) {
+        throw 'Making a server the default implicitly saved settings.'
+    }
+    Invoke-Control $Window 'Id' 'SaveButton'
+    Select-ComboValue $Window 'ServerProfilePicker' 'Original server'
+    Wait-Text $Window 'ServerBox' 'https://example.test:7281'
+    Wait-Text $Window 'ConnectionText' 'Not connected*'
+    Close-Window $Window
+    $Window = Start-Window
+    Wait-Text $Window 'VersionText' '*Module: 9.8.7*'
+    Select-Navigation $Window 'Name' 'Settings'
+    Wait-Text $Window 'ServerProfileNameBox' 'Second server'
+    Wait-Text $Window 'ServerBox' 'https://second.example.test:7281'
+    Wait-Text $Window 'DashboardBox' 'https://second.example.test:9000'
+    Invoke-Control $Window 'Id' 'RemoveServerButton'
+    Invoke-DialogAction $Window 'Remove server profile?' 'Remove'
+    Wait-Text $Window 'ServerProfileNameBox' 'Original server'
+    Invoke-Control $Window 'Id' 'SaveButton'
+    Close-Window $Window
+    Write-Host 'PASS: adding, switching, default startup, and removing server profiles without retaining the previous connection'
+    Write-Host 'PASS: HTTPS pre-fills, same-host Dashboard suggestions, and preserving manual Dashboard URLs across edits and restarts'
+}
+
+function Test-Persistence {
+    param($Window)
+    $savedBeforeConnect = Get-Content -LiteralPath $settingsFile -Raw
+    Select-Navigation $Window 'Name' 'Settings'
+    Set-Field $Window 'ServerProfileNameBox' 'Unsaved name'
+    Set-Field $Window 'DownloadBox' (Join-Path $root 'unsaved-downloads')
+    Select-ComboValue $Window 'ThemeBox' 'Light'
+    Toggle-Checkbox $Window 'SavePasscodeBox'
+    Invoke-Control $Window 'Id' 'ConnectButton'
+    Wait-Text $Window 'ConnectionText' 'Connected to https://example.test:7281*'
+    if ((Get-Content -LiteralPath $settingsFile -Raw) -ne $savedBeforeConnect) {
+        throw 'Connect persisted unsaved Settings edits.'
+    }
+    Invoke-Control $Window 'Name' 'Disconnect'
+    Wait-Text $Window 'ConnectionText' 'Disconnected - select Connect to sign in again'
+    Select-Navigation $Window 'Id' 'OfficeNav'
+    $officeProfiles = @('Default', 'Variant 1', 'Variant 2', 'Variant 3')
+    foreach ($profile in $officeProfiles) {
+        Select-ComboValue $Window 'OfficeProfile' $profile
+        Set-Field $Window 'OfficeCompany' "Retained $profile"
+    }
+    $savedAfterOffice = Get-Content -LiteralPath $settingsFile -Raw
+    $officeSettings = $savedAfterOffice | ConvertFrom-Json
+    if ($officeSettings.theme -ne 'Dark' -or -not $officeSettings.savePasscode -or
+        $officeSettings.downloadPath -ne (Join-Path $root 'downloads')) {
+        throw 'Office auto-save persisted unsaved Settings edits.'
+    }
+    Open-Applications $Window
+    Toggle-Checkbox $Window 'ApplicationSelect_firefox'
+    Toggle-Checkbox $Window 'ApplicationSelect_thunderbird'
+    (Find-Control $Window 'Id' 'Application_firefox').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Select-ComboValue $Window 'ApplicationArchitecture_firefox' 'x86'
+    Set-Field $Window 'ApplicationItemTags_firefox' 'Session-only tags'
+    Toggle-Checkbox $Window 'ApplicationNewVersion_firefox'
+    Select-Navigation $Window 'Id' 'StepsNav'
+    Set-Field $Window 'SearchBox' 'WMI'
+    $list = Find-Control $Window 'Id' 'CatalogList'
+    $itemCondition = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)
+    $row = $list.FindFirst([Windows.Automation.TreeScope]::Descendants, $itemCondition)
+    $row.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Wait-Text $Window 'SelectionText' '1 step(s) selected'
+    Close-Window $Window
+    if ((Get-Content -LiteralPath $settingsFile -Raw) -ne $savedAfterOffice) {
+        throw 'Application/step selection or closing the app saved settings.'
+    }
+
+    $Window = Start-Window
+    Wait-Text $Window 'VersionText' '*Module: 9.8.7*'
+    Wait-Text $Window 'SearchBox' ''
+    Wait-Text $Window 'SelectionText' 'No steps selected'
+    Select-Navigation $Window 'Name' 'Settings'
+    Wait-Text $Window 'ServerProfileNameBox' 'https://example.test:7281'
+    Wait-Text $Window 'DownloadBox' (Join-Path $root 'downloads')
+    Select-Navigation $Window 'Id' 'OfficeNav'
+    foreach ($profile in $officeProfiles) {
+        Select-ComboValue $Window 'OfficeProfile' $profile
+        Wait-Text $Window 'OfficeCompany' "Retained $profile"
+    }
+    Open-Applications $Window
+    foreach ($id in @('ApplicationSelect_firefox', 'ApplicationSelect_thunderbird')) {
+        $checkbox = Find-Control $Window 'Id' $id
+        if ($checkbox.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne
+            [Windows.Automation.ToggleState]::Off) {
+            throw "Application checkbox '$id' was restored after relaunch."
+        }
+    }
+    (Find-Control $Window 'Id' 'Application_firefox').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Wait-Text $Window 'ApplicationItemTags_firefox' ''
+    $architecture = (Find-Control $Window 'Id' 'ApplicationArchitecture_firefox').GetCurrentPattern(
+        [Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
+    if ($architecture[0].Current.Name -ne 'x64' -or
+        (Find-Control $Window 'Id' 'ApplicationNewVersion_firefox').GetCurrentPattern(
+            [Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) {
+        throw 'Application architecture/version options were restored after relaunch.'
+    }
+    Toggle-Checkbox $Window 'ApplicationSelect_firefox'
+    Select-Navigation $Window 'Name' 'Settings'
+    Set-Field $Window 'ServerProfileNameBox' 'Explicitly saved'
+    Set-Field $Window 'DownloadBox' (Join-Path $root 'saved-downloads')
+    Invoke-Control $Window 'Id' 'SaveButton'
+    Set-Field $Window 'DownloadBox' 'invalid-unsaved-path'
+    Close-Window $Window
+    $Window = Start-Window
+    Wait-Text $Window 'VersionText' '*Module: 9.8.7*'
+    Select-Navigation $Window 'Name' 'Settings'
+    Wait-Text $Window 'ServerProfileNameBox' 'Explicitly saved'
+    Wait-Text $Window 'DownloadBox' (Join-Path $root 'saved-downloads')
+    Open-Applications $Window
+    if ((Find-Control $Window 'Id' 'ApplicationSelect_firefox').GetCurrentPattern(
+            [Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) {
+        throw 'Save settings persisted an application selection.'
+    }
+    Select-Navigation $Window 'Id' 'OfficeNav'
+    foreach ($profile in $officeProfiles) {
+        Select-ComboValue $Window 'OfficeProfile' $profile
+        Wait-Text $Window 'OfficeCompany' "Retained $profile"
+    }
+    Close-Window $Window
+    Write-Host 'PASS: only Save settings commits Settings edits; Connect and exit do not save drafts'
+    Write-Host 'PASS: all four Office profiles persist while application options and step selections reset across launches'
 }
 
 try {
@@ -312,6 +514,18 @@ function Set-DeployRMetadata {
 
     $window = Start-Window
     Wait-Text $window 'VersionText' '*Client:*Module: 9.8.7*'
+    if ($ServerProfilesOnly) {
+        Test-ConnectionUrlCopy $window
+        Test-ServerProfiles $window
+        return
+    }
+    if ($PersistenceOnly) {
+        Test-Persistence $window
+        $window = Start-Window
+        Wait-Text $window 'VersionText' '*Module: 9.8.7*'
+        Test-ServerProfiles $window
+        return
+    }
     Select-Navigation $window 'Name' 'Settings'
     $autoConnect = Find-Control $window 'Id' 'AutoConnectBox'
     if ($null -eq $autoConnect -or
@@ -327,9 +541,10 @@ function Set-DeployRMetadata {
     Wait-Text $window 'GitHubHostsText' '*api.github.com*'
     Wait-Text $window 'OfficeHostsText' '*clients.config.office.net*'
     foreach ($id in @('CompanionRepositoryLink', 'StepDefinitionsLink', 'DeployRSourceLink', 'IssuesLink',
-            'DeployRRedditLink', 'WinAdminsDiscordLink', 'Microsoft365EndpointsLink')) {
+            'DeployRRedditLink', 'WinAdminsDiscordLink', 'Microsoft365EndpointsLink', 'DeployRDocumentationLink')) {
         if ($null -eq (Find-Control $window 'Id' $id)) { throw "Support link '$id' is missing." }
     }
+    Wait-Text $window 'ApplicationUploadAuthText' '*Bypass local authentication applies to requests on the DeployR server*'
     Select-Navigation $window 'Id' 'OfficeNav'
     Wait-Text $window 'OfficeName' 'Microsoft Office 365'
     Wait-Text $window 'OfficeServerStatus' 'Connect to DeployR*'
@@ -387,12 +602,8 @@ function Set-DeployRMetadata {
     @(@{ versionNo = 1; contentSize = 1234; description = 'Application version: 1.0'
         tags = @('Existing version', 'stable') }) |
         ConvertTo-Json -AsArray | Set-Content (Join-Path $root 'server-content-versions.json')
-    Select-Navigation $window 'Id' 'ApplicationsNav'
+    Open-Applications $window
     Wait-Text $window 'ApplicationOnline_firefox' 'Online: [0-9]*'
-    for ($i = 0; $i -lt 300 -and -not (Find-Control $window 'Id' 'ApplicationsRefresh').Current.IsEnabled; $i++) {
-        Start-Sleep -Milliseconds 100
-    }
-    if (-not (Find-Control $window 'Id' 'ApplicationsRefresh').Current.IsEnabled) { throw 'Application version refresh did not finish.' }
     Wait-Text $window 'ApplicationServer_firefox' "DeployR: 1.0.0.0 | Last updated: $localUpdated"
     Wait-Text $window 'ApplicationState_firefox' 'Update available'
     Wait-Text $window 'ApplicationState_thunderbird' 'Not created'
@@ -424,12 +635,11 @@ function Set-DeployRMetadata {
     Invoke-DialogAction $window 'Create/update applications?' 'Cancel'
     Invoke-Control $window 'Id' 'ApplicationsBuild'
     Invoke-DialogAction $window 'Create/update applications?' 'Cancel'
-    $savedApplication = (Get-Content $settingsFile -Raw | ConvertFrom-Json).applications
-    if ($savedApplication.firefox.itemTags -ne 'Application item' -or $savedApplication.firefox.versionTags -ne 'Application version' -or
-        -not $savedApplication.firefox.tagsInitialized -or $savedApplication.firefox.tagsServer -ne 'https://example.test:7281' -or
-        $savedApplication.firefox.tagsContentItemId -ne 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab' -or
-        -not $savedApplication.firefox.selected -or -not $savedApplication.thunderbird.selected -or -not $savedApplication.firefox.createNewVersion) {
-        throw "Application tags, source identity, selected cards, and version policy were not saved: $($savedApplication.firefox | ConvertTo-Json -Compress)"
+    Invoke-Control $window 'Id' 'ApplicationBuild_firefox'
+    Invoke-DialogAction $window 'Create/update applications?' 'Download and upload'
+    Invoke-DialogAction $window 'StifleR Dashboard sign-in' 'Cancel'
+    if ((Get-Content $settingsFile -Raw | ConvertFrom-Json).applications) {
+        throw 'Application selections or options were persisted.'
     }
     if (Test-Path (Join-Path $root 'writes.log')) { throw 'Cancelled application sign-in wrote to the server.' }
     $originalContent | Set-Content (Join-Path $root 'server-content-item.json')
@@ -702,6 +912,7 @@ function Set-DeployRMetadata {
     $overwrite = (Find-Control $window 'Id' 'OverwriteBox').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
     if ($overwrite.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) { throw 'The native overwrite preference was not restored.' }
     Set-Field $window 'ServerBox' 'https://waiting.test:7281'
+    Invoke-Control $window 'Id' 'SaveButton'
     Invoke-Control $window 'Id' 'ConnectButton'
     for ($i = 0; $i -lt 100 -and -not (Test-Path (Join-Path $root 'waiting')); $i++) { Start-Sleep -Milliseconds 100 }
     if (-not (Test-Path (Join-Path $root 'waiting'))) { throw 'The native sign-in wait did not start.' }
@@ -726,10 +937,16 @@ function Set-DeployRMetadata {
     $savedSettings.savePasscode = $true
     $savedSettings.protectedPasscode = 'fixture-ui-passcode' | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString
     $savedSettings.autoConnect = $true
+    $startupProfile = $savedSettings.serverProfiles | Where-Object id -eq $savedSettings.defaultServerProfileId
+    $startupProfile.server = $savedSettings.server
+    $startupProfile.savePasscode = $true
+    $startupProfile.protectedPasscode = $savedSettings.protectedPasscode
+    $startupProfile.autoConnect = $true
     $savedSettings | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $settingsFile
     $window = Start-Window
     Wait-Text $window 'ConnectionText' 'Connected to https://example.test:7281*'
-    Close-Window $window
+    Test-ConnectionUrlCopy $window
+    Test-ServerProfiles $window
     Write-Host 'PASS: published WinUI app launches and reads legacy settings, encrypted passcodes, client versions, and cached catalogs'
     Write-Host 'PASS: native search/selection, GUID skip/cancel/overwrite, name-only confirmations, and forbidden-write connection status'
     Write-Host 'PASS: native theme and overwrite persistence, saved-passcode opt-out, cancellation and closing during sign-in'

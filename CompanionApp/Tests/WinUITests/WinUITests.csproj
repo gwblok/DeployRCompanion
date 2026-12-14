@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="..\..\WinUI\Models.cs" Link="Models.cs" />
     <Compile Include="..\..\WinUI\SettingsStore.cs" Link="SettingsStore.cs" />
+    <Compile Include="..\..\WinUI\DeployRRegistryConnectionReader.cs" Link="DeployRRegistryConnectionReader.cs" />
     <Compile Include="..\..\WinUI\WorkerSession.cs" Link="WorkerSession.cs" />
     <Compile Include="..\..\WinUI\OfficePackage.cs" Link="OfficePackage.cs" />
     <Compile Include="..\..\WinUI\ApplicationPackage.cs" Link="ApplicationPackage.cs" />

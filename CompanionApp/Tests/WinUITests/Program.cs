@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.Win32;
 using DeployRCompanion;
 
 if (args.Contains("--check-app-releases"))
@@ -153,6 +154,33 @@ try
     Console.WriteLine("PASS: Office defaults, generated settings, XML import, and unsafe XML rejection");
     Check(!defaults.SavePasscode && !defaults.AlwaysOverwrite && !defaults.AutoConnect,
         "Sensitive and destructive preferences must default off.");
+    Check(DeployRRegistryConnectionReader.Read(null) is null, "A missing server registry key should not be treated as a connection.");
+    var registryTestPath = $@"Software\DeployRCompanionTests\{Guid.NewGuid():N}";
+    try
+    {
+        using var registrySettings = Registry.CurrentUser.CreateSubKey(registryTestPath)
+            ?? throw new IOException("Could not create the temporary registry test key.");
+        registrySettings.SetValue("ClientURL", " https://example.test:7281 ");
+        registrySettings.SetValue("ClientPasscode", "fixture-registry-passcode");
+        registrySettings.SetValue("StifleRServerApiUrl", "https://dashboard.example.test:9000");
+        var registryConnection = DeployRRegistryConnectionReader.Read(registrySettings);
+        Check(registryConnection is
+            { Server: "https://example.test:7281", Passcode: "fixture-registry-passcode", DashboardUrl: "https://dashboard.example.test:9000" },
+            "The server URL, passcode, and StifleR dashboard URL were not read from registry settings.");
+        registrySettings.DeleteValue("ClientPasscode");
+        var rejectedRegistry = false;
+        try { DeployRRegistryConnectionReader.Read(registrySettings); }
+        catch (InvalidDataException) { rejectedRegistry = true; }
+        Check(rejectedRegistry, "Incomplete server registry settings were accepted.");
+        registrySettings.SetValue("ClientPasscode", "fixture-registry-passcode");
+        registrySettings.SetValue("ClientURL", "file:///invalid");
+        rejectedRegistry = false;
+        try { DeployRRegistryConnectionReader.Read(registrySettings); }
+        catch (InvalidDataException) { rejectedRegistry = true; }
+        Check(rejectedRegistry, "A non-HTTP server registry URL was accepted.");
+    }
+    finally { Registry.CurrentUser.DeleteSubKeyTree(registryTestPath, throwOnMissingSubKey: false); }
+    Console.WriteLine("PASS: DeployR machine registry URL/passcode loading and invalid configuration rejection");
     defaults.Server = "https://example.test:7281";
     defaults.ModulePath = Path.Combine(root, "PSModules", "DeployR.Utility", "DeployR.Utility.psd1");
     store.Save(defaults, passcode);
@@ -214,20 +242,22 @@ try
         store.Load().SelectedOfficeProfile == 0, "Legacy Office selections did not become Default.");
     File.WriteAllText(store.SettingsPath, profileFile);
     Console.WriteLine("PASS: independent Office profiles, suffix defaults, selection persistence, and legacy compatibility");
-    var application = new ApplicationSettings { ItemTags = "Finance", VersionTags = "Pilot", Selected = true, CreateNewVersion = true };
-    store.SaveApplication("jiffshot", application);
-    var afterApplication = store.Load();
-    Check(afterApplication.Applications["jiffshot"].ItemTags == "Finance" && afterApplication.Applications["jiffshot"].VersionTags == "Pilot" &&
-        afterApplication.Applications["jiffshot"].Selected && afterApplication.Applications["jiffshot"].CreateNewVersion &&
-        afterApplication.ProtectedPasscode == protectedBeforeOfficeSave &&
-        JsonSerializer.Serialize(afterApplication.OfficeVariants) == JsonSerializer.Serialize(profiles.OfficeVariants),
-        "Application save lost tags, selection, Office profiles, or protected passcode.");
-    var taggedOffice = afterApplication.Office;
+    var legacyApplicationSettings = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(store.SettingsPath))!.AsObject();
+    legacyApplicationSettings["applications"] = JsonSerializer.SerializeToNode(new
+    {
+        jiffshot = new ApplicationSettings { Selected = true, CreateNewVersion = true, ItemTags = "Old selection" }
+    }, CompanionJson.Options);
+    File.WriteAllText(store.SettingsPath, legacyApplicationSettings.ToJsonString());
+    var taggedOffice = store.Load().Office;
     taggedOffice.ItemTags = "Office item";
     taggedOffice.VersionTags = "Office version";
     store.SaveOffice(taggedOffice);
-    Check(store.Load().Applications["jiffshot"].VersionTags == "Pilot" && store.Load().Office.VersionTags == "Office version",
-        "Office tag save lost application settings.");
+    Check(!File.ReadAllText(store.SettingsPath).Contains("\"applications\"") &&
+        store.Load().Office.VersionTags == "Office version" &&
+        store.Load().ProtectedPasscode == protectedBeforeOfficeSave &&
+        JsonSerializer.Serialize(store.Load().OfficeVariants) == JsonSerializer.Serialize(profiles.OfficeVariants),
+        "Legacy application state was retained or saving Office settings lost other saved preferences.");
+    Console.WriteLine("PASS: legacy application selections are discarded while Office profiles and saved credentials are preserved");
 
     var legacyDecoded = await PowerShellAsync(
         "$s = Get-Content -LiteralPath $env:COMPANION_TEST_SETTINGS -Raw | ConvertFrom-Json; " +
@@ -257,6 +287,86 @@ try
     catch (Exception exception) when (exception is FormatException or CryptographicException) { rejected = true; }
     Check(rejected, "Invalid ciphertext was silently accepted.");
     Console.WriteLine("PASS: default-off settings, DPAPI compatibility in both directions, opt-out removal, and invalid settings protection");
+
+    var profileStore = new SettingsStore(Path.Combine(root, "profile-data"));
+    var legacyProfileSettings = new CompanionSettings
+    {
+        Server = "https://first.example.test:7281", DashboardUrl = "https://first.example.test:9000",
+        DownloadPath = Path.Combine(root, "profile-downloads"), OfficePath = Path.Combine(root, "profile-office"),
+        SavePasscode = true, AutoConnect = true, ProtectedPasscode = legacyCipher.Trim()
+    };
+    File.WriteAllText(profileStore.SettingsPath, JsonSerializer.Serialize(legacyProfileSettings, CompanionJson.Options));
+    var multiServer = profileStore.Load();
+    var firstProfileId = multiServer.DefaultServerProfileId;
+    Check(multiServer.ServerProfiles.Count == 1 && multiServer.ServerProfiles[0].ProtectedPasscode == legacyCipher.Trim(),
+        "Legacy connection settings were not migrated without changing the saved passcode.");
+    SettingsStore.SelectServerProfile(multiServer, firstProfileId);
+    Check(profileStore.RestorePasscode(multiServer) == passcode && multiServer.AutoConnect,
+        "The migrated default profile lost its credentials or auto-connect preference.");
+    var secondProfile = new ServerProfile
+    {
+        Name = "Lab", Server = "https://second.example.test:7281", DashboardUrl = "https://second.example.test:9000"
+    };
+    multiServer.ServerProfiles.Add(secondProfile);
+    SettingsStore.SelectServerProfile(multiServer, secondProfile.Id);
+    Check(profileStore.RestorePasscode(multiServer) == "" && !multiServer.AutoConnect && !multiServer.SavePasscode,
+        "A newly selected server inherited another server's credentials or auto-connect preference.");
+    multiServer.SavePasscode = true;
+    profileStore.Save(multiServer, "second-fixture-passcode");
+    multiServer.DefaultServerProfileId = secondProfile.Id;
+    SettingsStore.SelectServerProfile(multiServer, firstProfileId);
+    Check(profileStore.RestorePasscode(multiServer) == passcode && multiServer.Server == legacyProfileSettings.Server &&
+        multiServer.DashboardUrl == legacyProfileSettings.DashboardUrl && multiServer.AutoConnect,
+        "Switching back did not restore the first server's independent connection settings.");
+    profileStore.Save(multiServer, passcode);
+    profileStore.SaveOffice(new OfficeSettings { Company = "Shared office settings" });
+    multiServer = profileStore.Load();
+    SettingsStore.SelectServerProfile(multiServer, multiServer.DefaultServerProfileId);
+    Check(multiServer.SelectedServerProfileId == secondProfile.Id &&
+        profileStore.RestorePasscode(multiServer) == "second-fixture-passcode" && !multiServer.AutoConnect &&
+        multiServer.DashboardUrl == secondProfile.DashboardUrl &&
+        multiServer.Office.Company == "Shared office settings",
+        "The default server, independent credentials, or shared Office preferences did not survive reloading.");
+    multiServer.SavePasscode = false;
+    profileStore.Save(multiServer, "second-fixture-passcode");
+    Check(multiServer.ServerProfiles.Single(profile => profile.Id == secondProfile.Id).ProtectedPasscode == "" &&
+        multiServer.ServerProfiles.Single(profile => profile.Id == firstProfileId).ProtectedPasscode.Length > 0,
+        "Opting out of saving one server's passcode altered the other server's passcode.");
+    var profileJson = File.ReadAllText(profileStore.SettingsPath);
+    Check(!profileJson.Contains("second-fixture-passcode") && !profileJson.Contains(passcode),
+        "Server profiles leaked a plaintext passcode.");
+    rejected = false;
+    try { SettingsStore.SelectServerProfile(multiServer, "missing-profile"); }
+    catch (InvalidDataException) { rejected = true; }
+    Check(rejected && multiServer.SelectedServerProfileId == secondProfile.Id,
+        "An invalid server selection changed the active profile.");
+    Console.WriteLine("PASS: legacy server migration, independent encrypted passcodes, default selection, opt-out isolation, and shared preferences");
+
+    var savedProfiles = JsonSerializer.Serialize(profileStore.Load().ServerProfiles, CompanionJson.Options);
+    var savedDefaultId = multiServer.DefaultServerProfileId;
+    multiServer.Server = "https://draft.example.test:7281";
+    multiServer.DashboardUrl = "https://draft.example.test:9000";
+    multiServer.Theme = "Light";
+    multiServer.SavePasscode = true;
+    multiServer.DefaultServerProfileId = firstProfileId;
+    profileStore.UpdateDraft(multiServer, "draft-fixture-passcode");
+    Check(File.ReadAllText(profileStore.SettingsPath) == profileJson &&
+        profileStore.RestorePasscode(multiServer) == "draft-fixture-passcode",
+        "Updating an in-memory profile draft wrote settings to disk or lost its passcode.");
+    profileStore.SaveOffice(new OfficeSettings { Company = "Office-only update" }, 2);
+    var officeOnlySettings = profileStore.Load();
+    Check(JsonSerializer.Serialize(officeOnlySettings.ServerProfiles, CompanionJson.Options) == savedProfiles &&
+        officeOnlySettings.DefaultServerProfileId == savedDefaultId && officeOnlySettings.Theme != "Light" &&
+        officeOnlySettings.OfficeVariants[1].Company == "Office-only update",
+        "Office auto-save committed an unsaved server/default/theme draft.");
+    profileStore.Save(multiServer, "draft-fixture-passcode");
+    var explicitlySavedSettings = profileStore.Load();
+    Check(explicitlySavedSettings.Server == multiServer.Server &&
+        explicitlySavedSettings.DefaultServerProfileId == firstProfileId && explicitlySavedSettings.Theme == "Light" &&
+        profileStore.RestorePasscode(explicitlySavedSettings) == "draft-fixture-passcode" &&
+        !File.ReadAllText(profileStore.SettingsPath).Contains("draft-fixture-passcode"),
+        "An explicit save did not persist the draft with an encrypted passcode.");
+    Console.WriteLine("PASS: connection drafts remain in memory until explicit save, and Office auto-save does not commit them");
 
     var moduleDirectory = Path.GetDirectoryName(defaults.ModulePath)!;
     Directory.CreateDirectory(moduleDirectory);

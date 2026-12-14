@@ -18,6 +18,7 @@ public sealed partial class MainWindow : Window
     private readonly SettingsStore store;
     private readonly WorkerSession worker;
     private readonly CompanionSettings settings;
+    private readonly DeployRRegistryConnection? registryConnection;
     private List<CompanionDefinition> definitions = [];
     private List<ServerInventoryItem> serverItems = [];
     private string? serverSection;
@@ -31,7 +32,10 @@ public sealed partial class MainWindow : Window
     private bool dialogOpen;
     private bool closing;
     private bool allowClose;
+    private string? suggestedDashboardUrl;
+    private const string HttpsPrefix = "https://";
     private string? passcodeWarning;
+    private string? registryWarning;
     private int officeProfile;
     private readonly List<ApplicationCard> applicationCards = [];
 
@@ -40,6 +44,27 @@ public sealed partial class MainWindow : Window
         store = new SettingsStore(Path.Combine(Environment.GetEnvironmentVariable("ProgramData")
             ?? Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "DeployRCompanion"));
         settings = store.Load();
+        try { registryConnection = DeployRRegistryConnectionReader.ReadLocalMachine(); }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            registryWarning = $"Could not read the DeployR server machine settings: {exception.Message}";
+        }
+        if (registryConnection is not null)
+        {
+            var local = settings.ServerProfiles.FirstOrDefault(profile => SameServer(profile.Server, registryConnection.Server));
+            if (local is null)
+            {
+                local = new ServerProfile
+                {
+                    Name = "Local DeployR server", Server = registryConnection.Server,
+                    DashboardUrl = registryConnection.DashboardUrl ?? ""
+                };
+                settings.ServerProfiles.Add(local);
+            }
+            else if (string.IsNullOrWhiteSpace(local.DashboardUrl) && registryConnection.DashboardUrl is not null)
+                local.DashboardUrl = registryConnection.DashboardUrl;
+        }
+        SettingsStore.SelectServerProfile(settings, settings.DefaultServerProfileId);
         worker = new WorkerSession(Path.Combine(AppContext.BaseDirectory, "Worker", "CompanionWorker.ps1"), store.DataRoot);
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
@@ -52,8 +77,8 @@ public sealed partial class MainWindow : Window
             workArea.Y + (workArea.Height - height) / 2, width, height));
         AppWindow.Closing += Window_Closing;
         Root.ActualThemeChanged += (_, _) => UpdateTitleBarTheme();
-        ServerBox.Text = settings.Server;
-        DashboardBox.Text = settings.DashboardUrl;
+        RefreshServerProfiles();
+        RestoreConnectionUrls();
         DownloadBox.Text = settings.DownloadPath;
         OfficePathBox.Text = settings.OfficePath;
         ModuleBox.Text = settings.ModulePath;
@@ -86,8 +111,10 @@ public sealed partial class MainWindow : Window
             if (File.Exists(store.CatalogPath)) LoadCatalog(store.CatalogPath);
             await ReadClientInfoAsync(token);
         });
-        if (passcodeWarning is not null) Notify("Saved passcode unavailable", passcodeWarning, InfoBarSeverity.Warning);
-        if (AutoConnectBox.IsEnabled && AutoConnectBox.IsChecked == true)
+        var startupWarnings = new[] { registryWarning, passcodeWarning }.Where(message => message is not null);
+        if (startupWarnings.Any())
+            Notify("Startup warning", string.Join(Environment.NewLine + Environment.NewLine, startupWarnings), InfoBarSeverity.Warning);
+        if (UsingLocalServer || (AutoConnectBox.IsEnabled && AutoConnectBox.IsChecked == true))
             await ExecuteAsync(ConnectToDeployRAsync);
     }
 
@@ -356,10 +383,13 @@ public sealed partial class MainWindow : Window
         ImportButton.Content = count > 0 ? $"Import selected ({count})" : "Import selected";
     }
 
-    private void SaveSettings()
+    private void CaptureSettings(bool save = false)
     {
-        settings.Server = ServerBox.Text.Trim();
-        settings.DashboardUrl = DashboardBox.Text.Trim();
+        var profileName = ServerProfileNameBox.Text.Trim();
+        if (profileName.Length == 0) throw new InvalidDataException("Enter a server profile name.");
+        settings.ServerProfiles.Single(profile => profile.Id == settings.SelectedServerProfileId).Name = profileName;
+        settings.Server = IsEmptyUrl(ServerBox.Text) ? "" : ServerBox.Text.Trim();
+        settings.DashboardUrl = IsEmptyUrl(DashboardBox.Text) ? "" : DashboardBox.Text.Trim();
         settings.DownloadPath = DownloadBox.Text.Trim();
         settings.OfficePath = OfficePathBox.Text.Trim();
         settings.ModulePath = ModuleBox.Text.Trim();
@@ -368,8 +398,119 @@ public sealed partial class MainWindow : Window
         settings.SavePasscode = SavePasscodeBox.IsChecked == true;
         settings.AutoConnect = AutoConnectBox.IsEnabled && AutoConnectBox.IsChecked == true;
         UpdateOfficeSettings(CaptureOfficeSettings());
-        store.Save(settings, PasscodeBox.Password);
+        if (save) store.Save(settings, PasscodeBox.Password);
+        else store.UpdateDraft(settings, PasscodeBox.Password);
     }
+
+    private static bool SameServer(string left, string right) =>
+        string.Equals(left.Trim().TrimEnd('/'), right.Trim().TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+
+    private bool UsingLocalServer => registryConnection is not null && SameServer(settings.Server, registryConnection.Server);
+
+    private static bool IsEmptyUrl(string value) =>
+        string.IsNullOrWhiteSpace(value) || string.Equals(value.Trim(), HttpsPrefix, StringComparison.OrdinalIgnoreCase);
+
+    private static string? SuggestDashboardUrl(string server)
+    {
+        if (!Uri.TryCreate(server.Trim(), UriKind.Absolute, out var uri) ||
+            uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length > 0 ||
+            uri.Query.Length > 0 || uri.Fragment.Length > 0 || uri.AbsolutePath != "/")
+            return null;
+        return new UriBuilder(uri) { Port = 9000, Path = "/Dashboard" }.Uri.AbsoluteUri;
+    }
+
+    private void RestoreConnectionUrls()
+    {
+        ServerBox.Text = IsEmptyUrl(settings.Server) ? HttpsPrefix : settings.Server;
+        suggestedDashboardUrl = SuggestDashboardUrl(ServerBox.Text);
+        DashboardBox.Text = IsEmptyUrl(settings.DashboardUrl) ? suggestedDashboardUrl ?? HttpsPrefix : settings.DashboardUrl;
+    }
+
+    private void RefreshServerProfiles()
+    {
+        var wasLoading = loading;
+        loading = true;
+        try
+        {
+            ServerProfilePicker.ItemsSource = null;
+            ServerProfilePicker.ItemsSource = settings.ServerProfiles;
+            ServerProfilePicker.SelectedItem = settings.ServerProfiles.Single(profile => profile.Id == settings.SelectedServerProfileId);
+            ServerProfileNameBox.Text = ((ServerProfile)ServerProfilePicker.SelectedItem).Name;
+            DefaultServerText.Text = $"Startup default: {settings.ServerProfiles.Single(profile => profile.Id == settings.DefaultServerProfileId).Name}";
+        }
+        finally { loading = wasLoading; }
+    }
+
+    private void RestoreServerProfile()
+    {
+        loading = true;
+        try
+        {
+            RestoreConnectionUrls();
+            SavePasscodeBox.IsChecked = settings.SavePasscode;
+            PasscodeBox.Password = "";
+            try { PasscodeBox.Password = store.RestorePasscode(settings); }
+            catch (Exception exception) when (exception is CryptographicException or FormatException)
+            {
+                Notify("Saved passcode unavailable", "Re-enter the passcode for this profile on this Windows user and computer.", InfoBarSeverity.Warning);
+            }
+            AutoConnectBox.IsChecked = settings.AutoConnect;
+            UpdateAutoConnectAvailability();
+            RefreshServerProfiles();
+        }
+        finally { loading = false; }
+        worker.Stop();
+        InvalidateConnection();
+    }
+
+    private async void ServerProfile_Changed(object sender, SelectionChangedEventArgs args)
+    {
+        if (loading || busy || ServerProfilePicker.SelectedItem is not ServerProfile selected ||
+            selected.Id == settings.SelectedServerProfileId) return;
+        await ExecuteAsync(_ =>
+        {
+            try
+            {
+                CaptureSettings();
+                SettingsStore.SelectServerProfile(settings, selected.Id);
+                RestoreServerProfile();
+            }
+            finally { RefreshServerProfiles(); }
+            return Task.CompletedTask;
+        });
+    }
+
+    private async void AddServer_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(_ =>
+    {
+        CaptureSettings();
+        var profile = new ServerProfile { Name = $"DeployR server {settings.ServerProfiles.Count + 1}" };
+        settings.ServerProfiles.Add(profile);
+        SettingsStore.SelectServerProfile(settings, profile.Id);
+        RestoreServerProfile();
+        CaptureSettings();
+        return Task.CompletedTask;
+    });
+
+    private async void DefaultServer_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(_ =>
+    {
+        CaptureSettings();
+        settings.DefaultServerProfileId = settings.SelectedServerProfileId;
+        RefreshServerProfiles();
+        return Task.CompletedTask;
+    });
+
+    private async void RemoveServer_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async _ =>
+    {
+        if (settings.ServerProfiles.Count == 1) throw new InvalidOperationException("Keep at least one server profile.");
+        var profile = settings.ServerProfiles.Single(profile => profile.Id == settings.SelectedServerProfileId);
+        if (await AskAsync("Remove server profile?", $"Remove '{profile.Name}' and its saved passcode? Select Save settings to keep this change. No server content will be changed.", "Remove") != ContentDialogResult.Primary) return;
+        var next = settings.ServerProfiles.First(candidate => candidate.Id != profile.Id);
+        settings.ServerProfiles.Remove(profile);
+        if (settings.DefaultServerProfileId == profile.Id) settings.DefaultServerProfileId = next.Id;
+        SettingsStore.SelectServerProfile(settings, next.Id);
+        RestoreServerProfile();
+        CaptureSettings();
+    });
 
     private CheckBox[] OfficeExclusionBoxes =>
     [
@@ -542,6 +683,18 @@ public sealed partial class MainWindow : Window
         UpdateAutoConnectAvailability();
     }
 
+    private void ServerUrl_Changed(object sender, TextChangedEventArgs args)
+    {
+        if (!loading &&
+            (IsEmptyUrl(DashboardBox.Text) || (suggestedDashboardUrl is not null && SameServer(DashboardBox.Text, suggestedDashboardUrl))) &&
+            SuggestDashboardUrl(ServerBox.Text) is string suggested)
+        {
+            suggestedDashboardUrl = suggested;
+            DashboardBox.Text = suggested;
+        }
+        ConnectionSetting_Changed(sender, args);
+    }
+
     private void Passcode_Changed(object sender, RoutedEventArgs args)
     {
         InvalidateConnection();
@@ -550,10 +703,24 @@ public sealed partial class MainWindow : Window
 
     private void SavePasscode_Changed(object sender, RoutedEventArgs args) => UpdateAutoConnectAvailability();
 
+    private string GetConnectionPasscode() =>
+        registryConnection is not null &&
+        SameServer(ServerBox.Text, registryConnection.Server)
+            ? registryConnection.Passcode
+            : PasscodeBox.Password;
+
     private void UpdateAutoConnectAvailability()
     {
+        if (registryConnection is not null &&
+            SameServer(ServerBox.Text, registryConnection.Server))
+        {
+            AutoConnectBox.IsEnabled = false;
+            AutoConnectBox.IsChecked = true;
+            return;
+        }
+
         var canAutoConnect = SavePasscodeBox.IsChecked == true &&
-            !string.IsNullOrWhiteSpace(ServerBox.Text) &&
+            !IsEmptyUrl(ServerBox.Text) &&
             !string.IsNullOrWhiteSpace(ModuleBox.Text) &&
             !string.IsNullOrEmpty(PasscodeBox.Password);
         AutoConnectBox.IsEnabled = canAutoConnect;
@@ -615,7 +782,7 @@ public sealed partial class MainWindow : Window
     private async Task<JsonObject> RunOperationAsync(string action, object request, CancellationToken token, string passcode = "", DashboardCredentials? dashboardCredentials = null)
     {
         ActivityBox.Text = $"Starting {action}...";
-        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload")
+        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload")
         {
             ConnectionDot.Fill = new SolidColorBrush(Colors.Goldenrod);
             ConnectionText.Text = $"Checking server access: {settings.Server}";
@@ -623,7 +790,7 @@ public sealed partial class MainWindow : Window
         var outcome = await worker.RunAsync(action, request, passcode, resetConnection,
             new Progress<string>(text => ActivityBox.Text = text), token, dashboardCredentials);
         resetConnection = false;
-        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload")
+        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload")
         {
             SetConnection(outcome.Completion.Connection);
             if (!outcome.Completion.Success && connected)
@@ -653,6 +820,7 @@ public sealed partial class MainWindow : Window
             control.IsEnabled = !value;
         UpdateContentEditSelection();
         ConnectButton.IsEnabled = !value;
+        ServerProfilePicker.IsEnabled = !value;
         DisconnectButton.IsEnabled = !value && connected;
         DisconnectButton.Visibility = !value && connected ? Visibility.Visible : Visibility.Collapsed;
         CancelButton.IsEnabled = value;
@@ -735,8 +903,8 @@ public sealed partial class MainWindow : Window
 
     private async Task ConnectToDeployRAsync(CancellationToken token)
     {
-        SaveSettings();
-        var result = await RunOperationAsync("Connect", new { settings.Server, settings.ModulePath }, token, PasscodeBox.Password);
+        CaptureSettings();
+        var result = await RunOperationAsync("Connect", new { settings.Server, settings.ModulePath }, token, GetConnectionPasscode());
         UpdateVersions(result);
         Notify("Connected", "The authenticated session will be reused for imports.", InfoBarSeverity.Success);
         if (OfficePane.Visibility == Visibility.Visible) await RefreshOfficeStatusAsync(token);
@@ -758,9 +926,9 @@ public sealed partial class MainWindow : Window
     {
         var ids = CatalogList.SelectedItems.Cast<CompanionDefinition>().Select(item => item.Id).ToArray();
         if (ids.Length == 0) throw new InvalidOperationException("Select one or more step definitions.");
-        SaveSettings();
+        CaptureSettings();
         if (await AskAsync("Import selected steps?", $"Scan and import {ids.Length} step(s) into {settings.Server}? You can review or skip conflicts before any server changes.", "Scan & import") != ContentDialogResult.Primary) return;
-        var result = await RunOperationAsync("Preflight", new { settings.Server, settings.ModulePath, settings.DownloadPath, ids, manifestPath = store.CatalogPath }, token, PasscodeBox.Password);
+        var result = await RunOperationAsync("Preflight", new { settings.Server, settings.ModulePath, settings.DownloadPath, ids, manifestPath = store.CatalogPath }, token, GetConnectionPasscode());
         var plan = result.Deserialize<ImportPlan>(CompanionJson.Options) ?? throw new InvalidDataException("The import scan returned no plan.");
         var decisions = new List<ImportDecision>();
         foreach (var item in plan.Items)
@@ -795,11 +963,11 @@ public sealed partial class MainWindow : Window
 
     private async void Setup_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
     {
-        SaveSettings();
+        CaptureSettings();
         if (await AskAsync("Download the DeployR client?", "The download can be hundreds of megabytes. Extraction requires running this app as administrator. No task sequence will be started.", "Download") != ContentDialogResult.Primary) return;
         var result = await RunOperationAsync("SetupClient", new { settings.Server, dataRoot = store.DataRoot }, token);
         ModuleBox.Text = result["modulePath"]!.GetValue<string>();
-        SaveSettings();
+        CaptureSettings();
         UpdateVersions(result);
         Notify("Client ready", "The client was extracted into its version-named folder.", InfoBarSeverity.Success);
     });
@@ -808,7 +976,8 @@ public sealed partial class MainWindow : Window
 
     private async void Save_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(_ =>
     {
-        SaveSettings();
+        CaptureSettings(save: true);
+        RefreshServerProfiles();
         Notify("Settings saved", store.SettingsPath, InfoBarSeverity.Success);
         return Task.CompletedTask;
     });
@@ -924,7 +1093,7 @@ public sealed partial class MainWindow : Window
 
     private async void OfficeBuild_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
     {
-        SaveSettings();
+        CaptureSettings();
         if (string.IsNullOrWhiteSpace(settings.DashboardUrl))
             throw new InvalidOperationException("Enter the StifleR Dashboard URL in Settings before building an Office application.");
         var name = OfficeName.Text.Trim();
@@ -982,8 +1151,7 @@ public sealed partial class MainWindow : Window
     {
         foreach (var definition in ApplicationPackage.Catalog)
         {
-            var saved = settings.Applications.GetValueOrDefault(definition.Id) ?? new ApplicationSettings();
-            var card = new ApplicationCard(definition, saved);
+            var card = new ApplicationCard(definition, new ApplicationSettings());
             card.SettingsChanged += ApplicationSettingsChanged;
             card.BuildRequested += async selected => await ExecuteAsync(token => BuildApplicationsAsync([selected], token));
             applicationCards.Add(card);
@@ -993,20 +1161,13 @@ public sealed partial class MainWindow : Window
 
     private void ApplicationSettingsChanged(ApplicationCard card, bool queryChanged)
     {
-        try
+        if (queryChanged)
         {
-            var value = card.Capture();
-            store.SaveApplication(card.Definition.Id, value);
-            settings.Applications[card.Definition.Id] = value;
-            if (queryChanged)
-            {
-                card.Release = null;
-                card.OnlineStatus.Text = "Online: Settings changed - refresh versions";
-                card.State.Text = "Not checked";
-            }
-            UpdateApplicationActions();
+            card.Release = null;
+            card.OnlineStatus.Text = "Online: Settings changed - refresh versions";
+            card.State.Text = "Not checked";
         }
-        catch (Exception exception) { Notify("Application settings not saved", exception.Message, InfoBarSeverity.Error); }
+        UpdateApplicationActions();
     }
 
     private void UpdateApplicationActions()
@@ -1099,8 +1260,9 @@ public sealed partial class MainWindow : Window
     {
         if (!connected) throw new InvalidOperationException("Connect to DeployR before creating applications.");
         if (cards.Length == 0) throw new InvalidOperationException("Select at least one application.");
-        SaveSettings();
-        var passcode = PasscodeBox.Password;
+        CaptureSettings();
+        var useDashboardUpload = !UsingLocalServer;
+        var passcode = GetConnectionPasscode();
         var plans = new List<(ApplicationCard Card, ApplicationRelease Release, string Id, ApplicationSettings Settings)>();
         foreach (var card in cards)
         {
@@ -1124,7 +1286,18 @@ public sealed partial class MainWindow : Window
         }
         var summary = string.Join("\n", plans.Select(plan =>
             $"{plan.Card.Definition.Name} {plan.Release.Version}: {(plan.Id.Length == 0 ? "create item and version 1" : plan.Settings.CreateNewVersion ? "add new version" : "overwrite version 1")}"));
-        if (await AskAsync("Create/update applications?", $"{summary}\n\nVersion 1 overwrites permanently replace its content. Other versions are unchanged. Downloads use official vendor/release sources. Installers are not run locally. Windows DISM creates a WIM on this PC, then the authenticated DeployR connection uploads it; no Dashboard sign-in is required. New versions remain in development.\n\nFiles are retained under {settings.DownloadPath}. Failed uploads can leave metadata; completed changes are not rolled back.", "Download and upload") != ContentDialogResult.Primary) return;
+        var uploadAuthentication = useDashboardUpload
+            ? "This remote system will upload through the StifleR Dashboard; you will be prompted for Dashboard credentials after confirmation."
+            : "On the DeployR server, the authenticated DeployR connection creates and uploads a WIM without Dashboard credentials.";
+        if (await AskAsync("Create/update applications?", $"{summary}\n\nVersion 1 overwrites permanently replace its content. Other versions are unchanged. Downloads use official vendor/release sources. Installers are not run locally. {uploadAuthentication} New versions remain in development.\n\nFiles are retained under {settings.DownloadPath}. Failed uploads can leave metadata; completed changes are not rolled back.", "Download and upload") != ContentDialogResult.Primary) return;
+        DashboardCredentials? dashboardCredentials = null;
+        if (useDashboardUpload)
+        {
+            if (string.IsNullOrWhiteSpace(settings.DashboardUrl))
+                throw new InvalidDataException("Set the StifleR Dashboard URL in Settings before uploading applications from this system.");
+            dashboardCredentials = await PromptDashboardCredentialsAsync();
+            if (dashboardCredentials is null) return;
+        }
         var failures = new List<string>();
         foreach (var plan in plans)
         {
@@ -1135,15 +1308,15 @@ public sealed partial class MainWindow : Window
                 var package = await ApplicationPackage.PrepareAsync(plan.Card.Definition, plan.Release, settings.DownloadPath,
                     new Progress<string>(text => ActivityBox.Text = text), token);
                 plan.Card.State.Text = "Uploading...";
-                var result = await RunOperationAsync("ApplicationUpload", new
+                var result = await RunOperationAsync(useDashboardUpload ? "DashboardApplicationUpload" : "ApplicationUpload", new
                 {
-                    settings.Server, settings.ModulePath, name = plan.Card.Definition.Name, existingId = plan.Id, contentFolder = package.Folder,
+                    settings.Server, settings.ModulePath, settings.DashboardUrl, name = plan.Card.Definition.Name, existingId = plan.Id, contentFolder = package.Folder,
                     installerFile = package.InstallerFile, installationCommand = package.InstallationCommand,
                     applicationVersion = plan.Release.Version, architecture = plan.Settings.Architecture,
                     createNewVersion = plan.Settings.CreateNewVersion,
                     itemTags = ApplicationPackage.SplitTags(plan.Settings.ItemTags),
                     versionTags = ApplicationPackage.SplitTags(plan.Settings.VersionTags)
-                }, token, passcode);
+                }, token, passcode, dashboardCredentials);
                 plan.Card.State.Text = result["skipped"]?.GetValue<bool>() == true ? "Skipped - version no longer newer" : $"Uploaded - version {result["version"]} in development";
                 plan.Card.ServerStatus.Text = result["skipped"]?.GetValue<bool>() == true
                     ? "DeployR: Refresh versions for current metadata"
@@ -1228,11 +1401,6 @@ public sealed partial class MainWindow : Window
         try
         {
             if (busy && await AskAsync("Close DeployR Companion?", "Cancel the running operation and close? Already imported items and applied metadata changes will remain.", "Cancel operation & close", "Keep open") != ContentDialogResult.Primary) return;
-            try { SaveSettings(); }
-            catch (Exception exception)
-            {
-                if (await AskAsync("Settings could not be saved", $"{exception.Message}\n\nClose without saving?", "Close without saving", "Keep open") != ContentDialogResult.Primary) return;
-            }
             operationCancellation?.Cancel();
             worker.Dispose();
             allowClose = true;

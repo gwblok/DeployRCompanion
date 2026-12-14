@@ -24,8 +24,8 @@ To keep data from the previous edition:
 
 3. Run `.\Migrate-CompanionData.ps1`. Write access to the old directory and
    destination parent is required; use an elevated terminal if needed.
-4. Start DeployR Companion and verify your server, client, Office profiles, and
-   application selections. The app starts disconnected as before.
+4. Start DeployR Companion and verify your server, client, and Office profiles.
+   Application and step-definition selections start fresh each launch.
 
 The migration moves the existing data directory without copying large downloads.
 Saved paths under that directory are updated; custom paths elsewhere and encrypted
@@ -50,12 +50,18 @@ application release checks/downloads, and Office package creation. All support
 is provided by the community. Log issues on [GitHub](https://github.com/gwblok/DeployRCompanion/issues);
 ask for help in [r/DeployR](https://www.reddit.com/r/DeployR) or the
 [2Pint community on WinAdmins Discord](https://discord.gg/winadmins). DeployR and StifleR Dashboard hosts are environment-specific and are shown by
-the URLs configured in **Settings**. Application uploads use the authenticated
-DeployR connection; Office uploads still use the StifleR Dashboard. Office
+the URLs configured in **Settings**. Application uploads on the DeployR server
+use its authenticated DeployR API; remote application uploads use the StifleR
+Dashboard and prompt for credentials after confirmation. The server's
+**Bypass local authentication** setting does not apply to remote requests, so a
+403 on upload indicates an authorization failure. Office uploads also use the
+StifleR Dashboard.
 setup and downloaded installers can contact additional CDN endpoints; use the
 linked Microsoft 365 endpoint list and your
 organization's network logs for the complete allowlist. URLs embedded in
 imported step definitions are outside the Companion app's own network requests.
+For official guidance, see the
+[DeployR product documentation](https://documentation.2pintsoftware.com/deployr).
 
 ### Create or update applications
 
@@ -66,8 +72,9 @@ The initial catalog follows the applications in the
 in the separate 2Pint-DeployR repository; that script is not executed by the app.
 
 1. Configure the DeployR API URL in **Settings** and select **Connect**. Application
-   checks and uploads use this authenticated DeployR connection; they do not
-   require a separate StifleR Dashboard sign-in.
+   checks use this authenticated DeployR connection. Uploads on the DeployR
+   server also use it; uploads from another system prompt for StifleR Dashboard
+   credentials and use the Dashboard URL configured in **Settings**.
 2. Open **Applications** or select **Refresh versions**. Each card shows the
    successfully uploaded version and last update from DeployR, the latest online
    version, and whether it is missing, current, or needs an update. Online checks
@@ -77,21 +84,23 @@ in the separate 2Pint-DeployR repository; that script is not executed by the app
    applicable), and separate **Content item tags** and **Version tags**. These
    fields load the content item's tags and version 1's tags from DeployR; if
    version 1 is absent, version tags come from the latest uploaded version. These
-   settings, batch-selection checkboxes, and upload preferences are saved as they
-   change. Changing architecture/language invalidates the displayed online version;
-   refresh to check again.
+   settings, batch-selection checkboxes, and upload preferences last only for the
+   current app session and reset on relaunch. Existing server tags load again from
+   DeployR when connected. Changing architecture/language invalidates the displayed
+   online version; refresh to check again.
 4. Use a card's **Review and create/update**, or check multiple cards and select
    **Review selected applications**. A fresh DeployR preflight and online lookup
-   precede confirmation. The operation uses the connected DeployR session and
-   its passcode; no Dashboard credentials are requested.
+   precede confirmation. After confirmation, remote systems prompt for Dashboard
+   credentials; credentials are not saved.
    Same or older versions are skipped without downloading. When existing content
    has no recognizable numeric version description, a confirmed upload is allowed.
 5. Review the proposed actions. By default, uploads create or overwrite **version 1**;
    check **Create a new version instead of overwriting version 1** per app to keep
    version 1 and create another version. Other versions are unchanged. Downloads
    are retained under the configured download folder's `Applications` subfolder.
-   Windows DISM creates the WIM locally before the authenticated DeployR upload;
-   installers are not executed locally. Paint.NET's archive is extracted for MSI
+   On the DeployR server, Windows DISM creates a WIM for upload through DeployR;
+   remote systems upload the prepared installer files through the Dashboard.
+   Installers are not executed locally. Paint.NET's archive is extracted for MSI
    installation, and HTML/DOS-only EXE downloads are rejected.
 6. Review and activate successful uploads under **Your DeployR server > Content items**.
    Versions remain in development with their silent installation command and an
@@ -442,21 +451,56 @@ clients, and downloaded companion content are under `C:\ProgramData\DeployRCompa
 The content download folder can be changed in **Settings**. Light, dark, and
 Windows system theme options are available.
 
+In the native WinUI edition, **Settings** changes are written only when you select
+**Save settings**. Connecting, starting an operation, switching profiles, or closing
+the app does not save these edits. Unsaved values can be used during the current
+session but are discarded on exit. This includes adding/removing server profiles
+and choosing a default. Office settings remain a separate exception: all four
+Office profiles save automatically as they change. Application options and
+step-definition searches/selections reset each launch, even after **Save settings**.
+
+### Multiple DeployR servers
+
+1. In **Settings**, select **Add server**, name the profile, and enter its DeployR
+   URL. Empty URL fields start with `https://`, and the labels show examples with
+   DeployR port **7281** and Dashboard port **9000**. The Dashboard URL is suggested
+   using the same hostname and `/Dashboard`; you can edit its hostname or port.
+   Manual Dashboard addresses are preserved when you change the DeployR URL.
+2. Enter that server's passcode and optionally select **Save passcode to settings
+   file** and **Automatically connect to DeployR at startup**. Select **Save settings**.
+   Each profile has its own encrypted passcode and auto-connect preference.
+3. Select **Make default**, then **Save settings**, for the profile to use whenever
+   the app launches.
+4. Use the server selector beside **Connect** to switch profiles. Switching keeps
+   the previous profile's edits in memory, discards its authenticated session, and
+   restores the selected profile's connection settings. Select **Connect** to sign in.
+5. To delete a profile and its saved passcode, select **Remove server** and confirm.
+   Select **Save settings** to persist the removal. Removing the default makes the
+   first remaining profile the default.
+
+Existing single-server settings become the initial default profile. Download
+folders, the client module path, theme, Office options, and current-session application
+selections are shared across servers. The local DeployR server is offered as a profile when
+detected, but it does not replace your chosen default.
+
 The optional saved passcode is stored in `settings.json` using Windows DPAPI
 protection for the current Windows user on the current computer. Copying the
 app or settings to a different user/computer does not transfer a usable passcode;
 re-enter it there. If decryption fails, the app displays a warning and leaves
 the password field empty. Uncheck **Save passcode to settings file** and save
-settings (or close normally) to remove the encrypted value; the current
+settings using **Save settings** to remove the encrypted value; the current
 in-memory passcode and connection remain available until changed/disconnected.
 **Automatically connect to DeployR at startup** is a separate, unchecked-by-default
 option. It is enabled only when the server URL and passcode are saved; the app
 uses the DPAPI-protected passcode to reconnect when launched.
+When the selected default profile targets the local DeployR server and its machine registry contains
+`SOFTWARE\2Pint Software\DeployR\GeneralSettings\ClientURL` and
+`ClientPasscode`, it connects automatically using those values. The detected local
+profile uses `StifleRServerApiUrl` for its dashboard URL when none is already set.
+The registry passcode is used in memory and is not copied into the app's settings.
 Encryption protects the saved file, not against processes running as your
 Windows user or an administrator. Keep the option disabled on shared accounts.
 
-If settings cannot be saved on exit, the app offers to keep the window open so
-you can correct the problem, or close without saving.
 Restrict write access to this directory and the application folder to trusted
 administrators and users: the app loads executable code from the client directory.
 
@@ -467,8 +511,14 @@ Run the isolated worker and settings tests from the `CompanionApp` folder:
 ```powershell
 pwsh -NoProfile -File .\Tests\CompanionWorker.Tests.ps1
 pwsh -NoProfile -File .\Tests\Settings.Tests.ps1
-pwsh -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1
+pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1
 ```
+
+For focused connection-field and server-profile checks, run
+`pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1 -ServerProfilesOnly`.
+STA mode enables the copy-shortcut clipboard checks.
+For explicit-save, Office-profile retention, and session-reset checks, run
+`pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1 -PersistenceOnly`.
 
 For the native settings and worker-bridge tests, use a .NET 10 SDK:
 

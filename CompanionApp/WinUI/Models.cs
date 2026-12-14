@@ -27,13 +27,26 @@ public sealed class CompanionSettings
     public bool SavePasscode { get; set; }
     public bool AutoConnect { get; set; }
     public string ProtectedPasscode { get; set; } = "";
+    public List<ServerProfile> ServerProfiles { get; set; } = [];
+    public string DefaultServerProfileId { get; set; } = "";
+    public string SelectedServerProfileId { get; set; } = "";
     public OfficeSettings Office { get; set; } = new();
     public List<OfficeSettings> OfficeVariants { get; set; } =
     [
         new() { NameSuffix = "variant 1" }, new() { NameSuffix = "variant 2" }, new() { NameSuffix = "variant 3" }
     ];
     public int SelectedOfficeProfile { get; set; }
-    public Dictionary<string, ApplicationSettings> Applications { get; set; } = [];
+}
+
+public sealed class ServerProfile
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "DeployR";
+    public string Server { get; set; } = "";
+    public string DashboardUrl { get; set; } = "";
+    public bool SavePasscode { get; set; }
+    public bool AutoConnect { get; set; }
+    public string ProtectedPasscode { get; set; } = "";
 }
 
 public sealed class ApplicationSettings

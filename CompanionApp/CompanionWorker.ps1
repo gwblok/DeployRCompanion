@@ -11,8 +11,8 @@
     are received through standard input and are not saved. Confirmed metadata edits
     change tags/status on explicitly selected items/versions without uploading
     content or regenerating boot images; partial updates are reported per target.
-    Office uploads use StifleR Dashboard credentials. Application uploads use the
-    connected DeployR session to create metadata and upload a locally generated WIM.
+    Office uploads use StifleR Dashboard credentials. Application uploads use
+    the DeployR session on the server or StifleR Dashboard credentials remotely.
     Failed uploads can leave server metadata.
 .PARAMETER Action
     Operation to perform.
@@ -24,7 +24,7 @@
     Passcode supplied in memory by session mode. Standalone operations read it
     from standard input when this parameter is omitted.
 .PARAMETER DashboardCredential
-    StifleR Dashboard Windows credential used for Office operations.
+    StifleR Dashboard Windows credential used for Office and remote application uploads.
 .EXAMPLE
     pwsh -NoProfile -File .\CompanionWorker.ps1 -Action Refresh -WorkDirectory C:\Temp\CompanionRun
 .NOTES
@@ -52,12 +52,13 @@
     2026-12-13 - Rebrand worker functions, protocol identifiers, scripts, and GitHub sources as Companion.
     2026-12-13 - Upload applications through the authenticated DeployR API using the connection passcode.
     2026-12-13 - Load existing application tags and replace item/version tag sets on upload.
+    2026-12-13 - Upload remote application content through the authenticated Dashboard API.
 #>
 
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'Connect', 'Inventory', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'Session')]
+    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'Connect', 'Inventory', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'Session')]
     [string]$Action,
 
     [Parameter(Mandatory)]
@@ -683,7 +684,7 @@ if ($Action -eq 'Session') {
         $errorMessage = $null
         $errorKind = $null
         try {
-            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'Connect', 'Inventory', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload')) { throw 'Invalid session operation.' }
+            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'Connect', 'Inventory', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload')) { throw 'Invalid session operation.' }
             if ($command.resetConnection) { $connection.Clear() }
             $dashboardCredential = $null
             if ($command.dashboardCredentials) {
@@ -1011,7 +1012,7 @@ try {
                 }
             }
         }
-        { $_ -in @('OfficeCheck', 'OfficeUpload') } {
+        { $_ -in @('OfficeCheck', 'OfficeUpload', 'DashboardApplicationUpload') } {
             $isOffice = $Action.StartsWith('Office')
             $dashboard = Get-DashboardBaseUrl ([string]$request.dashboardUrl)
             if ($null -eq $DashboardCredential) { throw 'Enter StifleR Dashboard credentials to continue.' }
@@ -1159,7 +1160,8 @@ try {
                 }
                 @{ id = $id; version = $version.versionNo; contentFolder = $folder } |
                     ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
-                Write-Activity "Office content uploaded and verified: $id version $($version.versionNo)."
+                $contentType = if ($isOffice) { 'Office' } else { 'Application' }
+                Write-Activity "$contentType content uploaded and verified: $id version $($version.versionNo)."
             }
         }
         { $_ -in @('Preflight', 'Import') } {

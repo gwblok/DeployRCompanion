@@ -85,6 +85,9 @@
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <ComboBox x:Name="ServerProfilePicker" PlaceholderText="DeployR server" MinWidth="160" MaxWidth="260"
+                                  DisplayMemberPath="Name" SelectionChanged="ServerProfile_Changed"
+                                  AutomationProperties.AutomationId="ServerProfilePicker" />
                         <Button x:Name="ConnectButton" Content="Connect" Click="Connect_Click" AutomationProperties.AutomationId="ConnectButton" />
                         <Button x:Name="DisconnectButton" Content="Disconnect" Click="Disconnect_Click" IsEnabled="False" Visibility="Collapsed" />
                         <Button x:Name="CancelButton" Content="Cancel operation" Click="Cancel_Click" IsEnabled="False" Visibility="Collapsed" />
@@ -166,7 +169,7 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center" Spacing="2">
                                 <TextBlock x:Name="CatalogCount" Text="Refresh the catalog to get started" />
-                                <TextBlock x:Name="SelectionText" Text="No steps selected" FontSize="12"
+                                <TextBlock x:Name="SelectionText" Text="No steps selected" FontSize="12" AutomationProperties.AutomationId="SelectionText"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                             <Button x:Name="ImportButton" Grid.Column="1" Content="Import selected" Style="{StaticResource AccentButtonStyle}"
@@ -504,9 +507,19 @@
                     <ScrollViewer x:Name="SettingsPane" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
                                   AutomationProperties.AutomationId="SettingsScroll">
                         <StackPanel x:Name="SettingsFields" Spacing="20" MaxWidth="760" HorizontalAlignment="Stretch">
-                            <TextBox x:Name="ServerBox" Header="DeployR server URL (HTTPS)" PlaceholderText="https://deployr.example.com:7281"
-                                     TextChanged="ConnectionSetting_Changed" AutomationProperties.AutomationId="ServerBox" />
-                            <TextBox x:Name="DashboardBox" Header="StifleR Dashboard URL for Office uploads (HTTPS)" PlaceholderText="https://stifler.example.com:9000/Dashboard" />
+                            <TextBox x:Name="ServerProfileNameBox" Header="Server profile name" AutomationProperties.AutomationId="ServerProfileNameBox" />
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Button Content="Add server" Click="AddServer_Click" AutomationProperties.AutomationId="AddServerButton" />
+                                <Button Content="Make default" Click="DefaultServer_Click" AutomationProperties.AutomationId="DefaultServerButton" />
+                                <Button Content="Remove server" Click="RemoveServer_Click" AutomationProperties.AutomationId="RemoveServerButton" />
+                            </StackPanel>
+                            <TextBlock x:Name="DefaultServerText" TextWrapping="Wrap" AutomationProperties.AutomationId="DefaultServerText" />
+                            <TextBox x:Name="ServerBox" Header="DeployR URL (example: https://deployr.example.com:7281)" PlaceholderText="https://deployr.example.com:7281"
+                                     TextChanged="ServerUrl_Changed" AutomationProperties.AutomationId="ServerBox" />
+                            <TextBox x:Name="DashboardBox" Header="StifleR Dashboard URL (example: https://deployr.example.com:9000/Dashboard)" PlaceholderText="https://deployr.example.com:9000/Dashboard"
+                                     AutomationProperties.AutomationId="DashboardBox" />
+                            <TextBlock Text="The Dashboard URL is suggested from the DeployR hostname using port 9000. Edit it if your Dashboard uses a different address or port."
+                                       TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                 <TextBox x:Name="DownloadBox" Header="Content download folder" AutomationProperties.AutomationId="DownloadBox" />
@@ -537,7 +550,7 @@
                                 </StackPanel>
                                 <CheckBox x:Name="AutoConnectBox" Content="Automatically connect to DeployR at startup"
                                           IsEnabled="False" AutomationProperties.AutomationId="AutoConnectBox" />
-                                <TextBlock Text="Requires a saved DeployR server URL and passcode. This option is off by default."
+                                <TextBlock Text="Each server has its own saved passcode and auto-connect preference. Startup uses your default profile. The detected local server uses its registry passcode without saving it."
                                            TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <PasswordBox x:Name="PasscodeBox" PasswordChanged="Passcode_Changed" AutomationProperties.AutomationId="PasscodeBox" />
                                 <TextBlock Text="Saved passcodes are Windows-encrypted for this user and computer. Leave blank for normal DeployR sign-in."
@@ -549,7 +562,7 @@
                                 <Button Content="Check client" Click="ClientInfo_Click" />
                                 <Button Content="Open data folder" Click="OpenData_Click" />
                             </StackPanel>
-                            <TextBlock Text="Settings are saved on normal close. Client extraction requires running this app as administrator; the server certificate must be trusted."
+                            <TextBlock Text="Settings and server-profile changes are kept only when you select Save settings. Closing discards unsaved changes. Office profiles save separately and automatically. Client extraction requires administrator rights; the server certificate must be trusted."
                                        TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                     </ScrollViewer>
@@ -584,6 +597,18 @@
                                     <HyperlinkButton Content="Get help in the 2Pint community on WinAdmins Discord"
                                                      NavigateUri="https://discord.gg/winadmins"
                                                      AutomationProperties.AutomationId="WinAdminsDiscordLink" />
+                                </StackPanel>
+                            </Border>
+                            <Border CornerRadius="12" Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="Application upload authentication" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="ApplicationUploadAuthText"
+                                               Text="Bypass local authentication applies to requests on the DeployR server, not remote systems. Remote application uploads use the StifleR Dashboard API and prompt for Dashboard credentials; a 403 means the upload request was not authorized."
+                                               TextWrapping="Wrap" />
+                                    <HyperlinkButton Content="Official 2Pint DeployR product documentation"
+                                                     NavigateUri="https://documentation.2pintsoftware.com/deployr"
+                                                     AutomationProperties.AutomationId="DeployRDocumentationLink" />
                                 </StackPanel>
                             </Border>
                             <Border CornerRadius="12" Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
@@ -629,7 +654,7 @@
                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                                 <StackPanel Spacing="8">
                                     <TextBlock Text="Your DeployR and StifleR servers" FontWeight="SemiBold" />
-                                    <TextBlock Text="The DeployR server URL is used for connection checks, client downloads, inventory, and content operations. The StifleR Dashboard URL is used for Office and application lookups and uploads. Allow the configured hostnames and ports in Settings; these are environment-specific and cannot be listed as fixed public URLs."
+                                    <TextBlock Text="The DeployR server URL is used for connection checks, client downloads, inventory, and content operations. Office uploads and remote application uploads use the StifleR Dashboard URL. Application uploads on the DeployR server use the DeployR API. Allow the configured hostnames and ports in Settings."
                                                TextWrapping="Wrap" />
                                 </StackPanel>
                             </Border>

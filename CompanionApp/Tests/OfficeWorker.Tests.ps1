@@ -22,6 +22,7 @@
     2026-12-13 - Run upload regressions against the renamed Companion worker.
     2026-12-13 - Verify passcode-only DeployR API application uploads and new versions.
     2026-12-13 - Verify current tags are replaced exactly and can be removed or cleared.
+    2026-12-13 - Verify remote Dashboard-authenticated application uploads.
 #>
 
 [CmdletBinding()]
@@ -199,6 +200,50 @@ try {
         throw 'A file larger than 2 GB did not reach its first correctly sized upload chunk.'
     }
     Write-Host 'PASS: dashboard Office creation, nested paths, large-file chunks, stale preflight, and upload failures'
+    $applicationId = 'a0b0c0d0-0000-0000-0000-000000000001'
+    $global:officeTest.application = $true
+    $global:officeTest.item = [pscustomobject]@{
+        id = $applicationId; name = '7-Zip'; contentItemType = 1; contentItemPurpose = 1
+        description = 'Application version: 1.2.2'; tags = @('keep')
+    }
+    $global:officeTest.versions = @{
+        1 = [pscustomobject]@{
+            versionNo = 1; contentSize = 100; description = 'Application version: 1.2.2'
+            status = 2; installationCommandLine = 'old-command'; tags = @('version-keep')
+        }
+    }
+    $global:officeTest.writes.Clear()
+    $global:officeTest.files.Clear()
+    $applicationFolder = Join-Path $root 'dashboard-application'
+    New-Item -ItemType Directory -Path $applicationFolder | Out-Null
+    'fixture' | Set-Content (Join-Path $applicationFolder 'installer.msi')
+    $dashboardApplicationRun = Join-Path $root 'dashboard-application-run'
+    New-Item -ItemType Directory -Path $dashboardApplicationRun | Out-Null
+    $dashboardApplicationRequest = @{
+        dashboardUrl = 'https://example.test/Dashboard'; name = '7-Zip'; existingId = $applicationId
+        contentFolder = $applicationFolder; installerFile = 'installer.msi'
+        installationCommand = 'msiexec.exe /i "installer.msi" /qn /norestart'; applicationVersion = '1.2.3'
+        architecture = 'x64'; itemTags = @('item-only'); versionTags = @('version-only'); createNewVersion = $true
+    }
+    $dashboardApplicationRequest | ConvertTo-Json | Set-Content (Join-Path $dashboardApplicationRun 'request.json')
+    $failed = $false
+    try { & $worker -Action DashboardApplicationUpload -WorkDirectory $dashboardApplicationRun -Session @{} }
+    catch { $failed = $_.Exception.Message -like '*Enter StifleR Dashboard credentials*' }
+    if (-not $failed -or $global:officeTest.writes.Count -ne 0) {
+        throw 'Remote application upload did not require Dashboard credentials before writing.'
+    }
+    & $worker -Action DashboardApplicationUpload -WorkDirectory $dashboardApplicationRun -Session @{} -DashboardCredential $credential
+    $dashboardApplicationResult = Get-Content (Join-Path $dashboardApplicationRun 'result.json') -Raw | ConvertFrom-Json
+    $uploadedApplicationVersion = $global:officeTest.versions[2]
+    if ($dashboardApplicationResult.version -ne 2 -or
+        'content/installer.msi' -notin $global:officeTest.files -or
+        $global:officeTest.item.description -ne 'Application version: 1.2.3' -or
+        'item-only' -notin $global:officeTest.item.tags -or
+        'version-only' -notin $uploadedApplicationVersion.tags -or
+        $uploadedApplicationVersion.installationCommandLine -ne $dashboardApplicationRequest.installationCommand) {
+        throw 'Remote Dashboard-authenticated application upload did not create and verify the requested version.'
+    }
+    Write-Host 'PASS: remote application upload requires Dashboard credentials and uploads through the authenticated Dashboard API'
     $module = Join-Path $root 'MockDeployR.psm1'
     @'
 function Connect-DeployR {
