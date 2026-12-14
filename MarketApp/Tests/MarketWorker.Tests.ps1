@@ -21,6 +21,9 @@
     2026-12-11 - Verify read-only server inventory and x64 boot-image reference resolution.
     2026-12-11 - Verify full content-item details include item tags and separate version tags.
     2026-12-11 - Test guarded metadata edits, tag modes, activation, stale selections, and partial permission failures.
+    2026-12-13 - Verify connected Office status, complete builds, missing metadata, duplicates, and read failures.
+    2026-12-13 - Verify Unix-second Office update timestamps and reject out-of-range values.
+    2026-12-13 - Verify multi-application status with two-part versions and missing items.
 #>
 
 [CmdletBinding()]
@@ -292,6 +295,71 @@ function Invoke-DeployRRestMethod {
     if ($inventory.items[0].details -notlike '*Content item tags: None*') { throw 'Untagged content items were not identified.' }
     $inventoryRequest.Remove('contentId')
     Remove-Item -LiteralPath "$env:MARKET_TEST_LOG.summary"
+    $officeRequest = @{ server = $request.server; modulePath = $module; name = 'Shared' }
+    $officeFixture = $taggedContent | ConvertTo-Json -Depth 10 | ConvertFrom-Json
+    $officeFixture | Add-Member -NotePropertyName lastModifiedDate -NotePropertyValue '2026-12-13T17:10:00Z'
+    $officeFixture.versions[0].description = 'Office build 16.0.20625.20206'
+    $officeFixture.versions += [pscustomobject]@{ versionNo = 3; contentSize = 0; description = 'Office build 16.0.20625.20299' }
+    $officeFixture | ConvertTo-Json -Depth 10 | Set-Content "$env:MARKET_TEST_LOG.existing"
+    'summary only' | Set-Content "$env:MARKET_TEST_LOG.summary"
+    $status = Invoke-FixtureOperation -Name 'office-status' -Action OfficeStatus -Request $officeRequest -Session $inventorySession
+    if ($status.id -ne $contentId -or $status.uploadedBuild -ne '16.0.20625.20206' -or
+        [DateTimeOffset]$status.lastModifiedDate -ne [DateTimeOffset]'2026-12-13T17:10:00Z') {
+        throw "Office status did not read full metadata and ignore incomplete uploads: $($status | ConvertTo-Json -Compress)"
+    }
+    $officeFixture.lastModifiedDate = 1797210152
+    $officeFixture | ConvertTo-Json -Depth 10 | Set-Content "$env:MARKET_TEST_LOG.existing"
+    $status = Invoke-FixtureOperation -Name 'office-status-unix-date' -Action OfficeStatus -Request $officeRequest -Session $inventorySession
+    if ([DateTimeOffset]$status.lastModifiedDate -ne [DateTimeOffset]'2026-12-14T01:02:32Z' -or
+        $status.uploadedBuild -ne '16.0.20625.20206') { throw 'DeployR Unix-second update date was not converted correctly.' }
+    $officeFixture.versions[0].description = '26.06'
+    $officeFixture | ConvertTo-Json -Depth 10 | Set-Content "$env:MARKET_TEST_LOG.existing"
+    $appStatus = Invoke-FixtureOperation -Name 'applications-status' -Action ApplicationStatus -Request @{
+        server = $request.server; modulePath = $module; names = @('Shared', 'Missing')
+    } -Session $inventorySession
+    if ($appStatus.items.Count -ne 2 -or $appStatus.items[0].uploadedBuild -ne '26.6.0.0' -or
+        $appStatus.items[1].id -or [DateTimeOffset]$appStatus.items[0].lastModifiedDate -ne [DateTimeOffset]'2026-12-14T01:02:32Z') {
+        throw 'Application status did not handle numeric versions, Unix timestamps, and missing items.'
+    }
+    $officeFixture.lastModifiedDate = [long]::MaxValue
+    $officeFixture | ConvertTo-Json -Depth 10 | Set-Content "$env:MARKET_TEST_LOG.existing"
+    $failed = $false
+    try { $null = Invoke-FixtureOperation -Name 'office-status-invalid-unix-date' -Action OfficeStatus -Request $officeRequest -Session $inventorySession }
+    catch {
+        if ($_.Exception.Message -notlike '*Valid values are between*') { throw }
+        $failed = $true
+    }
+    if (-not $failed) { throw 'An out-of-range Unix timestamp was accepted.' }
+    $officeRequest.name = 'Missing Office'
+    $status = Invoke-FixtureOperation -Name 'office-status-missing' -Action OfficeStatus -Request $officeRequest -Session $inventorySession
+    if ($status.id -or $status.uploadedBuild -or $status.lastModifiedDate) { throw 'Missing Office content returned stale metadata.' }
+    $officeRequest.name = 'Shared'
+    $officeFixture.versions = @()
+    $officeFixture.lastModifiedDate = ''
+    $officeFixture | ConvertTo-Json -Depth 10 | Set-Content "$env:MARKET_TEST_LOG.existing"
+    $status = Invoke-FixtureOperation -Name 'office-status-unknown' -Action OfficeStatus -Request $officeRequest -Session $inventorySession
+    if ($status.id -ne $contentId -or $status.uploadedBuild -or $status.lastModifiedDate) { throw 'Missing Office build/date metadata was not preserved.' }
+    Remove-Item -LiteralPath "$env:MARKET_TEST_LOG.summary"
+    ConvertTo-Json -InputObject @($officeFixture, $officeFixture) -Depth 10 | Set-Content "$env:MARKET_TEST_LOG.existing"
+    $failed = $false
+    try { $null = Invoke-FixtureOperation -Name 'office-status-duplicate' -Action OfficeStatus -Request $officeRequest -Session $inventorySession }
+    catch {
+        if ($_.Exception.Message -notlike '*More than one content item*') { throw }
+        $failed = $true
+    }
+    if (-not $failed) { throw 'Duplicate Office names were reported as a single match.' }
+    'read failure' | Set-Content "$env:MARKET_TEST_LOG.scan-error"
+    $failed = $false
+    try { $null = Invoke-FixtureOperation -Name 'office-status-failed' -Action OfficeStatus -Request $officeRequest -Session $inventorySession }
+    catch {
+        if ($_.Exception.Message -notlike '*Fixture inventory read failed*') { throw }
+        $failed = $true
+    }
+    if (-not $failed) { throw 'Failed Office lookup was reported as a missing item.' }
+    Remove-Item -LiteralPath "$env:MARKET_TEST_LOG.scan-error"
+    $taggedContent | ConvertTo-Json -Depth 10 | Set-Content "$env:MARKET_TEST_LOG.existing"
+    Assert-NoFixtureWrites -Since $beforeInventory
+    Write-Host 'PASS: connected Office status, full metadata, completed builds, missing items, duplicates, and explicit failures'
     $inventoryRequest.section = 'boot'
     $inventory = Invoke-FixtureOperation -Name 'inventory-boot' -Action Inventory -Request $inventoryRequest -Session $inventorySession
     if ($inventory.items.Count -ne 1 -or $inventory.items[0].references.Count -ne 5) { throw 'Boot inventory did not return one Windows x64 image and its five reference slots.' }

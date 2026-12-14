@@ -7,7 +7,9 @@
     Requires an interactive Windows desktop, PowerShell 7, and a published x64
     WinUI app. Tests actual native controls, conflict dialogs, theme persistence,
     saved-passcode compatibility, cancellation, and connection status. No real
-    DeployR server is contacted. Temporary settings and mock server data are removed.
+    DeployR server is contacted. Office status checks require internet access to
+    Microsoft's public release metadata; no Office payload is downloaded.
+    Temporary settings and mock server data are removed.
 .PARAMETER ExePath
     Path to the published DeployRMarket.exe.
 .EXAMPLE
@@ -21,6 +23,15 @@
     2026-12-11 - Verify selected content-item details show item and version tags.
     2026-12-11 - Verify boot-image content links select the referenced content item.
     2026-12-11 - Verify activation and confirmed bulk tag/status edits on explicitly selected rows.
+    2026-12-12 - Verify Office page navigation and working-folder settings.
+    2026-12-12 - Verify Office product, language, exclusion, and license controls.
+    2026-12-13 - Verify the Office dashboard sign-in prompt can be cancelled.
+    2026-12-13 - Verify Office selections persist and restore across app launches.
+    2026-12-13 - Verify the optional new-version setting defaults off and is restored.
+    2026-12-13 - Verify connected Office status and online builds, refresh, failures, and disconnect clearing.
+    2026-12-13 - Verify all four Office profiles, editable suffixes, independent selections, and restart persistence.
+    2026-12-13 - Verify the server's Unix-second Office update date displays in local time.
+    2026-12-13 - Verify application cards, online/server versions, batch selection, scoped tags, and cancelled upload sign-in.
 #>
 
 [CmdletBinding()]
@@ -95,7 +106,13 @@ function Invoke-DialogAction {
 function Set-Field {
     param($Window, [string]$Id, [string]$Value)
     Wait-Text $Window $Id '*'
-    (Find-Control $Window 'Id' $Id).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Value)
+    $control = Find-Control $Window 'Id' $Id
+    for ($i = 0; $i -lt 100 -and -not $control.Current.IsEnabled; $i++) { Start-Sleep -Milliseconds 100 }
+    if (-not $control.Current.IsEnabled) { throw "Field '$Id' did not become available." }
+    $scrollItem = $null
+    if ($control.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scrollItem)) { $scrollItem.ScrollIntoView() }
+    $control.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Value)
+    Wait-Text $Window $Id $Value
 }
 
 function Select-Navigation {
@@ -113,16 +130,42 @@ function Select-Navigation {
 
 function Toggle-Checkbox {
     param($Window, [string]$Id)
-    (Find-Control $Window 'Id' $Id).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    $control = Find-Control $Window 'Id' $Id
+    if ($null -eq $control -and $Id -like 'Office*') {
+        $parent = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent((Find-Control $Window 'Id' 'OfficeLanguage'))
+        while ($null -ne $parent) {
+            $scroll = $null
+            if ($parent.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern, [ref]$scroll) -and $scroll.Current.VerticallyScrollable) {
+                foreach ($percent in @(0, 25, 50, 75, 100)) {
+                    $scroll.SetScrollPercent(-1, $percent)
+                    Start-Sleep -Milliseconds 100
+                    $control = Find-Control $Window 'Id' $Id
+                    if ($null -ne $control) { break }
+                }
+                break
+            }
+            $parent = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent($parent)
+        }
+    }
+    if ($null -eq $control) { throw "Checkbox '$Id' was not found." }
+    for ($i = 0; $i -lt 100 -and -not $control.Current.IsEnabled; $i++) { Start-Sleep -Milliseconds 100 }
+    if (-not $control.Current.IsEnabled) { throw "Checkbox '$Id' did not become available." }
+    $control.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
 }
 
 function Select-ComboValue {
     param($Window, [string]$Id, [string]$Value)
     Wait-Text $Window $Id '*'
     $combo = Find-Control $Window 'Id' $Id
-    $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-    (Find-Control $Window 'Name' $Value).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
-    $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse()
+    for ($i = 0; $i -lt 100 -and -not $combo.Current.IsEnabled; $i++) { Start-Sleep -Milliseconds 100 }
+    if (-not $combo.Current.IsEnabled) { throw "Combo '$Id' did not become available." }
+    $scrollItem = $null
+    if ($combo.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scrollItem)) { $scrollItem.ScrollIntoView() }
+    try { $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() }
+    catch { throw "Could not expand '$Id': $($_.Exception.Message)" }
+    try { (Find-Control $Window 'Name' $Value).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() }
+    catch { throw "Could not select '$Value' in '$Id': $($_.Exception.Message)" }
+    if ($combo.Current.IsEnabled) { $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse() }
 }
 
 function Start-Window {
@@ -258,18 +301,129 @@ function Set-DeployRMetadata {
     ) } | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $data 'StepDefinitions.json')
     $settingsFile = Join-Path $data 'settings.json'
     @{
-        server = 'https://example.test:7281'; downloadPath = (Join-Path $root 'downloads')
+        server = 'https://example.test:7281'; dashboardUrl = 'https://example.test/Dashboard'; downloadPath = (Join-Path $root 'downloads')
         modulePath = $module; theme = 'Dark'; alwaysOverwrite = $false; savePasscode = $true
         protectedPasscode = ('fixture-ui-passcode' | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString)
     } | ConvertTo-Json | Set-Content $settingsFile
 
     $window = Start-Window
     Wait-Text $window 'VersionText' '*Client:*Module: 9.8.7*'
+    Select-Navigation $window 'Id' 'OfficeNav'
+    Wait-Text $window 'OfficeName' 'Microsoft Office 365'
+    Wait-Text $window 'OfficeServerStatus' 'Connect to DeployR*'
+    if ((Find-Control $window 'Id' 'OfficeStatusRefresh').Current.IsEnabled) { throw 'Office status refresh was enabled without a connection.' }
+    Wait-Text $window 'OfficeAdditionalLanguages' ''
+    foreach ($id in @('OfficeVisio', 'OfficeProject', 'OfficeLanguage', 'OfficeAccessRuntime', 'OfficeExcludeAccess')) {
+        if ($null -eq (Find-Control $window 'Id' $id)) { throw "Office control '$id' is missing." }
+    }
+    $accept = (Find-Control $window 'Id' 'OfficeAcceptEula').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+    if ($accept.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) { throw 'Office license acceptance did not default on.' }
+    if ($null -ne (Find-Control $window 'Id' 'OfficeExcludedApps')) { throw 'Office exclusions must use checkboxes.' }
+    if ((Find-Control $window 'Id' 'OfficeCreateNewVersion').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne
+        [Windows.Automation.ToggleState]::Off) { throw 'Office should overwrite version 1 by default.' }
+    Select-Navigation $window 'Id' 'StepsNav'
     foreach ($id in @('ServerStepsNav', 'ServerContentNav', 'ServerBootNav', 'ContentEditNav')) {
         if ((Find-Control $window 'Id' $id).Current.IsEnabled) { throw 'Server navigation was enabled before connecting.' }
     }
     Invoke-Control $window 'Id' 'ConnectButton'
     Wait-Text $window 'ConnectionText' 'Connected to https://example.test:7281*'
+    $originalContent = Get-Content (Join-Path $root 'server-content-item.json') -Raw
+    $originalVersions = Get-Content (Join-Path $root 'server-content-versions.json') -Raw
+    @{
+        id = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; name = 'Microsoft Office 365'
+        contentItemType = 'Folder'; contentItemPurpose = 'Application'; lastModifiedDate = 1797210152
+    } | ConvertTo-Json | Set-Content (Join-Path $root 'server-content-item.json')
+    @(
+        @{ versionNo = 1; contentSize = 1234; description = 'Office build 16.0.20625.20206' }
+        @{ versionNo = 2; contentSize = 0; description = 'Office build 16.0.20625.20299' }
+    ) | ConvertTo-Json | Set-Content (Join-Path $root 'server-content-versions.json')
+    Select-Navigation $window 'Id' 'OfficeNav'
+    $localUpdated = ([DateTimeOffset]'2026-12-14T01:02:32Z').ToLocalTime().ToString('g')
+    Wait-Text $window 'OfficeServerStatus' "*exists on https://example.test:7281.*Last updated: $localUpdated*Uploaded build: 16.0.20625.20206"
+    Wait-Text $window 'OfficeOnlineStatus' 'Available online build (Current): 16.0.*'
+    Select-ComboValue $window 'OfficeProfile' 'Variant 1'
+    Wait-Text $window 'OfficeName' 'Microsoft Office 365 variant 1'
+    Wait-Text $window 'OfficeServerStatus' "*'Microsoft Office 365 variant 1' does not exist*"
+    Wait-Text $window 'OfficeOnlineStatus' 'Available online build (Current): 16.0.*'
+    Select-ComboValue $window 'OfficeProfile' 'Default'
+    Wait-Text $window 'OfficeServerStatus' '*Uploaded build: 16.0.20625.20206'
+    Set-Field $window 'OfficeXmlPath' (Join-Path $root 'missing.xml')
+    Invoke-Control $window 'Id' 'OfficeStatusRefresh'
+    Wait-Text $window 'OfficeOnlineStatus' 'Online build unavailable:*'
+    Wait-Text $window 'OfficeServerStatus' '*Uploaded build: 16.0.20625.20206'
+    Set-Field $window 'OfficeXmlPath' ''
+    $originalContent | Set-Content (Join-Path $root 'server-content-item.json')
+    $originalVersions | Set-Content (Join-Path $root 'server-content-versions.json')
+    Invoke-Control $window 'Id' 'OfficeBuildButton'
+    Invoke-DialogAction $window 'StifleR Dashboard sign-in' 'Cancel'
+    if (Test-Path (Join-Path $root 'writes.log')) { throw 'Cancelling Office sign-in made a server write.' }
+    @{
+        id = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; name = 'Firefox'
+        contentItemType = 'Folder'; contentItemPurpose = 'Application'; lastModifiedDate = 1797210152
+    } | ConvertTo-Json | Set-Content (Join-Path $root 'server-content-item.json')
+    @(@{ versionNo = 1; contentSize = 1234; description = 'Application version: 1.0' }) |
+        ConvertTo-Json -AsArray | Set-Content (Join-Path $root 'server-content-versions.json')
+    Select-Navigation $window 'Id' 'ApplicationsNav'
+    Wait-Text $window 'ApplicationOnline_firefox' 'Online: [0-9]*'
+    for ($i = 0; $i -lt 300 -and -not (Find-Control $window 'Id' 'ApplicationsRefresh').Current.IsEnabled; $i++) {
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not (Find-Control $window 'Id' 'ApplicationsRefresh').Current.IsEnabled) { throw 'Application version refresh did not finish.' }
+    Wait-Text $window 'ApplicationServer_firefox' "DeployR: 1.0.0.0 | Last updated: $localUpdated"
+    Wait-Text $window 'ApplicationState_firefox' 'Update available'
+    Wait-Text $window 'ApplicationState_thunderbird' 'Not created'
+    Toggle-Checkbox $window 'ApplicationSelect_firefox'
+    Toggle-Checkbox $window 'ApplicationSelect_thunderbird'
+    (Find-Control $window 'Id' 'Application_firefox').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Set-Field $window 'ApplicationItemTags_firefox' 'Application item'
+    Set-Field $window 'ApplicationVersionTags_firefox' 'Application version'
+    Toggle-Checkbox $window 'ApplicationNewVersion_firefox'
+    Invoke-Control $window 'Id' 'ApplicationBuild_firefox'
+    Invoke-DialogAction $window 'StifleR Dashboard sign-in' 'Cancel'
+    Invoke-Control $window 'Id' 'ApplicationsBuild'
+    Invoke-DialogAction $window 'StifleR Dashboard sign-in' 'Cancel'
+    $savedApplication = (Get-Content $settingsFile -Raw | ConvertFrom-Json).applications
+    if ($savedApplication.firefox.itemTags -ne 'Application item' -or $savedApplication.firefox.versionTags -ne 'Application version' -or
+        -not $savedApplication.firefox.selected -or -not $savedApplication.thunderbird.selected -or -not $savedApplication.firefox.createNewVersion) {
+        throw 'Application tags, selected cards, and version policy were not saved.'
+    }
+    if (Test-Path (Join-Path $root 'writes.log')) { throw 'Cancelled application sign-in wrote to the server.' }
+    $originalContent | Set-Content (Join-Path $root 'server-content-item.json')
+    $originalVersions | Set-Content (Join-Path $root 'server-content-versions.json')
+    Select-Navigation $window 'Id' 'OfficeNav'
+    Wait-Text $window 'OfficeOnlineStatus' 'Available online build (Current): 16.0.*'
+    Select-ComboValue $window 'OfficeProduct' 'Microsoft 365 Apps for business'
+    Select-ComboValue $window 'OfficeVisio' 'Visio Plan 2'
+    Select-ComboValue $window 'OfficeProject' 'Project Online Desktop Client'
+    Select-ComboValue $window 'OfficeArchitecture' '32-bit'
+    Select-ComboValue $window 'OfficeChannel' 'Monthly Enterprise Channel'
+    Select-ComboValue $window 'OfficeLanguage' 'French - fr-FR'
+    Toggle-Checkbox $window 'OfficeAccessRuntime'
+    Toggle-Checkbox $window 'OfficeExcludeAccess'
+    Toggle-Checkbox $window 'OfficeRemoveMsi'
+    Toggle-Checkbox $window 'OfficeShowUi'
+    Toggle-Checkbox $window 'OfficeAcceptEula'
+    Toggle-Checkbox $window 'OfficeCreateNewVersion'
+    Set-Field $window 'OfficeAdditionalLanguages' 'de-DE, en-US'
+    Set-Field $window 'OfficeCompany' 'Example Company'
+    Set-Field $window 'OfficeItemTags' 'Office item'
+    Set-Field $window 'OfficeVersionTags' 'Office version'
+    Set-Field $window 'OfficeXmlPath' 'C:\Office\config.xml'
+    for ($i = 0; $i -lt 100; $i++) {
+        $saved = Get-Content -LiteralPath $settingsFile -Raw | ConvertFrom-Json
+        if ($saved.office.xmlPath -eq 'C:\Office\config.xml' -and $saved.office.createNewVersion) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($saved.office.name -ne 'Microsoft Office 365' -or $saved.office.xmlPath -ne 'C:\Office\config.xml' -or
+        $saved.office.product -ne 'O365BusinessRetail' -or $saved.office.visio -ne 'VisioProRetail' -or
+        $saved.office.project -ne 'ProjectProRetail' -or -not $saved.office.accessRuntime -or
+        $saved.office.architecture -ne '32' -or $saved.office.channel -ne 'MonthlyEnterprise' -or
+        $saved.office.language -ne 'fr-FR' -or $saved.office.additionalLanguages -ne 'de-DE, en-US' -or
+        ($saved.office.excludedApps -join ',') -ne 'Access' -or $saved.office.company -ne 'Example Company' -or
+        -not $saved.office.removeMsi -or $saved.office.showUi -or $saved.office.acceptEula -or -not $saved.office.createNewVersion -or
+        $saved.office.itemTags -ne 'Office item' -or $saved.office.versionTags -ne 'Office version') {
+        throw "Office selections were not saved immediately: $($saved.office | ConvertTo-Json -Compress)"
+    }
     Select-Navigation $window 'Id' 'ServerStepsNav'
     Wait-Text $window 'ServerCount' '1 of 1 server item(s)'
     Set-Field $window 'ServerSearchBox' 'no matching server step'
@@ -360,6 +514,7 @@ function Set-DeployRMetadata {
     if ((Get-Content (Join-Path $root 'writes.log') | Select-Object -Last 1) -ne "update:$definitionId") { throw 'Native overwrite did not update directly.' }
 
     Select-Navigation $window 'Name' 'Settings'
+    Set-Field $window 'OfficePathBox' (Join-Path $root 'office-work')
     Toggle-Checkbox $window 'OverwriteBox'
     Toggle-Checkbox $window 'SavePasscodeBox'
     $theme = Find-Control $window 'Id' 'ThemeBox'
@@ -386,7 +541,8 @@ function Set-DeployRMetadata {
         $saved = Get-Content $settingsFile -Raw | ConvertFrom-Json
         if ($saved.theme -eq 'Light' -and $saved.alwaysOverwrite -eq $true -and $saved.savePasscode -eq $false) { break }
     }
-    if ($saved.protectedPasscode -or $saved.theme -ne 'Light' -or $saved.alwaysOverwrite -ne $true) { throw 'Native settings changes were not persisted.' }
+    if ($saved.protectedPasscode -or $saved.theme -ne 'Light' -or $saved.alwaysOverwrite -ne $true -or
+        $saved.officePath -ne (Join-Path $root 'office-work')) { throw 'Native settings changes were not persisted.' }
     Select-Navigation $window 'Id' 'StepsNav'
     @{ id = 'c0bfca9c-b7ca-440e-ad83-c9959455d94a'; name = $step.name } | ConvertTo-Json | Set-Content (Join-Path $root 'server-steps.json')
     Start-Import $window
@@ -410,11 +566,92 @@ function Set-DeployRMetadata {
         if ((Find-Control $window 'Id' $id).Current.IsEnabled) { throw 'Server navigation remained enabled after disconnecting.' }
     }
     if ($null -ne (Find-Control $window 'Name' 'WinPE Driver Pack  |  v1')) { throw 'Server references remained visible after disconnecting.' }
+    Select-Navigation $window 'Id' 'OfficeNav'
+    Wait-Text $window 'OfficeServerStatus' 'Connect to DeployR*'
+    Select-ComboValue $window 'OfficeProfile' 'Variant 1'
+    Wait-Text $window 'OfficeName' 'Microsoft Office 365 variant 1'
+    Wait-Text $window 'OfficeXmlPath' ''
+    Set-Field $window 'OfficeNameSuffix' 'Finance'
+    Wait-Text $window 'OfficeName' 'Microsoft Office 365 Finance'
+    Select-ComboValue $window 'OfficeArchitecture' '32-bit'
+    Select-ComboValue $window 'OfficeLanguage' 'French - fr-FR'
+    Select-ComboValue $window 'OfficeProfile' 'Variant 2'
+    Wait-Text $window 'OfficeName' 'Microsoft Office 365 variant 2'
+    Set-Field $window 'OfficeNameSuffix' 'Finance'
+    Invoke-Control $window 'Id' 'OfficeBuildButton'
+    Wait-Text $window 'ActivityBox' '*Choose different name suffixes so all four Office applications have unique names.*'
+    Set-Field $window 'OfficeNameSuffix' ''
+    Wait-Text $window 'OfficeName' 'Microsoft Office 365 variant 2'
+    Set-Field $window 'OfficeXmlPath' 'C:\Office\variant2.xml'
+    Toggle-Checkbox $window 'OfficeCreateNewVersion'
+    Select-ComboValue $window 'OfficeProfile' 'Variant 3'
+    Wait-Text $window 'OfficeName' 'Microsoft Office 365 variant 3'
+    Wait-Text $window 'OfficeXmlPath' ''
+    Set-Field $window 'OfficeCompany' 'Variant Three'
+    Select-ComboValue $window 'OfficeProfile' 'Variant 1'
+    Wait-Text $window 'OfficeName' 'Microsoft Office 365 Finance'
+    $languageControl = Find-Control $window 'Id' 'OfficeLanguage'
+    $scroll = $null
+    $parent = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent((Find-Control $window 'Id' 'OfficeProfile'))
+    while ($null -eq $languageControl -and $null -ne $parent) {
+        $scroll = $null
+        if ($parent.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern, [ref]$scroll) -and $scroll.Current.VerticallyScrollable) {
+            foreach ($percent in @(25, 50, 75, 100)) {
+                $scroll.SetScrollPercent(-1, $percent)
+                Start-Sleep -Milliseconds 100
+                $languageControl = Find-Control $window 'Id' 'OfficeLanguage'
+                if ($null -ne $languageControl) { break }
+            }
+            break
+        }
+        $parent = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent($parent)
+    }
+    if ($null -eq $languageControl) { throw 'Variant 1 language control was not accessible.' }
+    $selectedLanguage = $languageControl.GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
+    if ($selectedLanguage[0].Current.Name -ne 'French - fr-FR') { throw 'Variant 1 did not keep its own language.' }
+    if ($null -ne $scroll) { $scroll.SetScrollPercent(-1, 0) }
+    Select-ComboValue $window 'OfficeProfile' 'Variant 2'
+    Wait-Text $window 'OfficeXmlPath' 'C:\Office\variant2.xml'
+    Select-ComboValue $window 'OfficeProfile' 'Default'
+    Wait-Text $window 'OfficeXmlPath' 'C:\Office\config.xml'
+    Wait-Text $window 'OfficeCompany' 'Example Company'
+    Wait-Text $window 'OfficeItemTags' 'Office item'
+    Wait-Text $window 'OfficeVersionTags' 'Office version'
+    Select-ComboValue $window 'OfficeProfile' 'Variant 3'
+    Wait-Text $window 'OfficeCompany' 'Variant Three'
     Close-Window $window
 
     $window = Start-Window
     Wait-Text $window 'VersionText' '*Module: 9.8.7*'
+    Select-Navigation $window 'Id' 'OfficeNav'
+    Wait-Text $window 'OfficeName' 'Microsoft Office 365 variant 3'
+    Wait-Text $window 'OfficeCompany' 'Variant Three'
+    Select-ComboValue $window 'OfficeProfile' 'Variant 1'
+    Wait-Text $window 'OfficeName' 'Microsoft Office 365 Finance'
+    Select-ComboValue $window 'OfficeProfile' 'Variant 2'
+    Wait-Text $window 'OfficeXmlPath' 'C:\Office\variant2.xml'
+    Select-ComboValue $window 'OfficeProfile' 'Default'
+    Wait-Text $window 'OfficeName' 'Microsoft Office 365'
+    Wait-Text $window 'OfficeXmlPath' 'C:\Office\config.xml'
+    Wait-Text $window 'OfficeAdditionalLanguages' 'de-DE, en-US'
+    Wait-Text $window 'OfficeCompany' 'Example Company'
+    foreach ($pair in @(
+        @('OfficeProduct', 'Microsoft 365 Apps for business'), @('OfficeVisio', 'Visio Plan 2'),
+        @('OfficeProject', 'Project Online Desktop Client'), @('OfficeArchitecture', '32-bit'),
+        @('OfficeChannel', 'Monthly Enterprise Channel'), @('OfficeLanguage', 'French - fr-FR')
+    )) {
+        $selection = (Find-Control $window 'Id' $pair[0]).GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
+        if ($selection.Count -ne 1 -or $selection[0].Current.Name -ne $pair[1]) { throw "Office selection $($pair[0]) was not restored." }
+    }
+    foreach ($pair in @(
+        @('OfficeAccessRuntime', 'On'), @('OfficeExcludeAccess', 'On'), @('OfficeRemoveMsi', 'On'),
+        @('OfficeShowUi', 'Off'), @('OfficeAcceptEula', 'Off'), @('OfficeCreateNewVersion', 'On')
+    )) {
+        $state = (Find-Control $window 'Id' $pair[0]).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+        if ($state.ToString() -ne $pair[1]) { throw "Office checkbox $($pair[0]) was not restored." }
+    }
     Select-Navigation $window 'Name' 'Settings'
+    Wait-Text $window 'OfficePathBox' (Join-Path $root 'office-work')
     $theme = Find-Control $window 'Id' 'ThemeBox'
     $selected = $theme.GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
     if ($selected.Count -ne 1 -or $selected[0].Current.Name -ne 'Light') { throw 'The native theme did not survive a new process.' }
@@ -445,9 +682,19 @@ function Set-DeployRMetadata {
     Write-Host 'PASS: connection-gated server navigation, server search, boot references, and clearing server views on disconnect'
     Write-Host 'PASS: item/version tags, disabled unassigned references, and boot-reference navigation to selected content'
     Write-Host 'PASS: cancelled/confirmed version activation and bulk item/version tag/status edits preserve unselected versions'
+    Write-Host 'PASS: Office selections save immediately and restore across app launches'
+    Write-Host 'PASS: application cards, online/server versions, multi-selection, scoped tags, and cancelled individual/batch sign-in'
 }
 catch {
     Write-Host "FAIL: $($_.Exception.Message)"
+    Write-Host $_.ScriptStackTrace
+    if ($null -ne $process -and $process.HasExited) { Write-Host "Native app exit code: $($process.ExitCode)" }
+    if ($null -ne $window -and $null -ne $process -and -not $process.HasExited) {
+        Write-Host 'Visible application automation controls:'
+        $window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+            Where-Object { $_.Current.AutomationId -like 'Application*' -or $_.Current.Name -like '*Firefox*' } |
+            ForEach-Object { Write-Host "$($_.Current.AutomationId): $($_.Current.Name) [$($_.Current.ControlType.ProgrammaticName)]" }
+    }
     throw
 }
 finally {

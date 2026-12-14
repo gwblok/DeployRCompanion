@@ -29,8 +29,11 @@
                 <NavigationViewItem Content="Step definitions" Tag="steps" AutomationProperties.AutomationId="StepsNav">
                     <NavigationViewItem.Icon><SymbolIcon Symbol="Library" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="Applications" Tag="applications">
+                <NavigationViewItem Content="Applications" Tag="applications" AutomationProperties.AutomationId="ApplicationsNav">
                     <NavigationViewItem.Icon><SymbolIcon Symbol="AllApps" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Office" Tag="office" AutomationProperties.AutomationId="OfficeNav">
+                    <NavigationViewItem.Icon><SymbolIcon Symbol="Document" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="Scripts" Tag="scripts">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE943;" /></NavigationViewItem.Icon>
@@ -282,15 +285,232 @@
                                     Style="{StaticResource AccentButtonStyle}" IsEnabled="False" AutomationProperties.AutomationId="ContentEditApply" />
                         </Grid>
                     </Grid>
+                    <Grid x:Name="ApplicationsPane" Visibility="Collapsed" RowSpacing="12">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="ApplicationsRefresh" Content="Refresh versions" Click="ApplicationsRefresh_Click"
+                                    AutomationProperties.AutomationId="ApplicationsRefresh" />
+                            <Button x:Name="ApplicationsBuild" Content="Review selected applications" Click="ApplicationsBuild_Click"
+                                    IsEnabled="False" AutomationProperties.AutomationId="ApplicationsBuild" />
+                        </StackPanel>
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="ApplicationCards" Spacing="12" />
+                        </ScrollViewer>
+                    </Grid>
+                    <ScrollViewer x:Name="OfficePane" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                        <StackPanel Spacing="16" MaxWidth="760" HorizontalAlignment="Stretch">
+                            <TextBlock Text="Build an offline Office application" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                            <TextBlock Text="Configure common settings below, or import an XML exported from the Office Customization Tool. The imported XML takes precedence."
+                                       TextWrapping="Wrap" />
+                            <ComboBox x:Name="OfficeProfile" Header="Office Apps" SelectedIndex="0" SelectionChanged="OfficeProfile_Changed"
+                                      AutomationProperties.AutomationId="OfficeProfile">
+                                <ComboBoxItem Content="Default" />
+                                <ComboBoxItem Content="Variant 1" />
+                                <ComboBoxItem Content="Variant 2" />
+                                <ComboBoxItem Content="Variant 3" />
+                            </ComboBox>
+                            <TextBox x:Name="OfficeNameSuffix" Header="Variant name suffix" Visibility="Collapsed"
+                                     AutomationProperties.AutomationId="OfficeNameSuffix" />
+                            <TextBox x:Name="OfficeName" Header="DeployR application name" Text="Microsoft Office 365" IsReadOnly="True" AutomationProperties.AutomationId="OfficeName" />
+                            <Border Padding="12" CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="Office build status" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="OfficeServerStatus" Text="Connect to DeployR to check the content item."
+                                               TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="OfficeServerStatus" />
+                                    <TextBlock x:Name="OfficeOnlineStatus" Text="Connect to DeployR to check the available online build."
+                                               TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="OfficeOnlineStatus" />
+                                    <Button x:Name="OfficeStatusRefresh" Content="Refresh status" Click="OfficeStatusRefresh_Click"
+                                            IsEnabled="False" AutomationProperties.AutomationId="OfficeStatusRefresh" />
+                                </StackPanel>
+                            </Border>
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <TextBox x:Name="OfficeXmlPath" Header="Optional configuration XML path" PlaceholderText="Leave blank to use the settings below" AutomationProperties.AutomationId="OfficeXmlPath" />
+                                <Button Grid.Column="1" Content="Browse..." VerticalAlignment="Bottom" Click="BrowseOfficeXml_Click" />
+                            </Grid>
+                            <ComboBox x:Name="OfficeProduct" Header="Product" SelectedIndex="0" AutomationProperties.AutomationId="OfficeProduct">
+                                <ComboBoxItem Content="Microsoft 365 Apps for enterprise" Tag="O365ProPlusRetail" />
+                                <ComboBoxItem Content="Microsoft 365 Apps for enterprise (no Teams)" Tag="O365ProPlusEEANoTeamsRetail" />
+                                <ComboBoxItem Content="Microsoft 365 Apps for business" Tag="O365BusinessRetail" />
+                                <ComboBoxItem Content="Microsoft 365 Apps for business (no Teams)" Tag="O365BusinessEEANoTeamsRetail" />
+                            </ComboBox>
+                            <ComboBox x:Name="OfficeVisio" Header="Visio" SelectedIndex="0" AutomationProperties.AutomationId="OfficeVisio">
+                                <ComboBoxItem Content="None" Tag="" />
+                                <ComboBoxItem Content="Visio Plan 2" Tag="VisioProRetail" />
+                                <ComboBoxItem Content="Visio LTSC Professional 2024 (volume)" Tag="VisioPro2024Volume" />
+                                <ComboBoxItem Content="Visio LTSC Standard 2024 (volume)" Tag="VisioStd2024Volume" />
+                                <ComboBoxItem Content="Visio LTSC Professional 2021 (volume)" Tag="VisioPro2021Volume" />
+                                <ComboBoxItem Content="Visio Standard 2021 (volume)" Tag="VisioStd2021Volume" />
+                            </ComboBox>
+                            <ComboBox x:Name="OfficeProject" Header="Project" SelectedIndex="0" AutomationProperties.AutomationId="OfficeProject">
+                                <ComboBoxItem Content="None" Tag="" />
+                                <ComboBoxItem Content="Project Online Desktop Client" Tag="ProjectProRetail" />
+                                <ComboBoxItem Content="Project Professional 2024 (volume)" Tag="ProjectPro2024Volume" />
+                                <ComboBoxItem Content="Project Standard 2024 (volume)" Tag="ProjectStd2024Volume" />
+                                <ComboBoxItem Content="Project Professional 2021 (volume)" Tag="ProjectPro2021Volume" />
+                                <ComboBoxItem Content="Project Standard 2021 (volume)" Tag="ProjectStd2021Volume" />
+                            </ComboBox>
+                            <CheckBox x:Name="OfficeAccessRuntime" Content="Add Microsoft 365 Access Runtime" AutomationProperties.AutomationId="OfficeAccessRuntime" />
+                            <ComboBox x:Name="OfficeArchitecture" Header="Architecture" SelectedIndex="0" AutomationProperties.AutomationId="OfficeArchitecture">
+                                <ComboBoxItem Content="64-bit" Tag="64" /><ComboBoxItem Content="32-bit" Tag="32" />
+                            </ComboBox>
+                            <ComboBox x:Name="OfficeChannel" Header="Update channel" SelectedIndex="0" AutomationProperties.AutomationId="OfficeChannel">
+                                <ComboBoxItem Content="Current Channel" Tag="Current" />
+                                <ComboBoxItem Content="Monthly Enterprise Channel" Tag="MonthlyEnterprise" />
+                                <ComboBoxItem Content="Semi-Annual Enterprise Channel" Tag="SemiAnnual" />
+                                <ComboBoxItem Content="Semi-Annual Enterprise Channel (Preview)" Tag="SemiAnnualPreview" />
+                            </ComboBox>
+                            <ComboBox x:Name="OfficeLanguage" Header="Primary language" SelectedIndex="0" AutomationProperties.AutomationId="OfficeLanguage">
+                                <ComboBoxItem Content="English (United States) - en-US" Tag="en-US" />
+                                <ComboBoxItem Content="Afrikaans - af-ZA" Tag="af-ZA" />
+                                <ComboBoxItem Content="Albanian - sq-AL" Tag="sq-AL" />
+                                <ComboBoxItem Content="Arabic - ar-SA" Tag="ar-SA" />
+                                <ComboBoxItem Content="Armenian - hy-AM" Tag="hy-AM" />
+                                <ComboBoxItem Content="Assamese - as-IN" Tag="as-IN" />
+                                <ComboBoxItem Content="Azerbaijani (Latin) - az-Latn-AZ" Tag="az-Latn-AZ" />
+                                <ComboBoxItem Content="Bangla (Bangladesh) - bn-BD" Tag="bn-BD" />
+                                <ComboBoxItem Content="Bangla (India) - bn-IN" Tag="bn-IN" />
+                                <ComboBoxItem Content="Basque - eu-ES" Tag="eu-ES" />
+                                <ComboBoxItem Content="Bosnian (Latin) - bs-Latn-BA" Tag="bs-Latn-BA" />
+                                <ComboBoxItem Content="Bulgarian - bg-BG" Tag="bg-BG" />
+                                <ComboBoxItem Content="Catalan - ca-ES" Tag="ca-ES" />
+                                <ComboBoxItem Content="Catalan (Valencia) - ca-ES-valencia" Tag="ca-ES-valencia" />
+                                <ComboBoxItem Content="Chinese (Simplified) - zh-CN" Tag="zh-CN" />
+                                <ComboBoxItem Content="Chinese (Traditional) - zh-TW" Tag="zh-TW" />
+                                <ComboBoxItem Content="Croatian - hr-HR" Tag="hr-HR" />
+                                <ComboBoxItem Content="Czech - cs-CZ" Tag="cs-CZ" />
+                                <ComboBoxItem Content="Danish - da-DK" Tag="da-DK" />
+                                <ComboBoxItem Content="Dutch - nl-NL" Tag="nl-NL" />
+                                <ComboBoxItem Content="English (United Kingdom) - en-GB" Tag="en-GB" />
+                                <ComboBoxItem Content="Estonian - et-EE" Tag="et-EE" />
+                                <ComboBoxItem Content="Finnish - fi-FI" Tag="fi-FI" />
+                                <ComboBoxItem Content="French - fr-FR" Tag="fr-FR" />
+                                <ComboBoxItem Content="French (Canada) - fr-CA" Tag="fr-CA" />
+                                <ComboBoxItem Content="Galician - gl-ES" Tag="gl-ES" />
+                                <ComboBoxItem Content="Georgian - ka-GE" Tag="ka-GE" />
+                                <ComboBoxItem Content="German - de-DE" Tag="de-DE" />
+                                <ComboBoxItem Content="Greek - el-GR" Tag="el-GR" />
+                                <ComboBoxItem Content="Gujarati - gu-IN" Tag="gu-IN" />
+                                <ComboBoxItem Content="Hausa - ha-Latn-NG" Tag="ha-Latn-NG" />
+                                <ComboBoxItem Content="Hebrew - he-IL" Tag="he-IL" />
+                                <ComboBoxItem Content="Hindi - hi-IN" Tag="hi-IN" />
+                                <ComboBoxItem Content="Hungarian - hu-HU" Tag="hu-HU" />
+                                <ComboBoxItem Content="Icelandic - is-IS" Tag="is-IS" />
+                                <ComboBoxItem Content="Igbo - ig-NG" Tag="ig-NG" />
+                                <ComboBoxItem Content="Indonesian - id-ID" Tag="id-ID" />
+                                <ComboBoxItem Content="Irish - ga-IE" Tag="ga-IE" />
+                                <ComboBoxItem Content="isiXhosa - xh-ZA" Tag="xh-ZA" />
+                                <ComboBoxItem Content="isiZulu - zu-ZA" Tag="zu-ZA" />
+                                <ComboBoxItem Content="Italian - it-IT" Tag="it-IT" />
+                                <ComboBoxItem Content="Japanese - ja-JP" Tag="ja-JP" />
+                                <ComboBoxItem Content="Kannada - kn-IN" Tag="kn-IN" />
+                                <ComboBoxItem Content="Kazakh - kk-KZ" Tag="kk-KZ" />
+                                <ComboBoxItem Content="Kinyarwanda - rw-RW" Tag="rw-RW" />
+                                <ComboBoxItem Content="Kiswahili - sw-KE" Tag="sw-KE" />
+                                <ComboBoxItem Content="Konkani - kok-IN" Tag="kok-IN" />
+                                <ComboBoxItem Content="Korean - ko-KR" Tag="ko-KR" />
+                                <ComboBoxItem Content="Kyrgyz - ky-KG" Tag="ky-KG" />
+                                <ComboBoxItem Content="Latvian - lv-LV" Tag="lv-LV" />
+                                <ComboBoxItem Content="Lithuanian - lt-LT" Tag="lt-LT" />
+                                <ComboBoxItem Content="Luxembourgish - lb-LU" Tag="lb-LU" />
+                                <ComboBoxItem Content="Macedonian - mk-MK" Tag="mk-MK" />
+                                <ComboBoxItem Content="Malay - ms-MY" Tag="ms-MY" />
+                                <ComboBoxItem Content="Malayalam - ml-IN" Tag="ml-IN" />
+                                <ComboBoxItem Content="Maltese - mt-MT" Tag="mt-MT" />
+                                <ComboBoxItem Content="Maori - mi-NZ" Tag="mi-NZ" />
+                                <ComboBoxItem Content="Marathi - mr-IN" Tag="mr-IN" />
+                                <ComboBoxItem Content="Nepali - ne-NP" Tag="ne-NP" />
+                                <ComboBoxItem Content="Norwegian Bokmål - nb-NO" Tag="nb-NO" />
+                                <ComboBoxItem Content="Norwegian Nynorsk - nn-NO" Tag="nn-NO" />
+                                <ComboBoxItem Content="Odia - or-IN" Tag="or-IN" />
+                                <ComboBoxItem Content="Pashto - ps-AF" Tag="ps-AF" />
+                                <ComboBoxItem Content="Persian - fa-IR" Tag="fa-IR" />
+                                <ComboBoxItem Content="Polish - pl-PL" Tag="pl-PL" />
+                                <ComboBoxItem Content="Portuguese (Portugal) - pt-PT" Tag="pt-PT" />
+                                <ComboBoxItem Content="Portuguese (Brazil) - pt-BR" Tag="pt-BR" />
+                                <ComboBoxItem Content="Punjabi - pa-IN" Tag="pa-IN" />
+                                <ComboBoxItem Content="Romanian - ro-RO" Tag="ro-RO" />
+                                <ComboBoxItem Content="Romansh - rm-CH" Tag="rm-CH" />
+                                <ComboBoxItem Content="Russian - ru-RU" Tag="ru-RU" />
+                                <ComboBoxItem Content="Scottish Gaelic - gd-GB" Tag="gd-GB" />
+                                <ComboBoxItem Content="Serbian (Cyrillic, Serbia) - sr-Cyrl-RS" Tag="sr-Cyrl-RS" />
+                                <ComboBoxItem Content="Serbian (Latin, Serbia) - sr-Latn-RS" Tag="sr-Latn-RS" />
+                                <ComboBoxItem Content="Serbian (Cyrillic, Bosnia) - sr-Cyrl-BA" Tag="sr-Cyrl-BA" />
+                                <ComboBoxItem Content="Sesotho sa Leboa - nso-ZA" Tag="nso-ZA" />
+                                <ComboBoxItem Content="Setswana - tn-ZA" Tag="tn-ZA" />
+                                <ComboBoxItem Content="Sinhala - si-LK" Tag="si-LK" />
+                                <ComboBoxItem Content="Slovak - sk-SK" Tag="sk-SK" />
+                                <ComboBoxItem Content="Slovenian - sl-SI" Tag="sl-SI" />
+                                <ComboBoxItem Content="Spanish - es-ES" Tag="es-ES" />
+                                <ComboBoxItem Content="Spanish (Mexico) - es-MX" Tag="es-MX" />
+                                <ComboBoxItem Content="Swedish - sv-SE" Tag="sv-SE" />
+                                <ComboBoxItem Content="Tamil - ta-IN" Tag="ta-IN" />
+                                <ComboBoxItem Content="Tatar - tt-RU" Tag="tt-RU" />
+                                <ComboBoxItem Content="Telugu - te-IN" Tag="te-IN" />
+                                <ComboBoxItem Content="Thai - th-TH" Tag="th-TH" />
+                                <ComboBoxItem Content="Turkish - tr-TR" Tag="tr-TR" />
+                                <ComboBoxItem Content="Ukrainian - uk-UA" Tag="uk-UA" />
+                                <ComboBoxItem Content="Urdu - ur-PK" Tag="ur-PK" />
+                                <ComboBoxItem Content="Uzbek (Latin) - uz-Latn-UZ" Tag="uz-Latn-UZ" />
+                                <ComboBoxItem Content="Vietnamese - vi-VN" Tag="vi-VN" />
+                                <ComboBoxItem Content="Welsh - cy-GB" Tag="cy-GB" />
+                                <ComboBoxItem Content="Wolof - wo-SN" Tag="wo-SN" />
+                                <ComboBoxItem Content="Yoruba - yo-NG" Tag="yo-NG" />
+                            </ComboBox>
+                            <TextBox x:Name="OfficeAdditionalLanguages" Header="Additional language IDs (comma separated)" PlaceholderText="Optional, for example fr-FR, de-DE"
+                                     AutomationProperties.AutomationId="OfficeAdditionalLanguages" />
+                            <TextBlock Text="Visio and Project support fewer languages than Microsoft 365 Apps. Verify each selected language for every product."
+                                       TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="Exclude these apps" FontWeight="SemiBold" />
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                <StackPanel Spacing="6">
+                                    <CheckBox x:Name="OfficeExcludeAccess" Content="Access" Tag="Access" AutomationProperties.AutomationId="OfficeExcludeAccess" />
+                                    <CheckBox x:Name="OfficeExcludeExcel" Content="Excel" Tag="Excel" />
+                                    <CheckBox x:Name="OfficeExcludeOneDrive" Content="OneDrive" Tag="OneDrive" />
+                                    <CheckBox x:Name="OfficeExcludeOneNote" Content="OneNote" Tag="OneNote" />
+                                    <CheckBox x:Name="OfficeExcludeOutlook" Content="Outlook (classic)" Tag="Outlook" />
+                                    <CheckBox x:Name="OfficeExcludeOutlookNew" Content="Outlook (new)" Tag="OutlookForWindows" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Spacing="6">
+                                    <CheckBox x:Name="OfficeExcludePowerPoint" Content="PowerPoint" Tag="PowerPoint" />
+                                    <CheckBox x:Name="OfficeExcludePublisher" Content="Publisher" Tag="Publisher" />
+                                    <CheckBox x:Name="OfficeExcludeSkype" Content="Skype for Business" Tag="Lync" />
+                                    <CheckBox x:Name="OfficeExcludeTeams" Content="Teams" Tag="Teams" />
+                                    <CheckBox x:Name="OfficeExcludeWord" Content="Word" Tag="Word" />
+                                </StackPanel>
+                            </Grid>
+                            <TextBox x:Name="OfficeCompany" Header="Company name (optional)" AutomationProperties.AutomationId="OfficeCompany" />
+                            <TextBox x:Name="OfficeItemTags" Header="Content item tags (comma separated)" AutomationProperties.AutomationId="OfficeItemTags" />
+                            <TextBox x:Name="OfficeVersionTags" Header="Version tags (comma separated)" AutomationProperties.AutomationId="OfficeVersionTags" />
+                            <TextBlock Text="These tags are added separately to the item or uploaded version. Existing tags and automatic Windows, architecture, and language tags are preserved."
+                                       TextWrapping="Wrap" />
+                            <CheckBox x:Name="OfficeRemoveMsi" Content="Remove existing MSI Office installations" AutomationProperties.AutomationId="OfficeRemoveMsi" />
+                            <CheckBox x:Name="OfficeShowUi" Content="Show Office installation progress" IsChecked="True" AutomationProperties.AutomationId="OfficeShowUi" />
+                            <CheckBox x:Name="OfficeAcceptEula" Content="Accept the Office license agreement for the installation" IsChecked="True" AutomationProperties.AutomationId="OfficeAcceptEula" />
+                            <CheckBox x:Name="OfficeCreateNewVersion" Content="Create a new version instead of overwriting version 1"
+                                      AutomationProperties.AutomationId="OfficeCreateNewVersion" />
+                            <TextBlock Text="Downloads can be several gigabytes. The Office Deployment Tool license is accepted during silent extraction. Review imported XML for product keys or other settings before uploading."
+                                       TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <Button x:Name="OfficeBuildButton" Content="Review and build Office application" Click="OfficeBuild_Click"
+                                    Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="OfficeBuildButton" />
+                        </StackPanel>
+                    </ScrollViewer>
                     <ScrollViewer x:Name="SettingsPane" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
                                   AutomationProperties.AutomationId="SettingsScroll">
                         <StackPanel x:Name="SettingsFields" Spacing="20" MaxWidth="760" HorizontalAlignment="Stretch">
                             <TextBox x:Name="ServerBox" Header="DeployR server URL (HTTPS)" PlaceholderText="https://deployr.example.com:7281"
                                      TextChanged="ConnectionSetting_Changed" AutomationProperties.AutomationId="ServerBox" />
+                            <TextBox x:Name="DashboardBox" Header="StifleR Dashboard URL for Office uploads (HTTPS)" PlaceholderText="https://stifler.example.com:9000/Dashboard" />
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                 <TextBox x:Name="DownloadBox" Header="Content download folder" AutomationProperties.AutomationId="DownloadBox" />
                                 <Button Grid.Column="1" Content="Browse..." VerticalAlignment="Bottom" Click="Browse_Click" />
+                            </Grid>
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <TextBox x:Name="OfficePathBox" Header="Office working folder" AutomationProperties.AutomationId="OfficePathBox" />
+                                <Button Grid.Column="1" Content="Browse..." VerticalAlignment="Bottom" Click="BrowseOfficePath_Click" />
                             </Grid>
                             <TextBox x:Name="ModuleBox" Header="DeployR.Utility module path" TextChanged="ConnectionSetting_Changed"
                                      AutomationProperties.AutomationId="ModuleBox" />

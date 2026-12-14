@@ -16,7 +16,9 @@ public static class MarketJson
 public sealed class MarketSettings
 {
     public string Server { get; set; } = "";
+    public string DashboardUrl { get; set; } = "";
     public string DownloadPath { get; set; } = "";
+    public string OfficePath { get; set; } = "";
     public string ModulePath { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
         @"2Pint Software\DeployR\Client\PSModules\DeployR.Utility");
@@ -24,6 +26,52 @@ public sealed class MarketSettings
     public bool AlwaysOverwrite { get; set; }
     public bool SavePasscode { get; set; }
     public string ProtectedPasscode { get; set; } = "";
+    public OfficeSettings Office { get; set; } = new();
+    public List<OfficeSettings> OfficeVariants { get; set; } =
+    [
+        new() { NameSuffix = "variant 1" }, new() { NameSuffix = "variant 2" }, new() { NameSuffix = "variant 3" }
+    ];
+    public int SelectedOfficeProfile { get; set; }
+    public Dictionary<string, ApplicationSettings> Applications { get; set; } = [];
+}
+
+public sealed class ApplicationSettings
+{
+    public string Architecture { get; set; } = "x64";
+    public string Language { get; set; } = "en-US";
+    public string ItemTags { get; set; } = "";
+    public string VersionTags { get; set; } = "";
+    public bool Selected { get; set; }
+    public bool CreateNewVersion { get; set; }
+}
+
+public sealed class OfficeSettings
+{
+    public string Name { get; set; } = "Microsoft Office 365";
+    public string NameSuffix { get; set; } = "";
+    public string ItemTags { get; set; } = "";
+    public string VersionTags { get; set; } = "";
+    public string ApplicationName(int profile)
+    {
+        if (profile is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(profile));
+        return profile == 0 ? "Microsoft Office 365"
+            : $"Microsoft Office 365 {(string.IsNullOrWhiteSpace(NameSuffix) ? $"variant {profile}" : NameSuffix.Trim())}";
+    }
+    public string XmlPath { get; set; } = "";
+    public string Product { get; set; } = "O365ProPlusRetail";
+    public string Visio { get; set; } = "";
+    public string Project { get; set; } = "";
+    public bool AccessRuntime { get; set; }
+    public string Architecture { get; set; } = "64";
+    public string Channel { get; set; } = "Current";
+    public string Language { get; set; } = "en-US";
+    public string AdditionalLanguages { get; set; } = "";
+    public List<string> ExcludedApps { get; set; } = [];
+    public string Company { get; set; } = "";
+    public bool RemoveMsi { get; set; }
+    public bool ShowUi { get; set; } = true;
+    public bool AcceptEula { get; set; } = true;
+    public bool CreateNewVersion { get; set; }
 }
 
 public sealed class MarketCatalog

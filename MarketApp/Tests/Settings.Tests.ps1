@@ -18,6 +18,11 @@
     2026-12-11 - Verify sign-in reuse, cancellation, and closing during sign-in.
     2026-12-11 - Test forbidden import messages and explicit account disconnection.
     2026-12-11 - Verify conflict dialogs, overwrite persistence, and opt-in encrypted passcode round trips.
+    2026-12-12 - Verify the WinUI Office working folder survives WPF settings saves.
+    2026-12-13 - Verify the WinUI dashboard URL survives WPF settings saves.
+    2026-12-13 - Verify nested Office selections survive WPF settings saves.
+    2026-12-13 - Verify Office variants and selected profile survive WPF settings saves.
+    2026-12-13 - Verify separate application item/version tags survive WPF settings saves.
 #>
 
 [CmdletBinding()]
@@ -333,6 +338,18 @@ function Set-DeployRMetadata {
         throw 'The passcode was saved without opt-in.'
     }
 
+    # Simulate the WinUI edition having saved a custom Office working folder.
+    $settings.officePath = Join-Path $root 'custom-office'
+    $settings | Add-Member -NotePropertyName dashboardUrl -NotePropertyValue 'https://example.test:9000/Dashboard' -Force
+    $settings | Add-Member -NotePropertyName office -NotePropertyValue @{ product = 'O365BusinessRetail'; excludedApps = @('Access', 'OneDrive'); acceptEula = $false } -Force
+    $settings | Add-Member -NotePropertyName officeVariants -NotePropertyValue @(
+        @{ nameSuffix = 'Finance'; architecture = '32' }, @{ nameSuffix = 'variant 2' }, @{ nameSuffix = 'Engineering' }
+    ) -Force
+    $settings | Add-Member -NotePropertyName selectedOfficeProfile -NotePropertyValue 3 -Force
+    $settings | Add-Member -NotePropertyName applications -NotePropertyValue @{
+        firefox = @{ itemTags = 'Finance'; versionTags = 'Pilot'; selected = $true; createNewVersion = $true }
+    } -Force
+    $settings | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $settingsFile -Encoding utf8
     # Verify a new app process actually loads the settings from ProgramData.
     $window = Start-TestWindow
     Open-Settings $window
@@ -390,6 +407,18 @@ function Set-DeployRMetadata {
 
     $settingsText = Get-Content -LiteralPath $settingsFile -Raw
     $settings = $settingsText | ConvertFrom-Json
+    if ($settings.officePath -ne (Join-Path $root 'custom-office')) { throw 'WPF did not preserve the WinUI Office working folder.' }
+    if ($settings.dashboardUrl -ne 'https://example.test:9000/Dashboard') { throw 'WPF did not preserve the WinUI dashboard URL.' }
+    if ($settings.office.product -ne 'O365BusinessRetail' -or ($settings.office.excludedApps -join ',') -ne 'Access,OneDrive' -or
+        $settings.office.acceptEula -ne $false) { throw 'WPF did not preserve the WinUI Office selections.' }
+    if ($settings.selectedOfficeProfile -ne 3 -or $settings.officeVariants.Count -ne 3 -or
+        $settings.officeVariants[0].nameSuffix -ne 'Finance' -or $settings.officeVariants[0].architecture -ne '32') {
+        throw 'WPF did not preserve Office variants and the selected profile.'
+    }
+    if ($settings.applications.firefox.itemTags -ne 'Finance' -or $settings.applications.firefox.versionTags -ne 'Pilot' -or
+        -not $settings.applications.firefox.selected -or -not $settings.applications.firefox.createNewVersion) {
+        throw 'WPF did not preserve application tags and selections.'
+    }
     if ($settingsText.Contains($passcode) -or $settings.savePasscode -ne $true -or -not $settings.protectedPasscode) {
         throw 'Opt-in did not save an encrypted passcode.'
     }

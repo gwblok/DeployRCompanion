@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.UI;
@@ -31,6 +32,8 @@ public sealed partial class MainWindow : Window
     private bool closing;
     private bool allowClose;
     private string? passcodeWarning;
+    private int officeProfile;
+    private readonly List<ApplicationCard> applicationCards = [];
 
     public MainWindow()
     {
@@ -50,7 +53,9 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing += Window_Closing;
         Root.ActualThemeChanged += (_, _) => UpdateTitleBarTheme();
         ServerBox.Text = settings.Server;
+        DashboardBox.Text = settings.DashboardUrl;
         DownloadBox.Text = settings.DownloadPath;
+        OfficePathBox.Text = settings.OfficePath;
         ModuleBox.Text = settings.ModulePath;
         ThemeBox.SelectedIndex = settings.Theme switch { "Light" => 1, "Dark" => 2, _ => 0 };
         OverwriteBox.IsChecked = settings.AlwaysOverwrite;
@@ -60,6 +65,11 @@ public sealed partial class MainWindow : Window
         {
             passcodeWarning = "The saved passcode could not be decrypted for this Windows user and computer. Re-enter it in Settings.";
         }
+        officeProfile = settings.SelectedOfficeProfile;
+        OfficeProfile.SelectedIndex = officeProfile;
+        RestoreOfficeSettings(CurrentOfficeSettings);
+        WatchOfficeSettings();
+        CreateApplicationCards();
         ApplyTheme();
         loading = false;
         Navigation.SelectedItem = Navigation.MenuItems[0];
@@ -84,17 +94,21 @@ public sealed partial class MainWindow : Window
         serverSection = tag?.StartsWith("server-", StringComparison.Ordinal) == true ? tag["server-".Length..] : null;
         CatalogPane.Visibility = tag == "steps" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPane.Visibility = tag == "settings" ? Visibility.Visible : Visibility.Collapsed;
+        OfficePane.Visibility = tag == "office" ? Visibility.Visible : Visibility.Collapsed;
+        ApplicationsPane.Visibility = tag == "applications" ? Visibility.Visible : Visibility.Collapsed;
         ServerPane.Visibility = serverSection is not null and not "edit" ? Visibility.Visible : Visibility.Collapsed;
         ContentEditPane.Visibility = serverSection == "edit" ? Visibility.Visible : Visibility.Collapsed;
-        PlaceholderPane.Visibility = serverSection is null && tag is not ("steps" or "settings") ? Visibility.Visible : Visibility.Collapsed;
+        PlaceholderPane.Visibility = serverSection is null && tag is not ("steps" or "settings" or "office" or "applications") ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = tag switch
         {
             "steps" => "Step definitions", "settings" => "Settings", "applications" => "Applications",
-            "scripts" => "Scripts", "tasks" => "Task sequences",
+            "scripts" => "Scripts", "tasks" => "Task sequences", "office" => "Office",
             "server-steps" => "Your custom step definitions", "server-content" => "Your content items",
             "server-boot" => "Windows x64 boot images", "server-edit" => "Bulk edit content", _ => "DeployR Market"
         };
-        PageSubtitle.Text = serverSection == "edit" ? "Review and update only the item and version rows you select."
+        PageSubtitle.Text = tag == "office" ? "Create an offline Microsoft 365 Apps application for DeployR."
+            : tag == "applications" ? "Compare available installers and create or update your DeployR applications."
+            : serverSection == "edit" ? "Review and update only the item and version rows you select."
             : serverSection == "content" ? "Browse content, inspect tags, and activate individual versions."
             : serverSection is not null
             ? "Live, read-only information from your connected DeployR server."
@@ -104,6 +118,10 @@ public sealed partial class MainWindow : Window
         UpdateSelection();
         if (serverSection is not null && connected)
             await ExecuteAsync(serverSection == "edit" ? RefreshContentEditorAsync : RefreshServerInventoryAsync);
+        else if (tag == "office" && connected)
+            await ExecuteAsync(RefreshOfficeStatusAsync);
+        else if (tag == "applications")
+            await ExecuteAsync(RefreshApplicationsAsync);
     }
 
     private async Task RefreshServerInventoryAsync(CancellationToken token)
@@ -334,12 +352,151 @@ public sealed partial class MainWindow : Window
     private void SaveSettings()
     {
         settings.Server = ServerBox.Text.Trim();
+        settings.DashboardUrl = DashboardBox.Text.Trim();
         settings.DownloadPath = DownloadBox.Text.Trim();
+        settings.OfficePath = OfficePathBox.Text.Trim();
         settings.ModulePath = ModuleBox.Text.Trim();
         settings.Theme = (string)((ComboBoxItem)ThemeBox.SelectedItem).Content;
         settings.AlwaysOverwrite = OverwriteBox.IsChecked == true;
         settings.SavePasscode = SavePasscodeBox.IsChecked == true;
+        UpdateOfficeSettings(CaptureOfficeSettings());
         store.Save(settings, PasscodeBox.Password);
+    }
+
+    private CheckBox[] OfficeExclusionBoxes =>
+    [
+        OfficeExcludeAccess, OfficeExcludeExcel, OfficeExcludeOneDrive, OfficeExcludeOneNote,
+        OfficeExcludeOutlook, OfficeExcludeOutlookNew, OfficeExcludePowerPoint, OfficeExcludePublisher,
+        OfficeExcludeSkype, OfficeExcludeTeams, OfficeExcludeWord
+    ];
+
+    private OfficeSettings CaptureOfficeSettings() => new()
+    {
+        Name = OfficeName.Text,
+        NameSuffix = OfficeNameSuffix.Text,
+        ItemTags = OfficeItemTags.Text,
+        VersionTags = OfficeVersionTags.Text,
+        XmlPath = OfficeXmlPath.Text,
+        Product = (string)((ComboBoxItem)OfficeProduct.SelectedItem).Tag,
+        Visio = ((ComboBoxItem)OfficeVisio.SelectedItem).Tag as string ?? "",
+        Project = ((ComboBoxItem)OfficeProject.SelectedItem).Tag as string ?? "",
+        AccessRuntime = OfficeAccessRuntime.IsChecked == true,
+        Architecture = (string)((ComboBoxItem)OfficeArchitecture.SelectedItem).Tag,
+        Channel = (string)((ComboBoxItem)OfficeChannel.SelectedItem).Tag,
+        Language = (string)((ComboBoxItem)OfficeLanguage.SelectedItem).Tag,
+        AdditionalLanguages = OfficeAdditionalLanguages.Text,
+        ExcludedApps = OfficeExclusionBoxes.Where(box => box.IsChecked == true).Select(box => (string)box.Tag).ToList(),
+        Company = OfficeCompany.Text,
+        RemoveMsi = OfficeRemoveMsi.IsChecked == true,
+        ShowUi = OfficeShowUi.IsChecked == true,
+        AcceptEula = OfficeAcceptEula.IsChecked == true,
+        CreateNewVersion = OfficeCreateNewVersion.IsChecked == true
+    };
+
+    private void RestoreOfficeSettings(OfficeSettings office)
+    {
+        OfficeName.Text = office.ApplicationName(officeProfile);
+        OfficeNameSuffix.Text = office.NameSuffix;
+        OfficeItemTags.Text = office.ItemTags;
+        OfficeVersionTags.Text = office.VersionTags;
+        OfficeNameSuffix.Visibility = officeProfile == 0 ? Visibility.Collapsed : Visibility.Visible;
+        OfficeNameSuffix.PlaceholderText = $"variant {officeProfile}";
+        OfficeXmlPath.Text = office.XmlPath;
+        SelectOfficeOption(OfficeProduct, office.Product);
+        SelectOfficeOption(OfficeVisio, office.Visio);
+        SelectOfficeOption(OfficeProject, office.Project);
+        OfficeAccessRuntime.IsChecked = office.AccessRuntime;
+        SelectOfficeOption(OfficeArchitecture, office.Architecture);
+        SelectOfficeOption(OfficeChannel, office.Channel);
+        SelectOfficeOption(OfficeLanguage, office.Language);
+        OfficeAdditionalLanguages.Text = office.AdditionalLanguages;
+        var knownExclusions = OfficeExclusionBoxes.Select(box => (string)box.Tag).ToHashSet(StringComparer.Ordinal);
+        if (office.ExcludedApps.Any(app => !knownExclusions.Contains(app)))
+            throw new InvalidDataException("Saved Office app exclusions include an unsupported value.");
+        foreach (var box in OfficeExclusionBoxes) box.IsChecked = office.ExcludedApps.Contains((string)box.Tag);
+        OfficeCompany.Text = office.Company;
+        OfficeRemoveMsi.IsChecked = office.RemoveMsi;
+        OfficeShowUi.IsChecked = office.ShowUi;
+        OfficeAcceptEula.IsChecked = office.AcceptEula;
+        OfficeCreateNewVersion.IsChecked = office.CreateNewVersion;
+    }
+
+    private static void SelectOfficeOption(ComboBox combo, string value)
+    {
+        var selected = combo.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (item.Tag as string ?? "") == value)
+            ?? throw new InvalidDataException($"Unsupported saved Office option: {value}");
+        combo.SelectedItem = selected;
+    }
+
+    private void WatchOfficeSettings()
+    {
+        foreach (var box in new[] { OfficeNameSuffix, OfficeXmlPath, OfficeAdditionalLanguages, OfficeCompany, OfficeItemTags, OfficeVersionTags })
+            box.TextChanged += OfficeSettingsChanged;
+        foreach (var combo in new[] { OfficeProduct, OfficeVisio, OfficeProject, OfficeArchitecture, OfficeChannel, OfficeLanguage })
+            combo.SelectionChanged += OfficeSettingsChanged;
+        foreach (var box in OfficeExclusionBoxes.Concat([OfficeAccessRuntime, OfficeRemoveMsi, OfficeShowUi, OfficeAcceptEula, OfficeCreateNewVersion]))
+        {
+            box.Checked += OfficeSettingsChanged;
+            box.Unchecked += OfficeSettingsChanged;
+        }
+    }
+
+    private void OfficeSettingsChanged(object sender, RoutedEventArgs args)
+    {
+        if (loading) return;
+        try
+        {
+            var office = CaptureOfficeSettings();
+            OfficeName.Text = office.Name = office.ApplicationName(officeProfile);
+            store.SaveOffice(office, officeProfile);
+            UpdateOfficeSettings(office);
+            if (ReferenceEquals(sender, OfficeNameSuffix) || ReferenceEquals(sender, OfficeChannel) || ReferenceEquals(sender, OfficeXmlPath))
+                ClearOfficeStatus();
+        }
+        catch (Exception exception)
+        {
+            Notify("Office settings not saved", exception.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    private OfficeSettings CurrentOfficeSettings => officeProfile == 0 ? settings.Office : settings.OfficeVariants[officeProfile - 1];
+
+    private void UpdateOfficeSettings(OfficeSettings office)
+    {
+        if (officeProfile == 0) settings.Office = office;
+        else settings.OfficeVariants[officeProfile - 1] = office;
+        settings.SelectedOfficeProfile = officeProfile;
+    }
+
+    private async void OfficeProfile_Changed(object sender, SelectionChangedEventArgs args)
+    {
+        if (loading || OfficeProfile.SelectedIndex == officeProfile) return;
+        var previous = officeProfile;
+        try
+        {
+            var office = CaptureOfficeSettings();
+            store.SaveOffice(office, officeProfile);
+            UpdateOfficeSettings(office);
+            loading = true;
+            officeProfile = OfficeProfile.SelectedIndex;
+            RestoreOfficeSettings(CurrentOfficeSettings);
+            store.SaveOffice(CaptureOfficeSettings(), officeProfile);
+            settings.SelectedOfficeProfile = officeProfile;
+            ClearOfficeStatus();
+        }
+        catch (Exception exception)
+        {
+            loading = true;
+            officeProfile = previous;
+            OfficeProfile.SelectedIndex = previous;
+            RestoreOfficeSettings(CurrentOfficeSettings);
+            Notify("Office profile not changed", exception.Message, InfoBarSeverity.Error);
+            return;
+        }
+        finally { loading = false; }
+        // Let the dropdown finish committing its selection before disabling the page for lookup.
+        await Task.Yield();
+        if (connected) await ExecuteAsync(RefreshOfficeStatusAsync);
     }
 
     private void ApplyTheme()
@@ -390,10 +547,18 @@ public sealed partial class MainWindow : Window
             $"Connected to {connection.Server} | verified {DateTimeOffset.Parse(connection.CheckedAt).ToLocalTime():HH:mm:ss}");
         DisconnectButton.IsEnabled = connected && !busy;
         DisconnectButton.Visibility = connected && !busy ? Visibility.Visible : Visibility.Collapsed;
+        OfficeStatusRefresh.IsEnabled = connected && !busy;
+        UpdateApplicationActions();
         foreach (var item in Navigation.MenuItems.OfType<NavigationViewItem>())
             item.IsEnabled = !busy && (item.Tag is not string tag || !tag.StartsWith("server-", StringComparison.Ordinal) || connected);
         if (!connected)
         {
+            ClearOfficeStatus();
+            foreach (var card in applicationCards)
+            {
+                card.ServerStatus.Text = "DeployR: Connect to check";
+                card.State.Text = "Not checked";
+            }
             serverItems = [];
             FilterServerInventory();
             contentEditTargets = [];
@@ -418,18 +583,18 @@ public sealed partial class MainWindow : Window
         else VersionText.Text = $"Client unavailable: {outcome.Completion.ErrorMessage}";
     }
 
-    private async Task<JsonObject> RunOperationAsync(string action, object request, CancellationToken token, string passcode = "")
+    private async Task<JsonObject> RunOperationAsync(string action, object request, CancellationToken token, string passcode = "", DashboardCredentials? dashboardCredentials = null)
     {
         ActivityBox.Text = $"Starting {action}...";
-        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import")
+        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus")
         {
             ConnectionDot.Fill = new SolidColorBrush(Colors.Goldenrod);
             ConnectionText.Text = $"Checking server access: {settings.Server}";
         }
         var outcome = await worker.RunAsync(action, request, passcode, resetConnection,
-            new Progress<string>(text => ActivityBox.Text = text), token);
+            new Progress<string>(text => ActivityBox.Text = text), token, dashboardCredentials);
         resetConnection = false;
-        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import")
+        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus")
         {
             SetConnection(outcome.Completion.Connection);
             if (!outcome.Completion.Success && connected)
@@ -444,6 +609,9 @@ public sealed partial class MainWindow : Window
     {
         busy = value;
         SettingsPane.IsEnabled = !value;
+        OfficePane.IsEnabled = !value;
+        OfficeStatusRefresh.IsEnabled = !value && connected;
+        UpdateApplicationActions();
         CatalogList.IsEnabled = !value;
         SearchBox.IsEnabled = !value;
         RefreshButton.IsEnabled = !value;
@@ -538,6 +706,8 @@ public sealed partial class MainWindow : Window
         var result = await RunOperationAsync("Connect", new { settings.Server, settings.ModulePath }, token, PasscodeBox.Password);
         UpdateVersions(result);
         Notify("Connected", "The authenticated session will be reused for imports.", InfoBarSeverity.Success);
+        if (OfficePane.Visibility == Visibility.Visible) await RefreshOfficeStatusAsync(token);
+        if (ApplicationsPane.Visibility == Visibility.Visible) await RefreshApplicationsAsync(token);
     });
 
     private async void Refresh_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
@@ -616,6 +786,365 @@ public sealed partial class MainWindow : Window
         var folder = await picker.PickSingleFolderAsync();
         if (folder is not null) DownloadBox.Text = folder.Path;
     });
+
+    private async void BrowseOfficePath_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async _ =>
+    {
+        var picker = new FolderPicker(AppWindow.Id);
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder is not null) OfficePathBox.Text = folder.Path;
+    });
+
+    private async void BrowseOfficeXml_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async _ =>
+    {
+        var picker = new FileOpenPicker(AppWindow.Id);
+        picker.FileTypeFilter.Add(".xml");
+        var file = await picker.PickSingleFileAsync();
+        if (file is not null) OfficeXmlPath.Text = file.Path;
+    });
+
+    private async Task<System.Xml.Linq.XDocument> ReadOfficeConfigurationAsync(CancellationToken token)
+    {
+        var xmlPath = OfficeXmlPath.Text.Trim();
+        var products = new[] { ((ComboBoxItem)OfficeVisio.SelectedItem).Tag as string,
+            ((ComboBoxItem)OfficeProject.SelectedItem).Tag as string,
+            OfficeAccessRuntime.IsChecked == true ? "AccessRuntimeRetail" : "" }
+            .OfType<string>()
+            .Where(product => product.Length > 0).ToArray();
+        var exclusions = OfficeExclusionBoxes
+            .Where(box => box.IsChecked == true).Select(box => (string)box.Tag).ToList();
+        if (OfficeExcludeOneDrive.IsChecked == true) exclusions.Add("Groove");
+        var configuration = xmlPath.Length == 0
+            ? OfficePackage.CreateConfiguration(
+                (string)((ComboBoxItem)OfficeProduct.SelectedItem).Tag,
+                products,
+                (string)((ComboBoxItem)OfficeArchitecture.SelectedItem).Tag,
+                (string)((ComboBoxItem)OfficeChannel.SelectedItem).Tag,
+                (string)((ComboBoxItem)OfficeLanguage.SelectedItem).Tag, OfficeAdditionalLanguages.Text,
+                exclusions, OfficeCompany.Text, OfficeRemoveMsi.IsChecked == true,
+                OfficeShowUi.IsChecked == true, OfficeAcceptEula.IsChecked == true)
+            : OfficePackage.ReadConfiguration(await File.ReadAllTextAsync(xmlPath, token));
+        return OfficePackage.ReadConfiguration(configuration.ToString());
+    }
+
+    private void ClearOfficeStatus()
+    {
+        OfficeServerStatus.Text = connected
+            ? "Selection changed. Refresh status to check the content item."
+            : "Connect to DeployR to check the content item.";
+        OfficeOnlineStatus.Text = connected
+            ? "Refresh status to check the available online build."
+            : "Connect to DeployR to check the available online build.";
+    }
+
+    private async void OfficeStatusRefresh_Click(object sender, RoutedEventArgs args) =>
+        await ExecuteAsync(RefreshOfficeStatusAsync);
+
+    private async Task RefreshOfficeStatusAsync(CancellationToken token)
+    {
+        if (!connected) throw new InvalidOperationException("Connect to DeployR before checking Office status.");
+        OfficeServerStatus.Text = $"Checking content item on {settings.Server}...";
+        OfficeOnlineStatus.Text = "Checking Microsoft's available online build...";
+        var errors = new List<string>();
+        try
+        {
+            try
+            {
+                var result = await RunOperationAsync("OfficeStatus",
+                    new { settings.Server, settings.ModulePath, name = OfficeName.Text.Trim() }, token);
+                var id = result["id"]?.GetValue<string>() ?? throw new InvalidDataException("Office status returned no item ID.");
+                var build = result["uploadedBuild"]?.GetValue<string>() ?? "";
+                var updated = result["lastModifiedDate"]?.GetValue<string>() ?? "";
+                var updatedText = updated.Length == 0 ? "Not recorded"
+                    : DateTimeOffset.TryParse(updated, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+                        ? date.ToLocalTime().ToString("g") : throw new InvalidDataException("The server returned an invalid Office update date.");
+                OfficeServerStatus.Text = id.Length == 0
+                    ? $"Content item '{OfficeName.Text.Trim()}' does not exist on {settings.Server}."
+                    : $"Content item '{OfficeName.Text.Trim()}' exists on {settings.Server}.\nLast updated: {updatedText}\nUploaded build: {(build.Length == 0 ? "Unknown (no build recorded on uploaded versions)" : build)}";
+            }
+            catch (Exception exception) when (exception is not (OperationCanceledException or WorkerUnavailableException))
+            {
+                OfficeServerStatus.Text = $"Server status unavailable: {exception.Message}";
+                errors.Add(exception.Message);
+            }
+            try
+            {
+                var configuration = await ReadOfficeConfigurationAsync(token);
+                var build = await OfficePackage.GetLatestBuildAsync(configuration, token);
+                var channel = (string?)configuration.Root!.Element("Add")!.Attribute("Channel") ?? "Current";
+                OfficeOnlineStatus.Text = $"Available online build ({channel}): {build}";
+                var pinned = (string?)configuration.Root.Element("Add")!.Attribute("Version");
+                if (!string.IsNullOrWhiteSpace(pinned)) OfficeOnlineStatus.Text += $"\nConfigured XML build: {pinned}";
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                OfficeOnlineStatus.Text = $"Online build unavailable: {exception.Message}";
+                errors.Add(exception.Message);
+            }
+            if (errors.Count > 0) throw new InvalidOperationException(string.Join("\n", errors));
+        }
+        catch (OperationCanceledException)
+        {
+            ClearOfficeStatus();
+            throw;
+        }
+    }
+
+    private async void OfficeBuild_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
+    {
+        SaveSettings();
+        if (string.IsNullOrWhiteSpace(settings.DashboardUrl))
+            throw new InvalidOperationException("Enter the StifleR Dashboard URL in Settings before building an Office application.");
+        var name = OfficeName.Text.Trim();
+        if (name.Length == 0) throw new InvalidDataException("Enter a DeployR application name.");
+        var profileNames = new[] { settings.Office }.Concat(settings.OfficeVariants)
+            .Select((office, index) => office.ApplicationName(index)).ToArray();
+        if (profileNames.Distinct(StringComparer.OrdinalIgnoreCase).Count() != 4)
+            throw new InvalidDataException("Choose different name suffixes so all four Office applications have unique names.");
+        var configuration = await ReadOfficeConfigurationAsync(token);
+        var credentials = await PromptDashboardCredentialsAsync();
+        if (credentials is null) return;
+        var match = await RunOperationAsync("OfficeCheck", new { settings.DashboardUrl, name }, token, dashboardCredentials: credentials);
+        var existingId = match["id"]?.GetValue<string>() ?? throw new InvalidDataException("Office preflight returned no item ID.");
+        var availableBuild = await OfficePackage.GetAvailableBuildAsync(configuration, token);
+        var uploadedBuildText = match["uploadedBuild"]?.GetValue<string>() ?? "";
+        Version? uploadedBuild = null;
+        if (uploadedBuildText.Length > 0)
+            uploadedBuild = Version.Parse(uploadedBuildText);
+        if (uploadedBuild is not null && availableBuild <= uploadedBuild)
+        {
+            Notify("Office is up to date", $"Available build: {availableBuild}. Previously uploaded: {uploadedBuild}. Download and upload skipped.", InfoBarSeverity.Informational);
+            return;
+        }
+        var createNewVersion = OfficeCreateNewVersion.IsChecked == true;
+        var target = existingId.Length == 0
+            ? $"Create a new folder-type application named '{name}'."
+            : createNewVersion
+                ? $"Add a new in-development version to the existing application '{name}' [{existingId}]."
+                : $"Overwrite version 1 of '{name}' [{existingId}], creating version 1 if it is missing. Existing version 1 content will be permanently replaced; other versions are unchanged.";
+        var answer = await AskAsync("Build and upload Office?",
+            $"{target}\n\nAvailable Office build: {availableBuild}." +
+            (uploadedBuild is not null ? $" An updated build is available; previously uploaded: {uploadedBuild}." : " No previously uploaded build was identified.") +
+            $"\n\nDownload and run Microsoft's Office Deployment Tool, download the configured Office files, then upload them through {settings.DashboardUrl}. " +
+            $"The download can be several gigabytes. Files will be retained under {settings.OfficePath}. " +
+            "Silent tool extraction accepts the Office Deployment Tool license. SourcePath and DownloadPath in imported XML are removed so the package uses its local content. " +
+            "Any product keys or other settings in the XML will be included in the uploaded content. Server items and versions are not rolled back if an upload fails.",
+            existingId.Length == 0 ? "Build and upload" : createNewVersion ? "Add version" : "Overwrite version 1");
+        if (answer != ContentDialogResult.Primary) return;
+        ActivityDrawer.IsExpanded = true;
+        var folder = await OfficePackage.PrepareAsync(settings.OfficePath, configuration,
+            new Progress<string>(text => ActivityBox.Text = text), token);
+        var result = await RunOperationAsync("OfficeUpload",
+            new { settings.DashboardUrl, name, existingId, contentFolder = folder, createNewVersion,
+                itemTags = ApplicationPackage.SplitTags(OfficeItemTags.Text), versionTags = ApplicationPackage.SplitTags(OfficeVersionTags.Text) },
+            token, dashboardCredentials: credentials);
+        ClearOfficeStatus();
+        Notify(result["skipped"]?.GetValue<bool>() == true ? "Office upload skipped" : "Office application uploaded",
+            result["skipped"]?.GetValue<bool>() == true
+                ? $"Downloaded build is not newer than the previously uploaded build. Upload skipped. Files retained at {folder}."
+                : $"Content item {result["id"]}, version {result["version"]} is in development. Files retained at {folder}.",
+            result["skipped"]?.GetValue<bool>() == true ? InfoBarSeverity.Informational : InfoBarSeverity.Success);
+    });
+
+    private void CreateApplicationCards()
+    {
+        foreach (var definition in ApplicationPackage.Catalog)
+        {
+            var saved = settings.Applications.GetValueOrDefault(definition.Id) ?? new ApplicationSettings();
+            var card = new ApplicationCard(definition, saved);
+            card.SettingsChanged += ApplicationSettingsChanged;
+            card.BuildRequested += async selected => await ExecuteAsync(token => BuildApplicationsAsync([selected], token));
+            applicationCards.Add(card);
+            ApplicationCards.Children.Add(card.View);
+        }
+    }
+
+    private void ApplicationSettingsChanged(ApplicationCard card, bool queryChanged)
+    {
+        try
+        {
+            var value = card.Capture();
+            store.SaveApplication(card.Definition.Id, value);
+            settings.Applications[card.Definition.Id] = value;
+            if (queryChanged)
+            {
+                card.Release = null;
+                card.OnlineStatus.Text = "Online: Settings changed - refresh versions";
+                card.State.Text = "Not checked";
+            }
+            UpdateApplicationActions();
+        }
+        catch (Exception exception) { Notify("Application settings not saved", exception.Message, InfoBarSeverity.Error); }
+    }
+
+    private void UpdateApplicationActions()
+    {
+        ApplicationsRefresh.IsEnabled = !busy;
+        ApplicationsBuild.IsEnabled = !busy && connected && applicationCards.Any(card => card.Selected.IsChecked == true);
+        foreach (var card in applicationCards)
+        {
+            card.View.IsEnabled = !busy;
+            card.Build.IsEnabled = !busy && connected;
+        }
+    }
+
+    private async void ApplicationsRefresh_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(RefreshApplicationsAsync);
+    private async void ApplicationsBuild_Click(object sender, RoutedEventArgs args) =>
+        await ExecuteAsync(token => BuildApplicationsAsync(applicationCards.Where(card => card.Selected.IsChecked == true).ToArray(), token));
+
+    private async Task RefreshApplicationsAsync(CancellationToken token)
+    {
+        var errors = new List<string>();
+        JsonArray? inventory = null;
+        foreach (var card in applicationCards)
+        {
+            card.Release = null;
+            card.ServerStatus.Text = connected ? "DeployR: Checking..." : "DeployR: Connect to check";
+            card.OnlineStatus.Text = "Online: Checking...";
+            card.State.Text = "Not checked";
+        }
+        if (connected)
+        {
+            try
+            {
+                var result = await RunOperationAsync("ApplicationStatus",
+                    new { settings.Server, settings.ModulePath, names = applicationCards.Select(card => card.Definition.Name).ToArray() }, token);
+                inventory = result["items"] as JsonArray ?? throw new InvalidDataException("Application status returned no items.");
+                if (inventory.Count != applicationCards.Count) throw new InvalidDataException("Application status returned an incomplete list.");
+            }
+            catch (Exception exception) when (exception is not (OperationCanceledException or WorkerUnavailableException))
+            {
+                foreach (var card in applicationCards) card.ServerStatus.Text = "DeployR: Lookup failed";
+                errors.Add(exception.Message);
+            }
+        }
+        foreach (var card in applicationCards)
+        {
+            token.ThrowIfCancellationRequested();
+            JsonNode? item = inventory?.SingleOrDefault(value => value?["name"]?.GetValue<string>() == card.Definition.Name);
+            var installed = item?["uploadedBuild"]?.GetValue<string>() ?? "";
+            var exists = item?["id"]?.GetValue<string>() is string id && id.Length > 0;
+            if (item is not null)
+            {
+                var updated = item["lastModifiedDate"]?.GetValue<string>() ?? "";
+                card.ServerStatus.Text = exists
+                    ? $"DeployR: {(installed.Length == 0 ? "Build unknown" : installed)} | Last updated: {(updated.Length == 0 ? "Not recorded" : DateTimeOffset.Parse(updated, CultureInfo.InvariantCulture).ToLocalTime().ToString("g"))}"
+                    : "DeployR: Not created";
+            }
+            try
+            {
+                card.Release = await ApplicationPackage.GetReleaseAsync(card.Definition, card.Capture(), token);
+                card.OnlineStatus.Text = $"Online: {card.Release.Version}";
+                card.State.Text = item is null ? "Server not checked" : !exists ? "Not created"
+                    : installed.Length == 0 ? "Uploaded build unknown"
+                    : ApplicationPackage.ParseVersion(card.Release.Version) > ApplicationPackage.ParseVersion(installed)
+                        ? "Update available" : "Up to date";
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                card.OnlineStatus.Text = $"Online: Lookup failed - {exception.Message}";
+                card.State.Text = "Lookup failed";
+                errors.Add($"{card.Definition.Name}: {exception.Message}");
+            }
+        }
+        if (errors.Count > 0) throw new InvalidOperationException(string.Join("\n", errors));
+    }
+
+    private async Task BuildApplicationsAsync(ApplicationCard[] cards, CancellationToken token)
+    {
+        if (!connected) throw new InvalidOperationException("Connect to DeployR before creating applications.");
+        if (cards.Length == 0) throw new InvalidOperationException("Select at least one application.");
+        SaveSettings();
+        if (string.IsNullOrWhiteSpace(settings.DashboardUrl)) throw new InvalidOperationException("Enter the StifleR Dashboard URL in Settings.");
+        var credentials = await PromptDashboardCredentialsAsync();
+        if (credentials is null) return;
+        var plans = new List<(ApplicationCard Card, ApplicationRelease Release, string Id, ApplicationSettings Settings)>();
+        foreach (var card in cards)
+        {
+            var options = card.Capture();
+            var release = await ApplicationPackage.GetReleaseAsync(card.Definition, options, token);
+            var match = await RunOperationAsync("ApplicationCheck",
+                new { settings.DashboardUrl, name = card.Definition.Name }, token, dashboardCredentials: credentials);
+            var id = match["id"]?.GetValue<string>() ?? throw new InvalidDataException("Application preflight returned no item ID.");
+            var previous = match["uploadedBuild"]?.GetValue<string>() ?? "";
+            if (previous.Length > 0 && ApplicationPackage.ParseVersion(release.Version) <= ApplicationPackage.ParseVersion(previous))
+            {
+                card.State.Text = $"Skipped - already at {previous}";
+                continue;
+            }
+            plans.Add((card, release, id, options));
+        }
+        if (plans.Count == 0)
+        {
+            Notify("Applications up to date", "All selected applications already have the same or a newer uploaded version.", InfoBarSeverity.Informational);
+            return;
+        }
+        var summary = string.Join("\n", plans.Select(plan =>
+            $"{plan.Card.Definition.Name} {plan.Release.Version}: {(plan.Id.Length == 0 ? "create item and version 1" : plan.Settings.CreateNewVersion ? "add new version" : "overwrite version 1")}"));
+        if (await AskAsync("Create/update applications?", $"{summary}\n\nVersion 1 overwrites permanently replace its content. Other versions are unchanged. Downloads use official vendor/release sources. Installers are not run locally. DeployR creates the WIM through {settings.DashboardUrl}. New versions remain in development.\n\nFiles are retained under {settings.DownloadPath}. Failed uploads can leave metadata; completed changes are not rolled back.", "Download and upload") != ContentDialogResult.Primary) return;
+        var failures = new List<string>();
+        foreach (var plan in plans)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                plan.Card.State.Text = "Downloading...";
+                var package = await ApplicationPackage.PrepareAsync(plan.Card.Definition, plan.Release, settings.DownloadPath,
+                    new Progress<string>(text => ActivityBox.Text = text), token);
+                plan.Card.State.Text = "Uploading...";
+                var result = await RunOperationAsync("ApplicationUpload", new
+                {
+                    settings.DashboardUrl, name = plan.Card.Definition.Name, existingId = plan.Id, contentFolder = package.Folder,
+                    installerFile = package.InstallerFile, installationCommand = package.InstallationCommand,
+                    applicationVersion = plan.Release.Version, architecture = plan.Settings.Architecture,
+                    createNewVersion = plan.Settings.CreateNewVersion,
+                    itemTags = ApplicationPackage.SplitTags(plan.Settings.ItemTags),
+                    versionTags = ApplicationPackage.SplitTags(plan.Settings.VersionTags)
+                }, token, dashboardCredentials: credentials);
+                plan.Card.State.Text = result["skipped"]?.GetValue<bool>() == true ? "Skipped - version no longer newer" : $"Uploaded - version {result["version"]} in development";
+                plan.Card.ServerStatus.Text = result["skipped"]?.GetValue<bool>() == true
+                    ? "DeployR: Refresh versions for current metadata"
+                    : $"DeployR: {plan.Release.Version} | Refresh versions for current metadata";
+            }
+            catch (Exception exception) when (exception is not (OperationCanceledException or WorkerUnavailableException))
+            {
+                plan.Card.State.Text = $"Failed - {exception.Message}";
+                failures.Add($"{plan.Card.Definition.Name}: {exception.Message}");
+                ActivityBox.Text += $"\nERROR: {plan.Card.Definition.Name}: {exception.Message}";
+            }
+        }
+        if (failures.Count > 0) throw new InvalidOperationException(string.Join("\n", failures));
+        Notify("Applications processed", $"{plans.Count} application(s) processed. Review and activate uploaded versions in DeployR.", InfoBarSeverity.Success);
+    }
+
+    private async Task<DashboardCredentials?> PromptDashboardCredentialsAsync()
+    {
+        var username = new TextBox { Header = "AD username", PlaceholderText = @"DOMAIN\username or user@domain" };
+        var password = new PasswordBox { Header = "Password" };
+        var fields = new StackPanel { Spacing = 12 };
+        fields.Children.Add(new TextBlock { Text = $"Sign in to {settings.DashboardUrl}. Credentials are not saved.", TextWrapping = TextWrapping.Wrap });
+        fields.Children.Add(username);
+        fields.Children.Add(password);
+        dialogOpen = true;
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Root.XamlRoot, RequestedTheme = Root.RequestedTheme,
+                Title = "StifleR Dashboard sign-in", Content = fields,
+                PrimaryButtonText = "Sign in", CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;
+            if (string.IsNullOrWhiteSpace(username.Text) || password.Password.Length == 0)
+                throw new InvalidDataException("Enter an AD username and password.");
+            return new DashboardCredentials(username.Text.Trim(), password.Password);
+        }
+        finally
+        {
+            password.Password = "";
+            dialogOpen = false;
+        }
+    }
 
     private async void OpenData_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(_ =>
     {

@@ -7,6 +7,8 @@ namespace DeployRMarket;
 
 public sealed class WorkerUnavailableException(string message) : IOException(message);
 
+public sealed record DashboardCredentials(string Username, string Password);
+
 public sealed class WorkerSession(string workerPath, string dataRoot) : IDisposable
 {
     private Process? process;
@@ -15,7 +17,7 @@ public sealed class WorkerSession(string workerPath, string dataRoot) : IDisposa
     private bool running;
 
     public async Task<WorkerResult> RunAsync(string action, object request, string passcode, bool resetConnection,
-        IProgress<string> progress, CancellationToken cancellationToken)
+        IProgress<string> progress, CancellationToken cancellationToken, DashboardCredentials? dashboardCredentials = null)
     {
         if (running) throw new InvalidOperationException("Another market operation is already running.");
         running = true;
@@ -27,7 +29,7 @@ public sealed class WorkerSession(string workerPath, string dataRoot) : IDisposa
                 JsonSerializer.Serialize(request, MarketJson.Options), cancellationToken);
             Start();
             lock (outputLock) diagnostics.Clear();
-            var command = JsonSerializer.Serialize(new { action, workDirectory = run, passcode, resetConnection });
+            var command = JsonSerializer.Serialize(new { action, workDirectory = run, passcode, resetConnection, dashboardCredentials });
             await process!.StandardInput.WriteLineAsync(command.AsMemory(), cancellationToken);
             await process.StandardInput.FlushAsync(cancellationToken);
             var completionPath = Path.Combine(run, "completion.json");

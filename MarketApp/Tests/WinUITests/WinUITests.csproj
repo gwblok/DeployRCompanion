@@ -10,6 +10,8 @@
     <Compile Include="..\..\WinUI\Models.cs" Link="Models.cs" />
     <Compile Include="..\..\WinUI\SettingsStore.cs" Link="SettingsStore.cs" />
     <Compile Include="..\..\WinUI\WorkerSession.cs" Link="WorkerSession.cs" />
+    <Compile Include="..\..\WinUI\OfficePackage.cs" Link="OfficePackage.cs" />
+    <Compile Include="..\..\WinUI\ApplicationPackage.cs" Link="ApplicationPackage.cs" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
   </ItemGroup>
 </Project>

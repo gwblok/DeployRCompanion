@@ -1,0 +1,206 @@
+using System.Diagnostics;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
+
+namespace DeployRMarket;
+
+public static class OfficePackage
+{
+    public static async Task<Version> GetAvailableBuildAsync(XDocument configuration, CancellationToken token)
+    {
+        var add = configuration.Root!.Element("Add")!;
+        var pinned = (string?)add.Attribute("Version");
+        if (!string.IsNullOrWhiteSpace(pinned)) return ParseBuild(pinned);
+        return await GetLatestBuildAsync(configuration, token);
+    }
+
+    public static async Task<Version> GetLatestBuildAsync(XDocument configuration, CancellationToken token)
+    {
+        var channel = (string?)configuration.Root!.Element("Add")!.Attribute("Channel") ?? "Current";
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        var json = await http.GetStringAsync("https://clients.config.office.net/releases/v1.0/OfficeReleases", token);
+        return ReadAvailableBuild(json, channel);
+    }
+
+    public static Version ReadAvailableBuild(string json, string channel)
+    {
+        using var releases = JsonDocument.Parse(json);
+        var matches = releases.RootElement.EnumerateArray().Where(release =>
+            release.GetProperty("channelId").GetString()?.Equals(channel, StringComparison.OrdinalIgnoreCase) == true ||
+            release.GetProperty("alternateNames").EnumerateArray().Any(alias =>
+                alias.GetString()?.Equals(channel, StringComparison.OrdinalIgnoreCase) == true)).ToArray();
+        if (matches.Length != 1) throw new InvalidDataException($"Microsoft's release metadata did not identify channel '{channel}'.");
+        return ParseBuild(matches[0].GetProperty("latestVersion").GetString());
+    }
+
+    private static Version ParseBuild(string? value)
+    {
+        if (!Version.TryParse(value, out var build) || build.Build < 0 || build.Revision < 0)
+            throw new InvalidDataException($"Invalid Office build number: '{value}'.");
+        return build;
+    }
+
+    public static XDocument CreateConfiguration(string product, IEnumerable<string> additionalProducts,
+        string architecture, string channel, string language, string additionalLanguages,
+        IEnumerable<string> excludedApps, string company, bool removeMsi, bool showUi, bool acceptEula)
+    {
+        var languages = SplitIds(string.Join(",", new[] { language, additionalLanguages }))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (languages.Length == 0) throw new InvalidDataException("Select an Office language.");
+        if (languages.Contains("MatchInstalled", StringComparer.OrdinalIgnoreCase))
+            throw new InvalidDataException("MatchInstalled cannot be used to download Office. Select explicit language IDs.");
+        var exclusions = excludedApps.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var products = new[] { product }.Concat(additionalProducts).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (products.Any(id => id.StartsWith("Visio", StringComparison.OrdinalIgnoreCase) || id.StartsWith("Project", StringComparison.OrdinalIgnoreCase)) &&
+            languages.Any(id => new[] { "en-GB", "fr-CA", "es-MX" }.Contains(id, StringComparer.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Visio and Project do not support en-GB, fr-CA, or es-MX. Choose languages supported by all selected products.");
+        var add = new XElement("Add", new XAttribute("OfficeClientEdition", architecture), new XAttribute("Channel", channel));
+        foreach (var productId in products)
+        {
+            var productElement = new XElement("Product", new XAttribute("ID", productId));
+            foreach (var languageId in languages)
+                productElement.Add(new XElement("Language", new XAttribute("ID", languageId)));
+            // Exclusions belong to the suite; OneDrive also accompanies standalone products.
+            foreach (var app in exclusions.Where(app => productId == product || app is "OneDrive" or "Groove"))
+                productElement.Add(new XElement("ExcludeApp", new XAttribute("ID", app)));
+            add.Add(productElement);
+        }
+        var configuration = new XElement("Configuration", add,
+            new XElement("Display", new XAttribute("Level", showUi ? "Full" : "None"),
+                new XAttribute("AcceptEULA", acceptEula ? "TRUE" : "FALSE")));
+        if (removeMsi) configuration.Add(new XElement("RemoveMSI"));
+        if (!string.IsNullOrWhiteSpace(company))
+            configuration.Add(new XElement("AppSettings",
+                new XElement("Setup", new XAttribute("Name", "Company"), new XAttribute("Value", company.Trim()))));
+        return new XDocument(configuration);
+    }
+
+    private static string[] SplitIds(string value)
+    {
+        var ids = value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (ids.Any(id => !Regex.IsMatch(id, @"^[A-Za-z0-9-]+$")))
+            throw new InvalidDataException("Language IDs may contain only letters, numbers, and hyphens.");
+        return ids;
+    }
+
+    public static XDocument ReadConfiguration(string xml)
+    {
+        using var reader = XmlReader.Create(new StringReader(xml), new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            XmlResolver = null,
+            MaxCharactersInDocument = 2_000_000
+        });
+        var document = XDocument.Load(reader);
+        var root = document.Root;
+        if (root?.Name != "Configuration" || root.Elements("Add").Count() != 1)
+            throw new InvalidDataException("The XML must contain a Configuration root and exactly one Add element.");
+        var add = root.Element("Add")!;
+        if (!add.Elements("Product").Any() || add.Elements("Product").Any(product =>
+            string.IsNullOrWhiteSpace((string?)product.Attribute("ID")) ||
+            !product.Elements("Language").Any(language => !string.IsNullOrWhiteSpace((string?)language.Attribute("ID")))))
+            throw new InvalidDataException("Each Office product must have an ID and at least one language.");
+        // The downloaded package must be self-contained, not refer to an original network source.
+        add.Attribute("SourcePath")?.Remove();
+        add.Attribute("DownloadPath")?.Remove();
+        return document;
+    }
+
+    public static async Task<string> PrepareAsync(string root, XDocument configuration,
+        IProgress<string> progress, CancellationToken token)
+    {
+        if (!Path.IsPathFullyQualified(root)) throw new InvalidDataException("Office working folder must be an absolute path.");
+        var work = Path.Combine(root, $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
+        var content = Path.Combine(work, "content");
+        var tool = Path.Combine(work, "tool");
+        Directory.CreateDirectory(content);
+        Directory.CreateDirectory(tool);
+        var installXml = Path.Combine(content, "configuration.xml");
+        await File.WriteAllTextAsync(installXml, configuration.ToString(), new UTF8Encoding(false), token);
+        var downloadConfiguration = new XDocument(configuration);
+        downloadConfiguration.Root!.Element("Add")!.SetAttributeValue("SourcePath", content);
+        var downloadXml = Path.Combine(work, "download.xml");
+        await File.WriteAllTextAsync(downloadXml, downloadConfiguration.ToString(), new UTF8Encoding(false), token);
+        progress.Report($"Working folder: {work}\nFinding the latest Office Deployment Tool on Microsoft.com.");
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMinutes(10) };
+        using var page = await GetMicrosoftAsync(http, new Uri("https://www.microsoft.com/en-us/download/details.aspx?id=49117"), token);
+        var html = await page.Content.ReadAsStringAsync(token);
+        var matches = Regex.Matches(WebUtility.HtmlDecode(html),
+            @"https://download\.microsoft\.com/download/[^""'\s<>]+/officedeploymenttool_[^""'\s<>/]+\.exe",
+            RegexOptions.IgnoreCase).Select(match => match.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (matches.Length != 1) throw new InvalidDataException("Microsoft's download page did not contain exactly one Office Deployment Tool download link.");
+        var installer = Path.Combine(work, "officedeploymenttool.exe");
+        progress.Report($"Working folder: {work}\nDownloading the Office Deployment Tool.");
+        using (var response = await GetMicrosoftAsync(http, new Uri(matches[0]), token))
+        await using (var source = await response.Content.ReadAsStreamAsync(token))
+        await using (var target = new FileStream(installer, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            await source.CopyToAsync(target, token);
+
+        progress.Report($"Working folder: {work}\nChecking Microsoft's digital signature.");
+        var signature = new ProcessStartInfo("pwsh.exe") { CreateNoWindow = true, UseShellExecute = false };
+        signature.Environment["MARKET_OFFICE_INSTALLER"] = installer;
+        foreach (var arg in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+            "$s = Get-AuthenticodeSignature -LiteralPath $env:MARKET_OFFICE_INSTALLER; if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(^|,\\s*)O=Microsoft Corporation(,|$)') { throw 'Office Deployment Tool signature is not valid or not signed by Microsoft.' }" })
+            signature.ArgumentList.Add(arg);
+        await RunAsync(signature, token);
+        progress.Report($"Working folder: {work}\nExtracting the Office Deployment Tool.");
+        var extract = new ProcessStartInfo(installer) { WorkingDirectory = tool, UseShellExecute = false, CreateNoWindow = true };
+        extract.ArgumentList.Add("/quiet");
+        extract.ArgumentList.Add($"/extract:{tool}");
+        await RunAsync(extract, token);
+        var setup = Path.Combine(tool, "setup.exe");
+        if (!File.Exists(setup)) throw new FileNotFoundException("The Office Deployment Tool did not extract setup.exe.", setup);
+        File.Copy(setup, Path.Combine(content, "setup.exe"));
+        progress.Report($"Working folder: {work}\nDownloading Office content. This can take a long time.");
+        var download = new ProcessStartInfo(Path.Combine(content, "setup.exe"))
+        {
+            WorkingDirectory = content, UseShellExecute = false, CreateNoWindow = true
+        };
+        download.ArgumentList.Add("/download");
+        download.ArgumentList.Add(downloadXml);
+        await RunAsync(download, token);
+        var officeFolder = Path.Combine(content, "Office");
+        if (!Directory.Exists(officeFolder) || !Directory.EnumerateFiles(officeFolder, "*", SearchOption.AllDirectories).Any())
+            throw new InvalidDataException($"Office setup completed without downloaded content in {officeFolder}.");
+        return content;
+    }
+
+    private static async Task<HttpResponseMessage> GetMicrosoftAsync(HttpClient client, Uri uri, CancellationToken token)
+    {
+        for (var redirects = 0; redirects < 6; redirects++)
+        {
+            if (uri.Scheme != Uri.UriSchemeHttps ||
+                !(uri.Host.Equals("www.microsoft.com", StringComparison.OrdinalIgnoreCase) ||
+                  uri.Host.Equals("download.microsoft.com", StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException($"Unexpected Office download host: {uri.Host}");
+            var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token);
+            if ((int)response.StatusCode is >= 300 and < 400)
+            {
+                var location = response.Headers.Location;
+                response.Dispose();
+                if (location is null) throw new InvalidDataException("The Office download redirect has no destination.");
+                uri = new Uri(uri, location);
+                continue;
+            }
+            response.EnsureSuccessStatusCode();
+            return response;
+        }
+        throw new InvalidDataException("Too many redirects while downloading the Office Deployment Tool.");
+    }
+
+    internal static async Task RunAsync(ProcessStartInfo info, CancellationToken token)
+    {
+        using var process = Process.Start(info) ?? throw new IOException($"Could not start {info.FileName}.");
+        try { await process.WaitForExitAsync(token); }
+        catch (OperationCanceledException)
+        {
+            if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); }
+            throw;
+        }
+        if (process.ExitCode != 0) throw new InvalidOperationException($"{Path.GetFileName(info.FileName)} failed with exit code {process.ExitCode}.");
+    }
+}

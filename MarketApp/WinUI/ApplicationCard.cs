@@ -1,0 +1,91 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+
+namespace DeployRMarket;
+
+public sealed class ApplicationCard
+{
+    public Expander View { get; } = new();
+    public ApplicationDefinition Definition { get; }
+    public ApplicationRelease? Release { get; set; }
+    public CheckBox Selected { get; }
+    public TextBlock ServerStatus { get; } = new() { Text = "DeployR: Connect to check", TextWrapping = TextWrapping.Wrap };
+    public TextBlock OnlineStatus { get; } = new() { Text = "Online: Refresh to check", TextWrapping = TextWrapping.Wrap };
+    public TextBlock State { get; } = new() { Text = "Not checked", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+    public Button Build { get; } = new() { Content = "Review and create/update", IsEnabled = false };
+    private readonly ComboBox architecture;
+    private readonly ComboBox language;
+    private readonly TextBox itemTags;
+    private readonly TextBox versionTags;
+    private readonly CheckBox newVersion;
+
+    public event Action<ApplicationCard, bool>? SettingsChanged;
+    public event Action<ApplicationCard>? BuildRequested;
+
+    public ApplicationCard(ApplicationDefinition definition, ApplicationSettings settings)
+    {
+        Definition = definition;
+        View.HorizontalAlignment = HorizontalAlignment.Stretch;
+        View.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        AutomationProperties.SetAutomationId(View, $"Application_{definition.Id}");
+        AutomationProperties.SetAutomationId(ServerStatus, $"ApplicationServer_{definition.Id}");
+        AutomationProperties.SetAutomationId(OnlineStatus, $"ApplicationOnline_{definition.Id}");
+        AutomationProperties.SetAutomationId(State, $"ApplicationState_{definition.Id}");
+        Selected = new CheckBox { IsChecked = settings.Selected, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetAutomationId(Selected, $"ApplicationSelect_{definition.Id}");
+        AutomationProperties.SetName(Selected, $"Select {definition.Name}");
+        var header = new Grid { ColumnSpacing = 16, MinWidth = 480 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.Children.Add(Selected);
+        var summary = new StackPanel { Spacing = 4 };
+        summary.Children.Add(new TextBlock { Text = definition.Name, FontSize = 18 });
+        summary.Children.Add(ServerStatus);
+        summary.Children.Add(OnlineStatus);
+        summary.Children.Add(State);
+        Grid.SetColumn(summary, 1);
+        header.Children.Add(summary);
+        View.Header = header;
+        architecture = new ComboBox { Header = "Architecture", ItemsSource = definition.Architectures, SelectedItem = settings.Architecture };
+        language = new ComboBox { Header = "Language", ItemsSource = new[] { "en-US", "de", "fr", "es-ES" }, SelectedItem = settings.Language,
+            Visibility = definition.Localized ? Visibility.Visible : Visibility.Collapsed };
+        if (architecture.SelectedItem is null || definition.Localized && language.SelectedItem is null)
+            throw new InvalidDataException($"Invalid saved options for {definition.Name}.");
+        itemTags = new TextBox { Header = "Content item tags (comma separated)", Text = settings.ItemTags };
+        versionTags = new TextBox { Header = "Version tags (comma separated)", Text = settings.VersionTags };
+        newVersion = new CheckBox { Content = "Create a new version instead of overwriting version 1", IsChecked = settings.CreateNewVersion };
+        AutomationProperties.SetAutomationId(architecture, $"ApplicationArchitecture_{definition.Id}");
+        AutomationProperties.SetAutomationId(language, $"ApplicationLanguage_{definition.Id}");
+        AutomationProperties.SetAutomationId(itemTags, $"ApplicationItemTags_{definition.Id}");
+        AutomationProperties.SetAutomationId(versionTags, $"ApplicationVersionTags_{definition.Id}");
+        AutomationProperties.SetAutomationId(newVersion, $"ApplicationNewVersion_{definition.Id}");
+        AutomationProperties.SetAutomationId(Build, $"ApplicationBuild_{definition.Id}");
+        var content = new StackPanel { Spacing = 12, Padding = new Thickness(12) };
+        foreach (var control in new UIElement[] { architecture, language, itemTags, versionTags, newVersion,
+            new TextBlock { Text = $"Installation command: {ApplicationPackage.InstallCommand(definition, definition.Id is "firefox" or "thunderbird" or "7zip" or "jiffshot" or "paintdotnet" ? "installer.msi" : "installer.exe")}",
+                TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
+            new TextBlock { Text = "Adds Windows and architecture tags automatically. Existing tags are preserved. New versions remain in development.",
+                TextWrapping = TextWrapping.Wrap }, Build })
+            content.Children.Add(control);
+        View.Content = content;
+        architecture.SelectionChanged += (_, _) => SettingsChanged?.Invoke(this, true);
+        language.SelectionChanged += (_, _) => SettingsChanged?.Invoke(this, true);
+        itemTags.TextChanged += (_, _) => SettingsChanged?.Invoke(this, false);
+        versionTags.TextChanged += (_, _) => SettingsChanged?.Invoke(this, false);
+        foreach (var checkbox in new[] { Selected, newVersion })
+        {
+            checkbox.Checked += (_, _) => SettingsChanged?.Invoke(this, false);
+            checkbox.Unchecked += (_, _) => SettingsChanged?.Invoke(this, false);
+        }
+        Build.Click += (_, _) => BuildRequested?.Invoke(this);
+    }
+
+    public ApplicationSettings Capture() => new()
+    {
+        Architecture = (string)architecture.SelectedItem,
+        Language = language.SelectedItem as string ?? "en-US",
+        ItemTags = itemTags.Text, VersionTags = versionTags.Text,
+        Selected = Selected.IsChecked == true, CreateNewVersion = newVersion.IsChecked == true
+    };
+}

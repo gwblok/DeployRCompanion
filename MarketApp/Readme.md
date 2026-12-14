@@ -10,7 +10,167 @@ PowerShell/WPF application. Both run without an app installer.
 The native edition has Fluent navigation, light/dark/system themes, a searchable
 multi-select catalog, a selected-step details pane, native conflict dialogs, and
 a collapsible activity drawer. Navigation adapts to the window width.
-Applications, Scripts, and Task Sequences remain explicitly marked as coming soon.
+Scripts and Task Sequences remain explicitly marked as coming soon.
+
+### Create or update applications
+
+The **Applications** page provides expandable cards for Firefox, Thunderbird,
+Notepad++, VLC Media Player, 7-Zip, Jiffshot, Paint.NET, OBS Studio, and VS Code.
+The initial catalog follows the applications in the
+[application-generation script](https://github.com/2pintsoftware/2Pint-DeployR/blob/main/Automation/Generate-AppContentItems.ps1)
+in the separate 2Pint-DeployR repository; that script is not executed by the app.
+
+1. Configure the DeployR API and StifleR Dashboard URLs in **Settings**, pointing
+   both to the intended environment, and select **Connect**.
+2. Open **Applications** or select **Refresh versions**. Each card shows the
+   successfully uploaded version and last update from DeployR, the latest online
+   version, and whether it is missing, current, or needs an update. Online checks
+   query vendor metadata without downloading installers; they also work while
+   disconnected. Unknown uploaded versions and failed lookups are shown explicitly.
+3. Expand a card to choose its supported architecture, Mozilla language (when
+   applicable), and separate **Content item tags** and **Version tags**. These
+   settings, batch-selection checkboxes, and upload preferences are saved as they
+   change. Changing architecture/language invalidates the displayed online version;
+   refresh to check again.
+4. Use a card's **Review and create/update**, or check multiple cards and select
+   **Review selected applications**. Enter Dashboard credentials once for the
+   operation. A fresh Dashboard preflight and online lookup precede confirmation.
+   Same or older versions are skipped without downloading. When existing content
+   has no recognizable numeric version description, a confirmed upload is allowed.
+5. Review the proposed actions. By default, uploads create or overwrite **version 1**;
+   check **Create a new version instead of overwriting version 1** per app to keep
+   version 1 and create another version. Other versions are unchanged. Downloads
+   are retained under the configured download folder's `Applications` subfolder.
+   Installers are not executed locally. Paint.NET's archive is extracted for MSI
+   installation, and HTML/DOS-only EXE downloads are rejected.
+6. Review and activate successful uploads under **Your DeployR server > Content items**.
+   Versions remain in development with their silent installation command and an
+   `Application version: ...` description. Existing tags are preserved; **Windows**
+   and architecture tags are added automatically to both item and version, with
+   your additional tags added only to their specified target.
+
+Downloads require an HTTPS vendor/release source and a matching published SHA-256
+digest, or a valid expected-publisher signature when no digest is published.
+Internet access and sufficient local/server space are required. Vendor naming
+changes, missing architecture-specific assets, or public GitHub API rate limits
+cause explicit lookup errors; retry refresh when appropriate. These checks do not
+prove that every installer works in every task sequence: validate licensing,
+supported Windows versions, and silent installation in your environment.
+
+Batch uploads run sequentially. A failed upload is reported on its card, and
+remaining apps continue; preflight failures abort before any uploads. Completed
+changes are not rolled back. Build comparisons are version-only, so changing tags,
+language, or architecture at the same version does not force re-upload. Use the
+existing bulk content editor to change tags on already-current content.
+
+### Build an offline Office application
+
+The **Office** page downloads the current Microsoft Office Deployment Tool (ODT),
+uses it to download Office files, and uploads a folder-type Application through
+the StifleR Dashboard. You need internet access, enough local space for the
+download, server space for packaging, and a dashboard account permitted to
+create and upload content. Office downloads can be several gigabytes.
+
+1. In **Settings**, enter the HTTPS StifleR Dashboard URL for the intended
+   DeployR server, for example `https://server.example:9000/Dashboard`. Choose an Office working folder if the default
+   `%ProgramData%\DeployRMarket\Office` is not suitable. Files are retained
+   in a unique subfolder for each attempt, including failed or cancelled attempts.
+2. Open **Office**. Choose **Default**, **Variant 1**, **Variant 2**, or
+   **Variant 3** from **Office Apps**, then choose
+   a Microsoft 365 suite, optional Visio, Project, and Access Runtime products,
+   architecture, update channel, primary language, and any additional language
+   IDs. Select app-exclusion checkboxes and the display, license acceptance, and
+   MSI-removal settings. Office license acceptance defaults to checked.
+   Alternatively, import an XML
+   exported from the [Office Customization Tool](https://config.office.com/deploymentsettings);
+   imported XML takes precedence over the page's common settings.
+   The default application name is **Microsoft Office 365**.
+   Each variant keeps its own complete set of Office selections, including the
+   XML path, separate **Content item tags** and **Version tags**, and upload-version
+   preference. Variant names default to
+   **Microsoft Office 365 variant 1** (and similarly for 2 and 3). Edit
+   **Variant name suffix** to customize the part after **Microsoft Office 365**;
+   clearing it restores the numbered default. The displayed application name is
+   read-only. The selected profile is remembered across launches, and existing
+   Office settings become the Default profile. Use distinct suffixes: these are
+   separate installers/content items, not versions of one content item. Renaming
+   a suffix targets the new name on the next upload; it does not rename or delete
+   existing server items.
+   When connected to DeployR, the status panel automatically checks the matching
+   content item when you open the page or connect from it. It shows whether the
+   item exists, its last-modified time (in local time, converting DeployR's
+   Unix-second timestamps or ISO dates), and the highest build
+   recorded on successfully uploaded versions. Below it, Microsoft's public
+   release metadata supplies the latest build for the selected channel without
+   downloading Office. Imported XML selects the channel; a pinned XML version is
+   displayed separately from the latest online build.
+   Use **Refresh status** after changing the name, channel, or XML path, or after
+   an upload. Missing build/date metadata is shown as unknown/not recorded, and
+   lookup failures are explicitly displayed. This read-only check uses your
+   connected DeployR API session, not the independently configured Dashboard
+   upload destination; ensure both settings refer to the intended server.
+3. Choose **Review and build Office application** and enter your dashboard AD
+   credentials when prompted. Credentials are not saved. By default, uploads
+   overwrite version 1 (or create it if missing), leaving other versions unchanged.
+   Check **Create a new version instead of overwriting version 1** to retain
+   version 1 and upload a new version. If the name already exists,
+   review its ID and explicitly confirm the selected operation. Duplicate names
+   and existing items that are not folder-type Applications are rejected.
+4. Confirm the download and upload. The app verifies the ODT's Microsoft signature,
+   extracts it silently, runs `setup.exe /download`, and uploads the folder's
+   files. The server creates the WIM; the app does not capture one locally.
+   Silent ODT extraction accepts the ODT license. The separate
+   Office installation license setting is controlled by the configuration XML.
+5. In **Your DeployR server > Content items**, review and activate the new
+   in-development version when ready. Its installation command is
+   `setup.exe /configure configuration.xml`.
+   The content item and uploaded version descriptions include the build number
+   detected from the downloaded `Office\Data` folders. After a successful upload,
+   the item description reflects the most recently uploaded build; other version
+   descriptions are unchanged.
+
+Before downloading, the app checks Microsoft's public Office release metadata for
+the configured channel (or the explicit `Version` in imported XML) and compares it
+with build numbers recorded on successfully uploaded versions of the matching item.
+The review dialog shows when a newer build is available. Same or older builds skip
+the download and upload; the worker repeats the comparison after downloading to
+avoid uploading a build that is no longer newer. This also applies when creating a
+new version. If existing versions have no recognized build description, the app
+cannot compare them and permits a confirmed upload. Release lookup requires internet
+access and a recognized channel; lookup failures are reported rather than assumed
+to mean an update is available.
+
+Successful uploads add **Windows**, **x64** or **x86**, and the configuration's
+explicit language IDs (including additional languages) to both the content item and
+uploaded version, preserving existing tags. Additional **Content item tags** and
+**Version tags** are saved separately per Office profile and added only to the
+chosen target during an upload. Imported configurations must specify
+an architecture and explicit language IDs for tagging. Existing server items are
+not renamed automatically.
+
+The dashboard URL selects the server receiving the Office application independently
+of the DeployR API connection. Confirm it points to the intended environment.
+Office page selections are saved as they change and restored the next time the
+app opens, including the optional XML path. Clear that path to use the page's
+settings instead of the imported XML.
+
+The app removes the imported `Add` element's `SourcePath` and `DownloadPath` so
+the package uses its local Office files; other imported settings are preserved.
+For form-generated XML, the primary language is listed first for every product;
+additional language IDs are comma-separated and duplicates are removed. Visio and
+Project support fewer languages than Microsoft 365 Apps. In particular, they
+do not support `en-GB`, `fr-CA`, or `es-MX`. Check Microsoft's
+[Visio language list](https://support.microsoft.com/en-us/visio/display-languages-supported-in-the-visio-desktop-app)
+and verify language and licensing compatibility before building. Volume-licensed
+Visio and Project must use the same update channel as Microsoft 365 Apps. Excluding
+OneDrive adds both `OneDrive` and `Groove` exclusions, including to additional
+products; other exclusions apply to the Microsoft 365 suite.
+Review the XML carefully: product keys and other settings are stored in the
+working folder and uploaded to DeployR. Settings such as `MatchOS` or CDN
+fallback may require extra files or network access on target machines; test
+your configuration before deployment. An upload or cancellation may leave a
+content item or empty version on the server. Check the activity log and server
+before retrying; the downloaded files remain in the working folder.
 
 The **Your DeployR server** navigation section becomes available after connecting.
 It provides searchable lists of custom step definitions (excluding

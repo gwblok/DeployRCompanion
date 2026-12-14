@@ -21,6 +21,11 @@
     2026-12-11 - Retain authenticated worker sessions and allow cancellation during sign-in.
     2026-12-11 - Report import permissions separately from connection status.
     2026-12-11 - Review GUID/name conflicts and optionally save a Windows-encrypted passcode.
+    2026-12-12 - Preserve the WinUI Office working-folder setting.
+    2026-12-13 - Preserve the WinUI dashboard URL setting.
+    2026-12-13 - Preserve WinUI Office selections in shared settings.
+    2026-12-13 - Preserve the WinUI Office variants and selected profile.
+    2026-12-13 - Preserve WinUI application selections and independent item/version tags.
 #>
 
 [CmdletBinding()]
@@ -39,7 +44,9 @@ $defaultModule = Join-Path $env:ProgramFiles '2Pint Software\DeployR\Client\PSMo
 New-Item -ItemType Directory -Path $dataRoot -Force | Out-Null
 $settings = [ordered]@{
     server = ''
+    dashboardUrl = ''
     downloadPath = (Join-Path $dataRoot 'Downloads')
+    officePath = (Join-Path $dataRoot 'Office')
     modulePath = $defaultModule
     theme = 'System'
     alwaysOverwrite = $false
@@ -57,6 +64,9 @@ if (Test-Path -LiteralPath $settingsPath) {
                 }
                 else { $settings[$key] = [string]$saved.$key }
             }
+        }
+        foreach ($key in @('office', 'officeVariants', 'selectedOfficeProfile', 'applications')) {
+            if ($saved.PSObject.Properties.Name -contains $key) { $settings[$key] = $saved.$key }
         }
     }
     catch {
@@ -222,7 +232,7 @@ function Save-Settings {
         throw 'Download folder must be an absolute path.'
     }
     if ([string]::IsNullOrWhiteSpace($settings.modulePath)) { throw 'Enter the DeployR.Utility module path.' }
-    $settings | ConvertTo-Json | Set-Content -LiteralPath $settingsPath -Encoding utf8
+    $settings | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $settingsPath -Encoding utf8
 }
 
 function Set-ConnectionStatus {
