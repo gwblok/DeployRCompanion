@@ -41,6 +41,22 @@ multi-select catalog, a selected-step details pane, native conflict dialogs, and
 a collapsible activity drawer. Navigation adapts to the window width.
 Scripts and Task Sequences remain explicitly marked as coming soon.
 
+### Support
+
+The native edition's **Support** page sits immediately above **Settings** in the
+navigation pane. It links to the Companion and DeployR GitHub repositories and
+lists the public HTTPS hosts used for catalog access,
+application release checks/downloads, and Office package creation. All support
+is provided by the community. Log issues on [GitHub](https://github.com/gwblok/DeployRCompanion/issues);
+ask for help in [r/DeployR](https://www.reddit.com/r/DeployR) or the
+[2Pint community on WinAdmins Discord](https://discord.gg/winadmins). DeployR and StifleR Dashboard hosts are environment-specific and are shown by
+the URLs configured in **Settings**. Application uploads use the authenticated
+DeployR connection; Office uploads still use the StifleR Dashboard. Office
+setup and downloaded installers can contact additional CDN endpoints; use the
+linked Microsoft 365 endpoint list and your
+organization's network logs for the complete allowlist. URLs embedded in
+imported step definitions are outside the Companion app's own network requests.
+
 ### Create or update applications
 
 The **Applications** page provides expandable cards for Firefox, Thunderbird,
@@ -49,8 +65,9 @@ The initial catalog follows the applications in the
 [application-generation script](https://github.com/2pintsoftware/2Pint-DeployR/blob/main/Automation/Generate-AppContentItems.ps1)
 in the separate 2Pint-DeployR repository; that script is not executed by the app.
 
-1. Configure the DeployR API and StifleR Dashboard URLs in **Settings**, pointing
-   both to the intended environment, and select **Connect**.
+1. Configure the DeployR API URL in **Settings** and select **Connect**. Application
+   checks and uploads use this authenticated DeployR connection; they do not
+   require a separate StifleR Dashboard sign-in.
 2. Open **Applications** or select **Refresh versions**. Each card shows the
    successfully uploaded version and last update from DeployR, the latest online
    version, and whether it is missing, current, or needs an update. Online checks
@@ -58,39 +75,47 @@ in the separate 2Pint-DeployR repository; that script is not executed by the app
    disconnected. Unknown uploaded versions and failed lookups are shown explicitly.
 3. Expand a card to choose its supported architecture, Mozilla language (when
    applicable), and separate **Content item tags** and **Version tags**. These
+   fields load the content item's tags and version 1's tags from DeployR; if
+   version 1 is absent, version tags come from the latest uploaded version. These
    settings, batch-selection checkboxes, and upload preferences are saved as they
    change. Changing architecture/language invalidates the displayed online version;
    refresh to check again.
 4. Use a card's **Review and create/update**, or check multiple cards and select
-   **Review selected applications**. Enter Dashboard credentials once for the
-   operation. A fresh Dashboard preflight and online lookup precede confirmation.
+   **Review selected applications**. A fresh DeployR preflight and online lookup
+   precede confirmation. The operation uses the connected DeployR session and
+   its passcode; no Dashboard credentials are requested.
    Same or older versions are skipped without downloading. When existing content
    has no recognizable numeric version description, a confirmed upload is allowed.
 5. Review the proposed actions. By default, uploads create or overwrite **version 1**;
    check **Create a new version instead of overwriting version 1** per app to keep
    version 1 and create another version. Other versions are unchanged. Downloads
    are retained under the configured download folder's `Applications` subfolder.
-   Installers are not executed locally. Paint.NET's archive is extracted for MSI
+   Windows DISM creates the WIM locally before the authenticated DeployR upload;
+   installers are not executed locally. Paint.NET's archive is extracted for MSI
    installation, and HTML/DOS-only EXE downloads are rejected.
 6. Review and activate successful uploads under **Your DeployR server > Content items**.
    Versions remain in development with their silent installation command and an
-   `Application version: ...` description. Existing tags are preserved; **Windows**
-   and architecture tags are added automatically to both item and version, with
-   your additional tags added only to their specified target.
+   `Application version: ...` description. Existing content-item and version tags
+   are loaded into their respective fields. On upload, each field replaces the
+   user tags on that target, so removing a tag removes it; **Windows** and the
+   selected architecture are always added automatically to both.
 
 Downloads require an HTTPS vendor/release source and a matching published SHA-256
 digest, or a valid expected-publisher signature when no digest is published.
 Internet access and sufficient local/server space are required. Vendor naming
 changes, missing architecture-specific assets, or public GitHub API rate limits
-cause explicit lookup errors; retry refresh when appropriate. These checks do not
-prove that every installer works in every task sequence: validate licensing,
+cause explicit lookup errors; retry refresh when appropriate. Application uploads
+also require Windows' `New-WindowsImage` DISM command. The connected DeployR
+identity must have permission to create and update content items and versions;
+a successful read-only connection does not imply write access. These checks do
+not prove that every installer works in every task sequence: validate licensing,
 supported Windows versions, and silent installation in your environment.
 
 Batch uploads run sequentially. A failed upload is reported on its card, and
 remaining apps continue; preflight failures abort before any uploads. Completed
 changes are not rolled back. Build comparisons are version-only, so changing tags,
 language, or architecture at the same version does not force re-upload. Use the
-existing bulk content editor to change tags on already-current content.
+existing bulk content editor for tag-only changes to already-current content.
 
 ### Build an offline Office application
 
@@ -424,6 +449,9 @@ re-enter it there. If decryption fails, the app displays a warning and leaves
 the password field empty. Uncheck **Save passcode to settings file** and save
 settings (or close normally) to remove the encrypted value; the current
 in-memory passcode and connection remain available until changed/disconnected.
+**Automatically connect to DeployR at startup** is a separate, unchecked-by-default
+option. It is enabled only when the server URL and passcode are saved; the app
+uses the DPAPI-protected passcode to reconnect when launched.
 Encryption protects the saved file, not against processes running as your
 Windows user or an administrator. Keep the option disabled on shared accounts.
 

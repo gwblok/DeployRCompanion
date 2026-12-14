@@ -60,6 +60,11 @@
                     <NavigationViewItem.Icon><SymbolIcon Symbol="Edit" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
+            <NavigationView.FooterMenuItems>
+                <NavigationViewItem Content="Support" Tag="support" AutomationProperties.AutomationId="SupportNav">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE774;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.FooterMenuItems>
             <NavigationView.PaneFooter>
                 <TextBlock Text="Built for DeployR" Margin="24,16" FontSize="12"
                            Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
@@ -526,8 +531,14 @@
                             <StackPanel Spacing="8">
                                 <StackPanel Orientation="Horizontal" Spacing="20">
                                     <TextBlock Text="Passcode (optional)" VerticalAlignment="Center" />
-                                    <CheckBox x:Name="SavePasscodeBox" Content="Save passcode to settings file" AutomationProperties.AutomationId="SavePasscodeBox" />
+                                    <CheckBox x:Name="SavePasscodeBox" Content="Save passcode to settings file"
+                                              Checked="SavePasscode_Changed" Unchecked="SavePasscode_Changed"
+                                              AutomationProperties.AutomationId="SavePasscodeBox" />
                                 </StackPanel>
+                                <CheckBox x:Name="AutoConnectBox" Content="Automatically connect to DeployR at startup"
+                                          IsEnabled="False" AutomationProperties.AutomationId="AutoConnectBox" />
+                                <TextBlock Text="Requires a saved DeployR server URL and passcode. This option is off by default."
+                                           TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <PasswordBox x:Name="PasscodeBox" PasswordChanged="Passcode_Changed" AutomationProperties.AutomationId="PasscodeBox" />
                                 <TextBlock Text="Saved passcodes are Windows-encrypted for this user and computer. Leave blank for normal DeployR sign-in."
                                            TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -540,6 +551,90 @@
                             </StackPanel>
                             <TextBlock Text="Settings are saved on normal close. Client extraction requires running this app as administrator; the server certificate must be trusted."
                                        TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </ScrollViewer>
+                    <ScrollViewer x:Name="SupportPane" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
+                                  AutomationProperties.AutomationId="SupportScroll">
+                        <StackPanel Spacing="16" MaxWidth="900" HorizontalAlignment="Stretch">
+                            <TextBlock Text="Support" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                            <TextBlock Text="All DeployR Companion support is provided by the community. Log issues on GitHub; ask for help in the DeployR Reddit community or the 2Pint community on WinAdmins Discord."
+                                       TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="Project links and network allowlist" FontWeight="SemiBold" />
+                            <TextBlock Text="Allow outbound HTTPS (TCP 443) to the vendor hosts below. Your DeployR and StifleR server URLs use the hostnames and ports configured in Settings."
+                                       TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <Border CornerRadius="12" Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="GitHub project links" FontWeight="SemiBold" />
+                                    <HyperlinkButton Content="DeployR Companion repository"
+                                                     NavigateUri="https://github.com/gwblok/DeployRCompanion"
+                                                     AutomationProperties.AutomationId="CompanionRepositoryLink" />
+                                    <HyperlinkButton Content="DeployR Companion step definitions"
+                                                     NavigateUri="https://github.com/gwblok/DeployRCompanion/tree/main/StepDefinitions"
+                                                     AutomationProperties.AutomationId="StepDefinitionsLink" />
+                                    <HyperlinkButton Content="DeployR application-generation source"
+                                                     NavigateUri="https://github.com/2pintsoftware/2Pint-DeployR/blob/main/Automation/Generate-AppContentItems.ps1"
+                                                     AutomationProperties.AutomationId="DeployRSourceLink" />
+                                    <HyperlinkButton Content="Log an issue on GitHub"
+                                                     NavigateUri="https://github.com/gwblok/DeployRCompanion/issues"
+                                                     AutomationProperties.AutomationId="IssuesLink" />
+                                    <HyperlinkButton Content="Get help in the DeployR Reddit community"
+                                                     NavigateUri="https://www.reddit.com/r/DeployR"
+                                                     AutomationProperties.AutomationId="DeployRRedditLink" />
+                                    <HyperlinkButton Content="Get help in the 2Pint community on WinAdmins Discord"
+                                                     NavigateUri="https://discord.gg/winadmins"
+                                                     AutomationProperties.AutomationId="WinAdminsDiscordLink" />
+                                </StackPanel>
+                            </Border>
+                            <Border CornerRadius="12" Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="GitHub — catalog and application releases" FontWeight="SemiBold" />
+                                    <TextBlock Text="The step catalog uses the GitHub contents API and raw file downloads. Applications also query GitHub release metadata and follow validated release-download redirects."
+                                               TextWrapping="Wrap" />
+                                    <TextBlock x:Name="GitHubHostsText"
+                                               Text="api.github.com&#x0a;raw.githubusercontent.com&#x0a;github.com&#x0a;release-assets.githubusercontent.com&#x0a;objects.githubusercontent.com"
+                                               FontFamily="Consolas" IsTextSelectionEnabled="True" TextWrapping="Wrap"
+                                               AutomationProperties.AutomationId="GitHubHostsText" />
+                                </StackPanel>
+                            </Border>
+                            <Border CornerRadius="12" Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="Applications — vendor release checks and downloads" FontWeight="SemiBold" />
+                                    <TextBlock Text="Mozilla (Firefox and Thunderbird):&#x0a;product-details.mozilla.org&#x0a;archive.mozilla.org&#x0a;download-installer.cdn.mozilla.net&#x0a;download.cdn.mozilla.net"
+                                               FontFamily="Consolas" IsTextSelectionEnabled="True" TextWrapping="Wrap"
+                                               AutomationProperties.AutomationId="MozillaHostsText" />
+                                    <TextBlock Text="VideoLAN (VLC): download.videolan.org"
+                                               FontFamily="Consolas" IsTextSelectionEnabled="True" TextWrapping="Wrap" />
+                                    <TextBlock Text="Visual Studio Code:&#x0a;update.code.visualstudio.com&#x0a;vscode.download.prss.microsoft.com&#x0a;az764295.vo.msecnd.net"
+                                               FontFamily="Consolas" IsTextSelectionEnabled="True" TextWrapping="Wrap"
+                                               AutomationProperties.AutomationId="VsCodeHostsText" />
+                                </StackPanel>
+                            </Border>
+                            <Border CornerRadius="12" Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="Microsoft 365 Apps — Office package creation" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="OfficeHostsText"
+                                               Text="clients.config.office.net (release metadata)&#x0a;www.microsoft.com (Office Deployment Tool details)&#x0a;download.microsoft.com (Office Deployment Tool download)&#x0a;officecdn.microsoft.com (Office content; additional Microsoft 365 endpoints may apply)"
+                                               FontFamily="Consolas" IsTextSelectionEnabled="True" TextWrapping="Wrap"
+                                               AutomationProperties.AutomationId="OfficeHostsText" />
+                                    <HyperlinkButton Content="Microsoft 365 URLs and IP address ranges"
+                                                     NavigateUri="https://learn.microsoft.com/microsoft-365/enterprise/urls-and-ip-address-ranges"
+                                                     AutomationProperties.AutomationId="Microsoft365EndpointsLink" />
+                                </StackPanel>
+                            </Border>
+                            <Border CornerRadius="12" Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="Your DeployR and StifleR servers" FontWeight="SemiBold" />
+                                    <TextBlock Text="The DeployR server URL is used for connection checks, client downloads, inventory, and content operations. The StifleR Dashboard URL is used for Office and application lookups and uploads. Allow the configured hostnames and ports in Settings; these are environment-specific and cannot be listed as fixed public URLs."
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="Office setup and downloaded installers can contact additional vendor CDN endpoints. Imported step definitions may also reference their own download hosts; those are not Companion app requests. Use the linked vendor endpoint documentation and your organization's proxy/firewall logs for a complete environment-specific allowlist."
+                                       TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                     </ScrollViewer>
                     <StackPanel x:Name="PlaceholderPane" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="16" MaxWidth="420">

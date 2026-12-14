@@ -24,6 +24,7 @@
     2026-12-13 - Verify connected Office status, complete builds, missing metadata, duplicates, and read failures.
     2026-12-13 - Verify Unix-second Office update timestamps and reject out-of-range values.
     2026-12-13 - Verify multi-application status with two-part versions and missing items.
+    2026-12-13 - Verify application status returns current item and version tags.
     2026-12-13 - Verify Companion worker names, protocol identifiers, and GitHub sources.
 #>
 
@@ -314,13 +315,17 @@ function Invoke-DeployRRestMethod {
     if ([DateTimeOffset]$status.lastModifiedDate -ne [DateTimeOffset]'2026-12-14T01:02:32Z' -or
         $status.uploadedBuild -ne '16.0.20625.20206') { throw 'DeployR Unix-second update date was not converted correctly.' }
     $officeFixture.versions[0].description = '26.06'
+    $officeFixture.tags = @('item-tag', 'shared')
     $officeFixture | ConvertTo-Json -Depth 10 | Set-Content "$env:COMPANION_TEST_LOG.existing"
     $appStatus = Invoke-FixtureOperation -Name 'applications-status' -Action ApplicationStatus -Request @{
         server = $request.server; modulePath = $module; names = @('Shared', 'Missing')
     } -Session $inventorySession
     if ($appStatus.items.Count -ne 2 -or $appStatus.items[0].uploadedBuild -ne '26.6.0.0' -or
-        $appStatus.items[1].id -or [DateTimeOffset]$appStatus.items[0].lastModifiedDate -ne [DateTimeOffset]'2026-12-14T01:02:32Z') {
-        throw 'Application status did not handle numeric versions, Unix timestamps, and missing items.'
+        $appStatus.items[1].id -or [DateTimeOffset]$appStatus.items[0].lastModifiedDate -ne [DateTimeOffset]'2026-12-14T01:02:32Z' -or
+        ($appStatus.items[0].itemTags -join ',') -ne 'item-tag,shared' -or
+        ($appStatus.items[0].versionTags -join ',') -ne 'version-tag,stable' -or
+        $appStatus.items[1].itemTags.Count -ne 0 -or $appStatus.items[1].versionTags.Count -ne 0) {
+        throw 'Application status did not return numeric versions, timestamps, missing items, and current tags.'
     }
     $officeFixture.lastModifiedDate = [long]::MaxValue
     $officeFixture | ConvertTo-Json -Depth 10 | Set-Content "$env:COMPANION_TEST_LOG.existing"

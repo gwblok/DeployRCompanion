@@ -2,10 +2,11 @@
 
 <#
 .SYNOPSIS
-    Tests dashboard-based Office content creation and upload.
+    Tests Office and application content creation and upload.
 .DESCRIPTION
-    Exercises the worker with a mock dashboard, including nested upload paths,
-    stale checks, and error propagation. No server is contacted.
+    Exercises Office uploads with a mock dashboard and application uploads with
+    a mock authenticated DeployR module, including stale checks and new versions.
+    No server is contacted.
 .EXAMPLE
     pwsh -NoProfile -File .\Tests\OfficeWorker.Tests.ps1
 .NOTES
@@ -19,6 +20,8 @@
     2026-12-13 - Verify platform/language tags and skip same or older Office builds.
     2026-12-13 - Verify separate user tags and application installer uploads using the shared folder protocol.
     2026-12-13 - Run upload regressions against the renamed Companion worker.
+    2026-12-13 - Verify passcode-only DeployR API application uploads and new versions.
+    2026-12-13 - Verify current tags are replaced exactly and can be removed or cleared.
 #>
 
 [CmdletBinding()]
@@ -31,6 +34,16 @@ New-Item -ItemType Directory -Path $root | Out-Null
 $global:officeTest = @{ item = $null; writes = [System.Collections.Generic.List[string]]::new()
     files = [System.Collections.Generic.List[string]]::new(); chunks = [System.Collections.Generic.List[string]]::new()
     failUpload = $false; stopLargeFile = $false; versions = @{} }
+$global:deployRAppTest = @{ authenticated = $false; item = $null; calls = [System.Collections.Generic.List[string]]::new() }
+
+function global:New-WindowsImage {
+    [CmdletBinding()]
+    param([string]$CapturePath, [string]$ImagePath, [string]$Name)
+    if (-not (Test-Path -LiteralPath $CapturePath -PathType Container) -or $Name -ne 'Folder') {
+        throw 'Invalid application image capture request.'
+    }
+    [IO.File]::WriteAllText($ImagePath, 'fixture WIM')
+}
 
 function global:Invoke-RestMethod {
     [CmdletBinding()]
@@ -186,57 +199,186 @@ try {
         throw 'A file larger than 2 GB did not reach its first correctly sized upload chunk.'
     }
     Write-Host 'PASS: dashboard Office creation, nested paths, large-file chunks, stale preflight, and upload failures'
-    $global:officeTest.application = $true
-    $global:officeTest.item = $null
-    $global:officeTest.versions = @{}
-    $global:officeTest.writes.Clear()
-    $global:officeTest.files.Clear()
-    $global:officeTest.stopLargeFile = $false
+    $module = Join-Path $root 'MockDeployR.psm1'
+    @'
+function Connect-DeployR {
+    [CmdletBinding()] param([string]$Url, [string]$Passcode)
+    if ($Url -ne 'https://example.test:7443' -or $Passcode -ne 'fixture-passcode') { throw 'Incorrect DeployR authentication parameters.' }
+    $global:deployRAppTest.authenticated = $true
+    $global:deployRAppTest.calls.Add('connect')
+}
+function Get-DeployRMetadata {
+    [CmdletBinding()] param([string]$Type, [string]$Id, [int]$Version)
+    if (-not $global:deployRAppTest.authenticated) { throw 'DeployR authentication was not established.' }
+    if ($Type -eq 'StepDefinition') { return }
+    if ($Type -eq 'ContentItem') {
+        if ($Id -and $Id -ne $global:deployRAppTest.item.id) { throw 'Incorrect content item lookup.' }
+        return $global:deployRAppTest.item
+    }
+    if ($Type -eq 'ContentItemVersion') {
+        return $global:deployRAppTest.item.versions | Where-Object { [int]$_.versionNo -eq $Version } | Select-Object -First 1
+    }
+    throw "Unexpected metadata type: $Type"
+}
+function New-DeployRContentItem {
+    [CmdletBinding()] param([string]$Name, [string]$Description, [string]$Type, [string]$Purpose, [string[]]$Tags)
+    if ($global:deployRAppTest.item) { throw 'The test content item already exists.' }
+    $global:deployRAppTest.item = [pscustomobject]@{
+        id = 'a0b0c0d0-0000-0000-0000-000000000001'; name = $Name; contentItemType = $Type
+        contentItemPurpose = $Purpose; description = $Description; tags = @($Tags); versions = @()
+    }
+    $global:deployRAppTest.calls.Add('create-item')
+    return $global:deployRAppTest.item
+}
+function New-DeployRContentItemVersion {
+    [CmdletBinding()] param([string]$ContentItemId, [string]$Description, [string]$InstallationCommandLine, [string[]]$Tags)
+    if ($ContentItemId -ne $global:deployRAppTest.item.id) { throw 'Incorrect version parent.' }
+    $highest = @($global:deployRAppTest.item.versions | ForEach-Object { [int]$_.versionNo } | Measure-Object -Maximum).Maximum
+    $version = [pscustomobject]@{
+        versionNo = $(if ($highest) { $highest + 1 } else { 1 }); status = 'In_Development'
+        description = $Description; contentSize = 0; installationCommandLine = $InstallationCommandLine; tags = @($Tags)
+    }
+    $global:deployRAppTest.item.versions = @($global:deployRAppTest.item.versions) + $version
+    $global:deployRAppTest.calls.Add("create-version:$($version.versionNo)")
+    return $version
+}
+function Set-DeployRMetadata {
+    [CmdletBinding()] param([string]$Type, [object]$Object)
+    if ($Type -eq 'ContentItem') {
+        $global:deployRAppTest.item = $Object
+        $global:deployRAppTest.calls.Add('save-item')
+        return
+    }
+    if ($Type -eq 'ContentItemVersion') {
+        $versions = @($global:deployRAppTest.item.versions)
+        for ($index = 0; $index -lt $versions.Count; $index++) {
+            if ([int]$versions[$index].versionNo -eq [int]$Object.versionNo) { $versions[$index] = $Object }
+        }
+        $global:deployRAppTest.item.versions = $versions
+        $global:deployRAppTest.calls.Add("save-version:$($Object.versionNo)")
+        return
+    }
+    throw "Unexpected metadata update type: $Type"
+}
+function Invoke-DeployRRestMethod {
+    [CmdletBinding()] param([string]$RelativeUri, [string]$Method, [hashtable]$Form)
+    if (-not $global:deployRAppTest.authenticated -or $Method -ne 'POST' -or
+        $RelativeUri -notmatch '^/v1/ContentItem/[0-9a-f-]+/Versions/(\d+)/Upload\?precompressed=true$' -or
+        @($Form.files).Count -ne 1 -or $Form.files[0].Name -ne 'application-content.wim') {
+        throw 'Invalid authenticated precompressed upload.'
+    }
+    $versionNumber = [int]$Matches[1]
+    $version = $global:deployRAppTest.item.versions | Where-Object { [int]$_.versionNo -eq $versionNumber }
+    $version.contentSize = 128
+    $global:deployRAppTest.calls.Add("upload:$versionNumber")
+}
+'@ | Set-Content -LiteralPath $module -Encoding utf8
+    $global:deployRAppTest.item = [pscustomobject]@{
+        id = 'a0b0c0d0-0000-0000-0000-000000000001'; name = '7-Zip'; contentItemType = 'Folder'
+        contentItemPurpose = 'Application'; description = 'Application version: 1.2.2'; tags = @('existing-item')
+        versions = @([pscustomobject]@{
+            versionNo = 1; status = 'Active'; description = 'Application version: 1.2.2'
+            contentSize = 100; installationCommandLine = 'old-command'; tags = @('existing-version')
+        })
+    }
+    $global:deployRAppTest.authenticated = $false
+    $global:deployRAppTest.calls.Clear()
     $appFolder = Join-Path $root 'application'
     New-Item -ItemType Directory -Path $appFolder | Out-Null
     'fixture' | Set-Content (Join-Path $appFolder 'installer.msi')
-    $request = @{ dashboardUrl = 'https://example.test/Dashboard'; name = 'Jiffshot'; existingId = ''; contentFolder = $appFolder
-        installerFile = 'installer.msi'; installationCommand = 'msiexec.exe /i "installer.msi" /qn /norestart'
-        applicationVersion = '1.2.3'; architecture = 'x64'; itemTags = @('item-only'); versionTags = @('version-only') }
-    $request | ConvertTo-Json | Set-Content (Join-Path $run 'request.json')
-    & $worker -Action ApplicationCheck -WorkDirectory $run -Session $session -DashboardCredential $credential
-    & $worker -Action ApplicationUpload -WorkDirectory $run -Session $session -DashboardCredential $credential
-    $result = Get-Content (Join-Path $run 'result.json') -Raw | ConvertFrom-Json
-    if ($result.version -ne 1 -or ($global:officeTest.writes -join ',') -ne 'create,version,start,stop' -or
-        'content/installer.msi' -notin $global:officeTest.files -or
-        $global:officeTest.item.description -ne 'Application version: 1.2.3' -or
-        'item-only' -in $global:officeTest.versions[1].tags -or 'version-only' -in $global:officeTest.item.tags) {
-        throw 'Application upload protocol, descriptions, or independent tags failed.'
+    $appRun = Join-Path $root 'application-run'
+    New-Item -ItemType Directory -Path $appRun | Out-Null
+    $applicationSession = @{}
+    $request = @{ server = 'https://example.test:7443'; modulePath = $module; name = '7-Zip'
+        existingId = $global:deployRAppTest.item.id; contentFolder = $appFolder; installerFile = 'installer.msi'
+        installationCommand = 'msiexec.exe /i "installer.msi" /qn /norestart'; applicationVersion = '1.2.3'
+        architecture = 'x64'; itemTags = @('existing-item', 'item-only')
+        versionTags = @('existing-version', 'version-only'); createNewVersion = $true }
+    $request | ConvertTo-Json | Set-Content (Join-Path $appRun 'request.json')
+    $dashboardWritesBefore = $global:officeTest.writes.Count
+    & $worker -Action ApplicationCheck -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $check = Get-Content (Join-Path $appRun 'result.json') -Raw | ConvertFrom-Json
+    if ($check.id -ne $request.existingId -or $check.uploadedBuild -ne '1.2.2.0' -or
+        $global:deployRAppTest.calls[0] -ne 'connect') {
+        throw 'Application preflight did not use the DeployR passcode session.'
     }
-    $request.existingId = $result.id
+    $versionOneBefore = $global:deployRAppTest.item.versions[0] | ConvertTo-Json -Compress
+    & $worker -Action ApplicationUpload -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $result = Get-Content (Join-Path $appRun 'result.json') -Raw | ConvertFrom-Json
+    $versionTwo = $global:deployRAppTest.item.versions | Where-Object { $_.versionNo -eq 2 }
+    if ($result.version -ne 2 -or $global:deployRAppTest.calls -notcontains 'upload:2' -or
+        ($global:deployRAppTest.item.versions[0] | ConvertTo-Json -Compress) -ne $versionOneBefore -or
+        $global:deployRAppTest.item.description -ne 'Application version: 1.2.3' -or
+        'existing-item' -notin $global:deployRAppTest.item.tags -or 'item-only' -notin $global:deployRAppTest.item.tags -or
+        'Windows' -notin $global:deployRAppTest.item.tags -or 'x64' -notin $global:deployRAppTest.item.tags -or
+        'existing-version' -notin $global:deployRAppTest.item.versions[0].tags -or
+        'existing-version' -notin $versionTwo.tags -or 'version-only' -notin $versionTwo.tags -or 'Windows' -notin $versionTwo.tags -or
+        'x64' -notin $versionTwo.tags -or $versionTwo.contentSize -le 0 -or
+        $versionTwo.status -ne '2' -or
+        $versionTwo.installationCommandLine -ne 'msiexec.exe /i "installer.msi" /qn /norestart' -or
+        $global:officeTest.writes.Count -ne $dashboardWritesBefore) {
+        throw 'Passcode-only application upload did not create an isolated, verified in-development version.'
+    }
     foreach ($sameOrOlder in @('1.2.3', '1.2.2')) {
         $request.applicationVersion = $sameOrOlder
-        $request | ConvertTo-Json | Set-Content (Join-Path $run 'request.json')
-        & $worker -Action ApplicationUpload -WorkDirectory $run -Session $session -DashboardCredential $credential
-        $skipped = Get-Content (Join-Path $run 'result.json') -Raw | ConvertFrom-Json
-        if (-not $skipped.skipped -or $global:officeTest.writes.Count -ne 4) { throw 'Application same/older version was not skipped.' }
+        $request | ConvertTo-Json | Set-Content (Join-Path $appRun 'request.json')
+        $callsBeforeSkip = $global:deployRAppTest.calls.Count
+        & $worker -Action ApplicationUpload -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+        $skipped = Get-Content (Join-Path $appRun 'result.json') -Raw | ConvertFrom-Json
+        if (-not $skipped.skipped -or $global:deployRAppTest.calls.Count -ne $callsBeforeSkip) {
+            throw 'Application same/older version was not skipped before writing.'
+        }
     }
     $request.applicationVersion = '1.2.4'
-    $request | ConvertTo-Json | Set-Content (Join-Path $run 'request.json')
-    & $worker -Action ApplicationUpload -WorkDirectory $run -Session $session -DashboardCredential $credential
-    if ($global:officeTest.versions.Count -ne 1) { throw 'Application default did not overwrite version 1.' }
+    $request.createNewVersion = $false
+    $request.itemTags = @('item-only')
+    $request.versionTags = @('existing-version', 'version-only')
+    $request | ConvertTo-Json | Set-Content (Join-Path $appRun 'request.json')
+    & $worker -Action ApplicationUpload -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    if ($global:deployRAppTest.item.versions.Count -ne 2 -or
+        $global:deployRAppTest.item.versions[0].description -ne 'Application version: 1.2.4' -or
+        $global:deployRAppTest.item.versions[1].description -ne 'Application version: 1.2.3' -or
+        'existing-item' -in $global:deployRAppTest.item.tags -or 'item-only' -notin $global:deployRAppTest.item.tags -or
+        'existing-version' -notin $global:deployRAppTest.item.versions[0].tags -or
+        'version-only' -notin $global:deployRAppTest.item.versions[0].tags) {
+        throw 'Application version 1 overwrite changed the wrong version.'
+    }
     $request.applicationVersion = '1.2.5'
-    $request.createNewVersion = $true
-    $request | ConvertTo-Json | Set-Content (Join-Path $run 'request.json')
-    & $worker -Action ApplicationUpload -WorkDirectory $run -Session $session -DashboardCredential $credential
-    if ($global:officeTest.versions.Count -ne 2) { throw 'Application optional new version was not created.' }
+    $request.versionTags = @()
+    $request | ConvertTo-Json | Set-Content (Join-Path $appRun 'request.json')
+    & $worker -Action ApplicationUpload -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    if ('item-only' -notin $global:deployRAppTest.item.tags -or
+        @($global:deployRAppTest.item.versions[0].tags | Where-Object { $_ -notin @('Windows', 'x64') }).Count -gt 0 -or
+        @($global:deployRAppTest.item.versions[0].tags).Count -ne 2) {
+        throw 'Clearing version tags changed item tags or retained removed version tags.'
+    }
     $request.applicationVersion = '1.2.6'
+    $request.itemTags = @()
+    $request.versionTags = @()
+    $request | ConvertTo-Json | Set-Content (Join-Path $appRun 'request.json')
+    & $worker -Action ApplicationUpload -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    if (@($global:deployRAppTest.item.tags | Where-Object { $_ -notin @('Windows', 'x64') }).Count -gt 0 -or
+        @($global:deployRAppTest.item.tags).Count -ne 2 -or
+        @($global:deployRAppTest.item.versions[0].tags | Where-Object { $_ -notin @('Windows', 'x64') }).Count -gt 0 -or
+        @($global:deployRAppTest.item.versions[0].tags).Count -ne 2) {
+        throw 'Empty item and version tag fields did not clear user tags.'
+    }
+    $request.applicationVersion = '1.2.7'
+    $request.createNewVersion = $true
     $request.itemTags = @(42)
-    $writesBeforeInvalid = $global:officeTest.writes.Count
-    $request | ConvertTo-Json | Set-Content (Join-Path $run 'request.json')
+    $writesBeforeInvalid = $global:deployRAppTest.calls.Count
+    $request | ConvertTo-Json | Set-Content (Join-Path $appRun 'request.json')
     $failed = $false
-    try { & $worker -Action ApplicationUpload -WorkDirectory $run -Session $session -DashboardCredential $credential }
+    try { & $worker -Action ApplicationUpload -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode' }
     catch { $failed = $_.Exception.Message -like '*tags must be text*' }
-    if (-not $failed -or $global:officeTest.writes.Count -ne $writesBeforeInvalid) { throw 'Invalid tags caused server writes.' }
-    Write-Host 'PASS: application folder upload, numeric versions, overwrite/new-version policy, and separate validated tags'
+    if (-not $failed -or $global:deployRAppTest.calls.Count -ne $writesBeforeInvalid) { throw 'Invalid tags caused server writes.' }
+    Write-Host 'PASS: passcode-only application preflight/upload, new-version isolation, overwrite policy, and validation'
 }
 finally {
     Remove-Item Function:\global:Invoke-RestMethod -ErrorAction SilentlyContinue
+    Remove-Item Function:\global:New-WindowsImage -ErrorAction SilentlyContinue
+    Remove-Module MockDeployR -ErrorAction SilentlyContinue
+    Remove-Variable deployRAppTest -Scope Global -ErrorAction SilentlyContinue
     Remove-Variable officeTest -Scope Global -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }

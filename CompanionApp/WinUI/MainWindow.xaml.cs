@@ -65,6 +65,8 @@ public sealed partial class MainWindow : Window
         {
             passcodeWarning = "The saved passcode could not be decrypted for this Windows user and computer. Re-enter it in Settings.";
         }
+        AutoConnectBox.IsChecked = settings.AutoConnect;
+        UpdateAutoConnectAvailability();
         officeProfile = settings.SelectedOfficeProfile;
         OfficeProfile.SelectedIndex = officeProfile;
         RestoreOfficeSettings(CurrentOfficeSettings);
@@ -85,6 +87,8 @@ public sealed partial class MainWindow : Window
             await ReadClientInfoAsync(token);
         });
         if (passcodeWarning is not null) Notify("Saved passcode unavailable", passcodeWarning, InfoBarSeverity.Warning);
+        if (AutoConnectBox.IsEnabled && AutoConnectBox.IsChecked == true)
+            await ExecuteAsync(ConnectToDeployRAsync);
     }
 
     private async void Navigation_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -94,14 +98,15 @@ public sealed partial class MainWindow : Window
         serverSection = tag?.StartsWith("server-", StringComparison.Ordinal) == true ? tag["server-".Length..] : null;
         CatalogPane.Visibility = tag == "steps" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPane.Visibility = tag == "settings" ? Visibility.Visible : Visibility.Collapsed;
+        SupportPane.Visibility = tag == "support" ? Visibility.Visible : Visibility.Collapsed;
         OfficePane.Visibility = tag == "office" ? Visibility.Visible : Visibility.Collapsed;
         ApplicationsPane.Visibility = tag == "applications" ? Visibility.Visible : Visibility.Collapsed;
         ServerPane.Visibility = serverSection is not null and not "edit" ? Visibility.Visible : Visibility.Collapsed;
         ContentEditPane.Visibility = serverSection == "edit" ? Visibility.Visible : Visibility.Collapsed;
-        PlaceholderPane.Visibility = serverSection is null && tag is not ("steps" or "settings" or "office" or "applications") ? Visibility.Visible : Visibility.Collapsed;
+        PlaceholderPane.Visibility = serverSection is null && tag is not ("steps" or "settings" or "support" or "office" or "applications") ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = tag switch
         {
-            "steps" => "Step definitions", "settings" => "Settings", "applications" => "Applications",
+            "steps" => "Step definitions", "settings" => "Settings", "support" => "Support", "applications" => "Applications",
             "scripts" => "Scripts", "tasks" => "Task sequences", "office" => "Office",
             "server-steps" => "Your custom step definitions", "server-content" => "Your content items",
             "server-boot" => "Windows x64 boot images", "server-edit" => "Bulk edit content", _ => "DeployR Companion"
@@ -114,6 +119,8 @@ public sealed partial class MainWindow : Window
             ? "Live, read-only information from your connected DeployR server."
             : tag == "settings"
             ? "Your server. Your workspace. Your preferred look."
+            : tag == "support"
+            ? "Project links and outbound network destinations used by Companion."
             : "Discover useful content. Bring it into your deployments.";
         UpdateSelection();
         if (serverSection is not null && connected)
@@ -359,6 +366,7 @@ public sealed partial class MainWindow : Window
         settings.Theme = (string)((ComboBoxItem)ThemeBox.SelectedItem).Content;
         settings.AlwaysOverwrite = OverwriteBox.IsChecked == true;
         settings.SavePasscode = SavePasscodeBox.IsChecked == true;
+        settings.AutoConnect = AutoConnectBox.IsEnabled && AutoConnectBox.IsChecked == true;
         UpdateOfficeSettings(CaptureOfficeSettings());
         store.Save(settings, PasscodeBox.Password);
     }
@@ -528,8 +536,29 @@ public sealed partial class MainWindow : Window
         if (!loading) ApplyTheme();
     }
 
-    private void ConnectionSetting_Changed(object sender, TextChangedEventArgs args) => InvalidateConnection();
-    private void Passcode_Changed(object sender, RoutedEventArgs args) => InvalidateConnection();
+    private void ConnectionSetting_Changed(object sender, TextChangedEventArgs args)
+    {
+        InvalidateConnection();
+        UpdateAutoConnectAvailability();
+    }
+
+    private void Passcode_Changed(object sender, RoutedEventArgs args)
+    {
+        InvalidateConnection();
+        UpdateAutoConnectAvailability();
+    }
+
+    private void SavePasscode_Changed(object sender, RoutedEventArgs args) => UpdateAutoConnectAvailability();
+
+    private void UpdateAutoConnectAvailability()
+    {
+        var canAutoConnect = SavePasscodeBox.IsChecked == true &&
+            !string.IsNullOrWhiteSpace(ServerBox.Text) &&
+            !string.IsNullOrWhiteSpace(ModuleBox.Text) &&
+            !string.IsNullOrEmpty(PasscodeBox.Password);
+        AutoConnectBox.IsEnabled = canAutoConnect;
+        if (!canAutoConnect) AutoConnectBox.IsChecked = false;
+    }
 
     private void InvalidateConnection()
     {
@@ -586,7 +615,7 @@ public sealed partial class MainWindow : Window
     private async Task<JsonObject> RunOperationAsync(string action, object request, CancellationToken token, string passcode = "", DashboardCredentials? dashboardCredentials = null)
     {
         ActivityBox.Text = $"Starting {action}...";
-        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus")
+        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload")
         {
             ConnectionDot.Fill = new SolidColorBrush(Colors.Goldenrod);
             ConnectionText.Text = $"Checking server access: {settings.Server}";
@@ -594,7 +623,7 @@ public sealed partial class MainWindow : Window
         var outcome = await worker.RunAsync(action, request, passcode, resetConnection,
             new Progress<string>(text => ActivityBox.Text = text), token, dashboardCredentials);
         resetConnection = false;
-        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus")
+        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload")
         {
             SetConnection(outcome.Completion.Connection);
             if (!outcome.Completion.Success && connected)
@@ -631,6 +660,8 @@ public sealed partial class MainWindow : Window
         OperationProgress.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
         foreach (var item in Navigation.MenuItems.OfType<NavigationViewItem>())
             item.IsEnabled = !value && (item.Tag is not string tag || !tag.StartsWith("server-", StringComparison.Ordinal) || connected);
+        foreach (var item in Navigation.FooterMenuItems.OfType<NavigationViewItem>())
+            item.IsEnabled = !value;
         if (Navigation.SettingsItem is NavigationViewItem settingsItem) settingsItem.IsEnabled = !value;
         UpdateSelection();
     }
@@ -700,7 +731,9 @@ public sealed partial class MainWindow : Window
         finally { dialogOpen = false; }
     }
 
-    private async void Connect_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
+    private async void Connect_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(ConnectToDeployRAsync);
+
+    private async Task ConnectToDeployRAsync(CancellationToken token)
     {
         SaveSettings();
         var result = await RunOperationAsync("Connect", new { settings.Server, settings.ModulePath }, token, PasscodeBox.Password);
@@ -708,7 +741,7 @@ public sealed partial class MainWindow : Window
         Notify("Connected", "The authenticated session will be reused for imports.", InfoBarSeverity.Success);
         if (OfficePane.Visibility == Visibility.Visible) await RefreshOfficeStatusAsync(token);
         if (ApplicationsPane.Visibility == Visibility.Visible) await RefreshApplicationsAsync(token);
-    });
+    }
 
     private async void Refresh_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
     {
@@ -1025,6 +1058,8 @@ public sealed partial class MainWindow : Window
             var exists = item?["id"]?.GetValue<string>() is string id && id.Length > 0;
             if (item is not null)
             {
+                card.LoadServerTags(settings.Server, item["id"]?.GetValue<string>() ?? "",
+                    ReadApplicationTags(item["itemTags"]), ReadApplicationTags(item["versionTags"]));
                 var updated = item["lastModifiedDate"]?.GetValue<string>() ?? "";
                 card.ServerStatus.Text = exists
                     ? $"DeployR: {(installed.Length == 0 ? "Build unknown" : installed)} | Last updated: {(updated.Length == 0 ? "Not recorded" : DateTimeOffset.Parse(updated, CultureInfo.InvariantCulture).ToLocalTime().ToString("g"))}"
@@ -1049,21 +1084,30 @@ public sealed partial class MainWindow : Window
         if (errors.Count > 0) throw new InvalidOperationException(string.Join("\n", errors));
     }
 
+    private static string[] ReadApplicationTags(JsonNode? value)
+    {
+        if (value is null) return [];
+        if (value is not JsonArray tags) throw new InvalidDataException("Application status returned invalid tags.");
+        return tags.Select(tag =>
+        {
+            if (tag is JsonValue json && json.TryGetValue<string>(out var text)) return text;
+            throw new InvalidDataException("Application status returned a non-text tag.");
+        }).Where(tag => !string.IsNullOrWhiteSpace(tag)).ToArray();
+    }
+
     private async Task BuildApplicationsAsync(ApplicationCard[] cards, CancellationToken token)
     {
         if (!connected) throw new InvalidOperationException("Connect to DeployR before creating applications.");
         if (cards.Length == 0) throw new InvalidOperationException("Select at least one application.");
         SaveSettings();
-        if (string.IsNullOrWhiteSpace(settings.DashboardUrl)) throw new InvalidOperationException("Enter the StifleR Dashboard URL in Settings.");
-        var credentials = await PromptDashboardCredentialsAsync();
-        if (credentials is null) return;
+        var passcode = PasscodeBox.Password;
         var plans = new List<(ApplicationCard Card, ApplicationRelease Release, string Id, ApplicationSettings Settings)>();
         foreach (var card in cards)
         {
             var options = card.Capture();
             var release = await ApplicationPackage.GetReleaseAsync(card.Definition, options, token);
             var match = await RunOperationAsync("ApplicationCheck",
-                new { settings.DashboardUrl, name = card.Definition.Name }, token, dashboardCredentials: credentials);
+                new { settings.Server, settings.ModulePath, name = card.Definition.Name }, token, passcode);
             var id = match["id"]?.GetValue<string>() ?? throw new InvalidDataException("Application preflight returned no item ID.");
             var previous = match["uploadedBuild"]?.GetValue<string>() ?? "";
             if (previous.Length > 0 && ApplicationPackage.ParseVersion(release.Version) <= ApplicationPackage.ParseVersion(previous))
@@ -1080,7 +1124,7 @@ public sealed partial class MainWindow : Window
         }
         var summary = string.Join("\n", plans.Select(plan =>
             $"{plan.Card.Definition.Name} {plan.Release.Version}: {(plan.Id.Length == 0 ? "create item and version 1" : plan.Settings.CreateNewVersion ? "add new version" : "overwrite version 1")}"));
-        if (await AskAsync("Create/update applications?", $"{summary}\n\nVersion 1 overwrites permanently replace its content. Other versions are unchanged. Downloads use official vendor/release sources. Installers are not run locally. DeployR creates the WIM through {settings.DashboardUrl}. New versions remain in development.\n\nFiles are retained under {settings.DownloadPath}. Failed uploads can leave metadata; completed changes are not rolled back.", "Download and upload") != ContentDialogResult.Primary) return;
+        if (await AskAsync("Create/update applications?", $"{summary}\n\nVersion 1 overwrites permanently replace its content. Other versions are unchanged. Downloads use official vendor/release sources. Installers are not run locally. Windows DISM creates a WIM on this PC, then the authenticated DeployR connection uploads it; no Dashboard sign-in is required. New versions remain in development.\n\nFiles are retained under {settings.DownloadPath}. Failed uploads can leave metadata; completed changes are not rolled back.", "Download and upload") != ContentDialogResult.Primary) return;
         var failures = new List<string>();
         foreach (var plan in plans)
         {
@@ -1093,13 +1137,13 @@ public sealed partial class MainWindow : Window
                 plan.Card.State.Text = "Uploading...";
                 var result = await RunOperationAsync("ApplicationUpload", new
                 {
-                    settings.DashboardUrl, name = plan.Card.Definition.Name, existingId = plan.Id, contentFolder = package.Folder,
+                    settings.Server, settings.ModulePath, name = plan.Card.Definition.Name, existingId = plan.Id, contentFolder = package.Folder,
                     installerFile = package.InstallerFile, installationCommand = package.InstallationCommand,
                     applicationVersion = plan.Release.Version, architecture = plan.Settings.Architecture,
                     createNewVersion = plan.Settings.CreateNewVersion,
                     itemTags = ApplicationPackage.SplitTags(plan.Settings.ItemTags),
                     versionTags = ApplicationPackage.SplitTags(plan.Settings.VersionTags)
-                }, token, dashboardCredentials: credentials);
+                }, token, passcode);
                 plan.Card.State.Text = result["skipped"]?.GetValue<bool>() == true ? "Skipped - version no longer newer" : $"Uploaded - version {result["version"]} in development";
                 plan.Card.ServerStatus.Text = result["skipped"]?.GetValue<bool>() == true
                     ? "DeployR: Refresh versions for current metadata"

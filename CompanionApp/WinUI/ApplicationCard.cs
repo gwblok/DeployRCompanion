@@ -19,6 +19,10 @@ public sealed class ApplicationCard
     private readonly TextBox itemTags;
     private readonly TextBox versionTags;
     private readonly CheckBox newVersion;
+    private bool applyingServerTags;
+    private string tagsServer;
+    private string tagsContentItemId;
+    private bool tagsInitialized;
 
     public event Action<ApplicationCard, bool>? SettingsChanged;
     public event Action<ApplicationCard>? BuildRequested;
@@ -26,6 +30,9 @@ public sealed class ApplicationCard
     public ApplicationCard(ApplicationDefinition definition, ApplicationSettings settings)
     {
         Definition = definition;
+        tagsServer = settings.TagsServer;
+        tagsContentItemId = settings.TagsContentItemId;
+        tagsInitialized = settings.TagsInitialized;
         View.HorizontalAlignment = HorizontalAlignment.Stretch;
         View.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         AutomationProperties.SetAutomationId(View, $"Application_{definition.Id}");
@@ -65,14 +72,14 @@ public sealed class ApplicationCard
         foreach (var control in new UIElement[] { architecture, language, itemTags, versionTags, newVersion,
             new TextBlock { Text = $"Installation command: {ApplicationPackage.InstallCommand(definition, definition.Id is "firefox" or "thunderbird" or "7zip" or "jiffshot" or "paintdotnet" ? "installer.msi" : "installer.exe")}",
                 TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
-            new TextBlock { Text = "Adds Windows and architecture tags automatically. Existing tags are preserved. New versions remain in development.",
+            new TextBlock { Text = "Current item tags and version 1 tags load from DeployR (latest uploaded version if version 1 is absent). On upload, each list replaces the user tags on its item or version. Windows and the selected architecture are always added.",
                 TextWrapping = TextWrapping.Wrap }, Build })
             content.Children.Add(control);
         View.Content = content;
         architecture.SelectionChanged += (_, _) => SettingsChanged?.Invoke(this, true);
         language.SelectionChanged += (_, _) => SettingsChanged?.Invoke(this, true);
-        itemTags.TextChanged += (_, _) => SettingsChanged?.Invoke(this, false);
-        versionTags.TextChanged += (_, _) => SettingsChanged?.Invoke(this, false);
+        itemTags.TextChanged += (_, _) => { if (!applyingServerTags) SettingsChanged?.Invoke(this, false); };
+        versionTags.TextChanged += (_, _) => { if (!applyingServerTags) SettingsChanged?.Invoke(this, false); };
         foreach (var checkbox in new[] { Selected, newVersion })
         {
             checkbox.Checked += (_, _) => SettingsChanged?.Invoke(this, false);
@@ -81,11 +88,41 @@ public sealed class ApplicationCard
         Build.Click += (_, _) => BuildRequested?.Invoke(this);
     }
 
+    public void LoadServerTags(string server, string contentItemId, IEnumerable<string> currentItemTags, IEnumerable<string> currentVersionTags)
+    {
+        var normalizedServer = server.TrimEnd('/');
+        if (tagsInitialized &&
+            string.Equals(tagsServer.TrimEnd('/'), normalizedServer, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(tagsContentItemId, contentItemId, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var itemValues = tagsInitialized ? currentItemTags : MergeTags(itemTags.Text, currentItemTags);
+        var versionValues = tagsInitialized ? currentVersionTags : MergeTags(versionTags.Text, currentVersionTags);
+        applyingServerTags = true;
+        try
+        {
+            itemTags.Text = string.Join(", ", itemValues);
+            versionTags.Text = string.Join(", ", versionValues);
+        }
+        finally
+        {
+            applyingServerTags = false;
+        }
+        tagsServer = normalizedServer;
+        tagsContentItemId = contentItemId;
+        tagsInitialized = true;
+        SettingsChanged?.Invoke(this, false);
+    }
+
+    private static string[] MergeTags(string localTags, IEnumerable<string> serverTags) =>
+        serverTags.Concat(ApplicationPackage.SplitTags(localTags)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
     public ApplicationSettings Capture() => new()
     {
         Architecture = (string)architecture.SelectedItem,
         Language = language.SelectedItem as string ?? "en-US",
         ItemTags = itemTags.Text, VersionTags = versionTags.Text,
+        TagsServer = tagsServer, TagsContentItemId = tagsContentItemId, TagsInitialized = tagsInitialized,
         Selected = Selected.IsChecked == true, CreateNewVersion = newVersion.IsChecked == true
     };
 }

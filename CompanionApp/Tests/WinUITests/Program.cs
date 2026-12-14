@@ -151,15 +151,18 @@ try
         Check(failed, "Invalid or unsafe Office XML was accepted.");
     }
     Console.WriteLine("PASS: Office defaults, generated settings, XML import, and unsafe XML rejection");
-    Check(!defaults.SavePasscode && !defaults.AlwaysOverwrite, "Sensitive and destructive preferences must default off.");
+    Check(!defaults.SavePasscode && !defaults.AlwaysOverwrite && !defaults.AutoConnect,
+        "Sensitive and destructive preferences must default off.");
     defaults.Server = "https://example.test:7281";
     defaults.ModulePath = Path.Combine(root, "PSModules", "DeployR.Utility", "DeployR.Utility.psd1");
     store.Save(defaults, passcode);
     Check(!File.ReadAllText(store.SettingsPath).Contains(passcode) && store.Load().ProtectedPasscode == "", "A non-opted-in passcode was persisted.");
     defaults.SavePasscode = true;
     defaults.AlwaysOverwrite = true;
+    defaults.AutoConnect = true;
     store.Save(defaults, passcode);
-    Check(store.RestorePasscode(store.Load()) == passcode && store.Load().AlwaysOverwrite, "Native settings round trip failed.");
+    Check(store.RestorePasscode(store.Load()) == passcode && store.Load().AlwaysOverwrite && store.Load().AutoConnect,
+        "Native settings round trip failed.");
     Check(!File.ReadAllText(store.SettingsPath).Contains(passcode), "A saved passcode must not be plaintext.");
     var office = new OfficeSettings
     {

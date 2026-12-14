@@ -26,7 +26,8 @@ public sealed class SettingsStore
             settings.Theme is null || settings.ProtectedPasscode is null || HasNullOfficeValues(settings.Office) ||
             settings.OfficeVariants is null || settings.OfficeVariants.Any(HasNullOfficeValues) ||
             settings.Applications is null || settings.Applications.Values.Any(app => app is null || app.Architecture is null ||
-                app.Language is null || app.ItemTags is null || app.VersionTags is null))
+                app.Language is null || app.ItemTags is null || app.VersionTags is null ||
+                app.TagsServer is null || app.TagsContentItemId is null))
             throw new InvalidDataException("Settings text values cannot be null.");
         if (settings.OfficeVariants.Count != 3 || settings.SelectedOfficeProfile is < 0 or > 3)
             throw new InvalidDataException("Office settings must contain three variants and a selected profile from 0 to 3.");
@@ -43,6 +44,8 @@ public sealed class SettingsStore
             throw new InvalidDataException("Office working folder must be an absolute path.");
         if (string.IsNullOrWhiteSpace(settings.ModulePath))
             throw new InvalidDataException("Enter the DeployR.Utility module path.");
+        settings.AutoConnect = settings.AutoConnect && settings.SavePasscode && passcode.Length > 0 &&
+            !string.IsNullOrWhiteSpace(settings.Server);
         settings.ProtectedPasscode = settings.SavePasscode && passcode.Length > 0 ? Protect(passcode) : "";
         WriteSettings(settings);
     }

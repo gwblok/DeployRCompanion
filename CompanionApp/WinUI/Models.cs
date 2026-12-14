@@ -25,6 +25,7 @@ public sealed class CompanionSettings
     public string Theme { get; set; } = "System";
     public bool AlwaysOverwrite { get; set; }
     public bool SavePasscode { get; set; }
+    public bool AutoConnect { get; set; }
     public string ProtectedPasscode { get; set; } = "";
     public OfficeSettings Office { get; set; } = new();
     public List<OfficeSettings> OfficeVariants { get; set; } =
@@ -41,6 +42,9 @@ public sealed class ApplicationSettings
     public string Language { get; set; } = "en-US";
     public string ItemTags { get; set; } = "";
     public string VersionTags { get; set; } = "";
+    public string TagsServer { get; set; } = "";
+    public string TagsContentItemId { get; set; } = "";
+    public bool TagsInitialized { get; set; }
     public bool Selected { get; set; }
     public bool CreateNewVersion { get; set; }
 }

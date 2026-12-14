@@ -31,8 +31,11 @@
     2026-12-13 - Verify connected Office status and online builds, refresh, failures, and disconnect clearing.
     2026-12-13 - Verify all four Office profiles, editable suffixes, independent selections, and restart persistence.
     2026-12-13 - Verify the server's Unix-second Office update date displays in local time.
-    2026-12-13 - Verify application cards, online/server versions, batch selection, scoped tags, and cancelled upload sign-in.
+    2026-12-13 - Verify application cards, passcode-authenticated preflight, and cancellation before uploads.
+    2026-12-13 - Verify existing application tags load and remain removed after refresh.
     2026-12-13 - Verify Companion window branding, executable, data folder, and renamed worker scripts.
+    2026-12-13 - Verify the Support page lists GitHub and Office destinations.
+    2026-12-13 - Verify startup auto-connect requires an explicit opt-in and saved credentials.
 #>
 
 [CmdletBinding()]
@@ -309,6 +312,24 @@ function Set-DeployRMetadata {
 
     $window = Start-Window
     Wait-Text $window 'VersionText' '*Client:*Module: 9.8.7*'
+    Select-Navigation $window 'Name' 'Settings'
+    $autoConnect = Find-Control $window 'Id' 'AutoConnectBox'
+    if ($null -eq $autoConnect -or
+        $autoConnect.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) {
+        throw 'Automatic connection must be unchecked by default.'
+    }
+    if (-not $autoConnect.Current.IsEnabled) { throw 'Auto-connect should enable when the server and saved passcode are available.' }
+    Toggle-Checkbox $window 'SavePasscodeBox'
+    if ((Find-Control $window 'Id' 'AutoConnectBox').Current.IsEnabled) { throw 'Auto-connect remained enabled without passcode saving.' }
+    Toggle-Checkbox $window 'SavePasscodeBox'
+    if (-not (Find-Control $window 'Id' 'AutoConnectBox').Current.IsEnabled) { throw 'Auto-connect did not enable after passcode saving was restored.' }
+    Select-Navigation $window 'Id' 'SupportNav'
+    Wait-Text $window 'GitHubHostsText' '*api.github.com*'
+    Wait-Text $window 'OfficeHostsText' '*clients.config.office.net*'
+    foreach ($id in @('CompanionRepositoryLink', 'StepDefinitionsLink', 'DeployRSourceLink', 'IssuesLink',
+            'DeployRRedditLink', 'WinAdminsDiscordLink', 'Microsoft365EndpointsLink')) {
+        if ($null -eq (Find-Control $window 'Id' $id)) { throw "Support link '$id' is missing." }
+    }
     Select-Navigation $window 'Id' 'OfficeNav'
     Wait-Text $window 'OfficeName' 'Microsoft Office 365'
     Wait-Text $window 'OfficeServerStatus' 'Connect to DeployR*'
@@ -361,8 +382,10 @@ function Set-DeployRMetadata {
     @{
         id = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; name = 'Firefox'
         contentItemType = 'Folder'; contentItemPurpose = 'Application'; lastModifiedDate = 1797210152
+        tags = @('Existing item', 'Windows')
     } | ConvertTo-Json | Set-Content (Join-Path $root 'server-content-item.json')
-    @(@{ versionNo = 1; contentSize = 1234; description = 'Application version: 1.0' }) |
+    @(@{ versionNo = 1; contentSize = 1234; description = 'Application version: 1.0'
+        tags = @('Existing version', 'stable') }) |
         ConvertTo-Json -AsArray | Set-Content (Join-Path $root 'server-content-versions.json')
     Select-Navigation $window 'Id' 'ApplicationsNav'
     Wait-Text $window 'ApplicationOnline_firefox' 'Online: [0-9]*'
@@ -376,17 +399,37 @@ function Set-DeployRMetadata {
     Toggle-Checkbox $window 'ApplicationSelect_firefox'
     Toggle-Checkbox $window 'ApplicationSelect_thunderbird'
     (Find-Control $window 'Id' 'Application_firefox').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Wait-Text $window 'ApplicationItemTags_firefox' 'Existing item, Windows'
+    Wait-Text $window 'ApplicationVersionTags_firefox' 'Existing version, stable'
+    Set-Field $window 'ApplicationItemTags_firefox' ''
+    Set-Field $window 'ApplicationVersionTags_firefox' ''
+    Invoke-Control $window 'Id' 'ApplicationsRefresh'
+    $applicationRefresh = Find-Control $window 'Id' 'ApplicationsRefresh'
+    $refreshStarted = $false
+    for ($i = 0; $i -lt 100; $i++) {
+        if (-not $applicationRefresh.Current.IsEnabled) { $refreshStarted = $true; break }
+        Start-Sleep -Milliseconds 50
+    }
+    if (-not $refreshStarted) { throw 'Application tag refresh did not start.' }
+    for ($i = 0; $i -lt 300 -and -not $applicationRefresh.Current.IsEnabled; $i++) {
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $applicationRefresh.Current.IsEnabled) { throw 'Application tag refresh did not finish.' }
+    Wait-Text $window 'ApplicationItemTags_firefox' ''
+    Wait-Text $window 'ApplicationVersionTags_firefox' ''
     Set-Field $window 'ApplicationItemTags_firefox' 'Application item'
     Set-Field $window 'ApplicationVersionTags_firefox' 'Application version'
     Toggle-Checkbox $window 'ApplicationNewVersion_firefox'
     Invoke-Control $window 'Id' 'ApplicationBuild_firefox'
-    Invoke-DialogAction $window 'StifleR Dashboard sign-in' 'Cancel'
+    Invoke-DialogAction $window 'Create/update applications?' 'Cancel'
     Invoke-Control $window 'Id' 'ApplicationsBuild'
-    Invoke-DialogAction $window 'StifleR Dashboard sign-in' 'Cancel'
+    Invoke-DialogAction $window 'Create/update applications?' 'Cancel'
     $savedApplication = (Get-Content $settingsFile -Raw | ConvertFrom-Json).applications
     if ($savedApplication.firefox.itemTags -ne 'Application item' -or $savedApplication.firefox.versionTags -ne 'Application version' -or
+        -not $savedApplication.firefox.tagsInitialized -or $savedApplication.firefox.tagsServer -ne 'https://example.test:7281' -or
+        $savedApplication.firefox.tagsContentItemId -ne 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab' -or
         -not $savedApplication.firefox.selected -or -not $savedApplication.thunderbird.selected -or -not $savedApplication.firefox.createNewVersion) {
-        throw 'Application tags, selected cards, and version policy were not saved.'
+        throw "Application tags, source identity, selected cards, and version policy were not saved: $($savedApplication.firefox | ConvertTo-Json -Compress)"
     }
     if (Test-Path (Join-Path $root 'writes.log')) { throw 'Cancelled application sign-in wrote to the server.' }
     $originalContent | Set-Content (Join-Path $root 'server-content-item.json')
@@ -677,6 +720,16 @@ function Set-DeployRMetadata {
     if (-not $process.WaitForExit(10000) -or $process.ExitCode -ne 0) { throw 'The native app could not close during sign-in.' }
     $process.Dispose()
     $process = $null
+    $savedSettings = Get-Content -LiteralPath $settingsFile -Raw | ConvertFrom-Json
+    $savedSettings.server = 'https://example.test:7281'
+    $savedSettings.modulePath = $module
+    $savedSettings.savePasscode = $true
+    $savedSettings.protectedPasscode = 'fixture-ui-passcode' | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString
+    $savedSettings.autoConnect = $true
+    $savedSettings | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $settingsFile
+    $window = Start-Window
+    Wait-Text $window 'ConnectionText' 'Connected to https://example.test:7281*'
+    Close-Window $window
     Write-Host 'PASS: published WinUI app launches and reads legacy settings, encrypted passcodes, client versions, and cached catalogs'
     Write-Host 'PASS: native search/selection, GUID skip/cancel/overwrite, name-only confirmations, and forbidden-write connection status'
     Write-Host 'PASS: native theme and overwrite persistence, saved-passcode opt-out, cancellation and closing during sign-in'
@@ -684,7 +737,9 @@ function Set-DeployRMetadata {
     Write-Host 'PASS: item/version tags, disabled unassigned references, and boot-reference navigation to selected content'
     Write-Host 'PASS: cancelled/confirmed version activation and bulk item/version tag/status edits preserve unselected versions'
     Write-Host 'PASS: Office selections save immediately and restore across app launches'
-    Write-Host 'PASS: application cards, online/server versions, multi-selection, scoped tags, and cancelled individual/batch sign-in'
+    Write-Host 'PASS: application cards, passcode-authenticated preflight, multi-selection, scoped tags, and cancellation before uploads'
+    Write-Host 'PASS: support page lists network endpoints, GitHub links, and community support channels'
+    Write-Host 'PASS: startup auto-connect remains off by default and connects only with the saved passcode opt-in'
 }
 catch {
     Write-Host "FAIL: $($_.Exception.Message)"
