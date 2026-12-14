@@ -23,6 +23,7 @@
     2026-12-13 - Verify passcode-only DeployR API application uploads and new versions.
     2026-12-13 - Verify current tags are replaced exactly and can be removed or cleared.
     2026-12-13 - Verify remote Dashboard-authenticated application uploads.
+    2026-12-14 - Verify GUID-bound scheduled updates, completed variant matching, and existing-tag preservation.
 #>
 
 [CmdletBinding()]
@@ -257,6 +258,7 @@ function Get-DeployRMetadata {
     if (-not $global:deployRAppTest.authenticated) { throw 'DeployR authentication was not established.' }
     if ($Type -eq 'StepDefinition') { return }
     if ($Type -eq 'ContentItem') {
+        if ($null -eq $global:deployRAppTest.item) { return }
         if ($Id -and $Id -ne $global:deployRAppTest.item.id) { throw 'Incorrect content item lookup.' }
         return $global:deployRAppTest.item
     }
@@ -418,6 +420,64 @@ function Invoke-DeployRRestMethod {
     catch { $failed = $_.Exception.Message -like '*tags must be text*' }
     if (-not $failed -or $global:deployRAppTest.calls.Count -ne $writesBeforeInvalid) { throw 'Invalid tags caused server writes.' }
     Write-Host 'PASS: passcode-only application preflight/upload, new-version isolation, overwrite policy, and validation'
+    $global:deployRAppTest.item.name = 'Renamed existing application'
+    $global:deployRAppTest.item.tags = @('Windows', 'x64', 'retain-item')
+    $global:deployRAppTest.item.versions = @(
+        [pscustomobject]@{ versionNo = 1; status = 'Active'; description = 'Application version: 1.2.6'
+            contentSize = 100; installationCommandLine = 'old-command'; tags = @('Windows', 'x64', 'retain-version') },
+        [pscustomobject]@{ versionNo = 2; status = 'In_Development'; description = 'Application version: 999.0'
+            contentSize = 0; installationCommandLine = 'failed-command'; tags = @('Windows', 'x64') },
+        [pscustomobject]@{ versionNo = 3; status = 'Active'; description = 'Application version: 888.0'
+            contentSize = 100; installationCommandLine = 'x86-command'; tags = @('Windows', 'x86') }
+    )
+    $request.scheduled = $true
+    $request.applicationVersion = '1.2.7'
+    $request.itemTags = @()
+    $request.versionTags = @()
+    $request | ConvertTo-Json | Set-Content (Join-Path $appRun 'request.json')
+    & $worker -Action ApplicationCheck -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $check = Get-Content (Join-Path $appRun 'result.json') -Raw | ConvertFrom-Json
+    if ($check.uploadedBuild -ne '1.2.6.0') { throw 'Scheduled checks counted an incomplete upload or another architecture.' }
+    $beforeActive = $global:deployRAppTest.item.versions[0] | ConvertTo-Json -Compress
+    & $worker -Action ApplicationUpload -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $scheduledResult = Get-Content (Join-Path $appRun 'result.json') -Raw | ConvertFrom-Json
+    $scheduledVersion = $global:deployRAppTest.item.versions | Where-Object versionNo -eq 4
+    if ($scheduledResult.version -ne 4 -or $scheduledVersion.status -ne '2' -or
+        ($global:deployRAppTest.item.versions[0] | ConvertTo-Json -Compress) -ne $beforeActive -or
+        'retain-item' -notin $global:deployRAppTest.item.tags -or 'retain-version' -notin $scheduledVersion.tags -or
+        $global:deployRAppTest.item.name -ne 'Renamed existing application') {
+        throw 'Scheduled upload lost GUID binding, changed the active version, or replaced existing tags.'
+    }
+    $request.applicationVersion = '1.2.8'
+    $request.createNewVersion = $false
+    $writesBeforeScheduledFailure = $global:deployRAppTest.calls.Count
+    $request | ConvertTo-Json | Set-Content (Join-Path $appRun 'request.json')
+    $failed = $false
+    try { & $worker -Action ApplicationUpload -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode' }
+    catch { $failed = $_.Exception.Message -like '*must create a new version*' }
+    if (-not $failed -or $global:deployRAppTest.calls.Count -ne $writesBeforeScheduledFailure) {
+        throw 'Scheduled mode allowed version 1 replacement.'
+    }
+    $request.createNewVersion = $true
+    $request.language = 'fr'
+    $request | ConvertTo-Json | Set-Content (Join-Path $appRun 'request.json')
+    $failed = $false
+    try { & $worker -Action ApplicationCheck -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode' }
+    catch { $failed = $_.Exception.Message -like '*No completed version matches*' }
+    if (-not $failed) { throw 'Scheduled mode treated another language as an installed matching version.' }
+    $scheduledVersion.tags += 'Language:fr'
+    & $worker -Action ApplicationCheck -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $check = Get-Content (Join-Path $appRun 'result.json') -Raw | ConvertFrom-Json
+    if ($check.uploadedBuild -ne '1.2.7.0') { throw 'Language-scoped completed version was not detected.' }
+    $global:deployRAppTest.item = $null
+    $request | ConvertTo-Json | Set-Content (Join-Path $appRun 'request.json')
+    $failed = $false
+    try { & $worker -Action ApplicationUpload -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode' }
+    catch { $failed = $_.Exception.Message -like '*No replacement will be created*' }
+    if (-not $failed -or $global:deployRAppTest.calls.Count -ne $writesBeforeScheduledFailure) {
+        throw 'A missing scheduled content item was recreated or changed.'
+    }
+    Write-Host 'PASS: scheduled updates bind by GUID, match completed architecture/language versions, preserve tags, and never replace active content or recreate missing items'
 }
 finally {
     Remove-Item Function:\global:Invoke-RestMethod -ErrorAction SilentlyContinue

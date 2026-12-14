@@ -41,6 +41,93 @@ multi-select catalog, a selected-step details pane, native conflict dialogs, and
 a collapsible activity drawer. Navigation adapts to the window width.
 Scripts and Task Sequences remain explicitly marked as coming soon.
 
+### Scheduled application updates
+
+The native **Scheduled Tasks** page manages server-local Windows Task Scheduler
+jobs under `\DeployRMarket\`. Companion does not need to remain open, and no user
+needs to be logged in. This does not schedule deployments or activate content.
+
+Prerequisites: run Companion **as administrator on the DeployR server**, with
+PowerShell 7 installed at `%ProgramFiles%\PowerShell\7\pwsh.exe`, the DeployR client
+module in its standard Program Files location, registry connection settings, and
+access to the applications' vendor release/download endpoints. The runner uses
+Local SYSTEM and the local registry passcode, not saved user credentials or the
+selected server profile. It does not change server authentication settings.
+
+1. Create the applications manually in DeployR first. Each must be a folder-type
+   Application with a completed upload and a recognized numeric application build.
+   The uploaded version needs its architecture tag (`x64`, `x86`, or `arm64`).
+   Firefox/Thunderbird also need a matching tag such as `Language:en-US`.
+   New Companion uploads add this language tag; use **Bulk edit content** to
+   label older versions after verifying their language.
+2. Open **Scheduled Tasks**, select **New job**, and give the job a name.
+   Choose applications, architecture/language, daily or weekly timing in the
+   server's local time zone, and completed-run retention (1-365 days; default 30).
+3. Select **Save job (disabled)** and confirm. Initial supported application names
+   are resolved to existing content GUIDs. Duplicate/missing names or incompatible
+   variants are rejected. Later runs use those GUIDs, even if an item is renamed;
+   deleted items are never silently recreated.
+4. Select the saved job and **Verify SYSTEM**. A temporary, on-demand SYSTEM task
+   checks registry/module access, DeployR connectivity, required capture/upload
+   commands, matching completed content, and vendor release lookups without
+   downloading or changing applications. It is removed afterward.
+   This is a read-only check, not proof of upload write authorization; the first
+   real update verifies the upload and reports any authorization failure.
+5. After verification succeeds, select **Enable**. Use **Run now** for a first
+   monitored run. Editing and saving a job replaces its task in a disabled state
+   and requires verification again. Unsaved editor changes do not affect a task.
+
+For each application, a run compares the latest stable vendor release against
+completed uploads of the configured architecture/language. Same/older builds
+are skipped before downloading. Newer installers are downloaded and validated
+using the existing application pipeline, then uploaded as **new versions In
+Development**. Existing active versions, deployment references, item names,
+and existing item/version tags are preserved. Installers are not executed locally.
+There is deliberately no unattended version-1 overwrite or automatic activation.
+
+The page shows configured applications, scheduler state, last/next execution,
+Task Scheduler result codes, the newest 100 reports for the selected job, per-app
+results/errors, and the 15 most recent updates from the last seven days. It refreshes
+every 15 seconds while visible. Use **Open logs** or **Open selected run log** for
+details. **Disable**, **Stop**, and **Delete** are available; stopping does not roll
+back completed server changes and can leave an incomplete upload. Deleting a job
+removes its task/configuration but retains content and historical logs.
+
+Jobs and logs are separate from regular app settings and application selections:
+
+- `%ProgramData%\DeployRCompanionAutomation\Jobs`: saved job definitions, no passcodes.
+- `%ProgramData%\DeployRCompanionAutomation\Runs\<job-id>\<run-id>`:
+  `report.json`, `activity.log`, worker operation files, and downloaded payloads.
+- `%ProgramData%\DeployRCompanionAutomation\Management`: configuration-check diagnostics.
+- `%ProgramData%\DeployRCompanionAutomation\runner-errors.log`: runner startup errors.
+- `%ProgramFiles%\DeployRCompanionAutomation\<content-hash>`: stable, versioned
+  runner installations, independent of the extracted portable ZIP's location.
+
+These are administrator/SYSTEM-managed paths; writable/untrusted code locations
+and links/junctions are rejected. Old `%ProgramData%\DeployRMarket` app data is
+not adopted or changed. Completed run folders and their downloads are pruned on
+subsequent runs using the job's retention setting; the current SYSTEM verification
+is retained so log cleanup does not invalidate an enabled job. Unfinished runs,
+deleted-job history, management diagnostics, and old runner installations are
+retained for review rather than automatically removed.
+
+Jobs cannot overlap: each task ignores duplicate starts and the runner also takes
+a cross-job lock. A busy runner returns a visible result instead of updating
+concurrently. Missed starts run when available; failed tasks retry up to twice,
+15 minutes apart. Runs time out after 110 minutes (Task Scheduler hard limit:
+two hours). Unattended worker descendants are contained so terminating the runner
+does not leave an upload worker running. Individual application failures do not
+prevent other applications from being checked; partial failures return nonzero.
+Scheduler exit codes are `0` success/no changes, `1` failure/partial failure,
+`2` cancellation/timeout, and `3` another job running.
+
+If verification fails, inspect the selected report and Task Scheduler last result.
+Check trusted server certificates and vendor internet access under SYSTEM, not
+just your signed-in account. Resolve authorization failures through supported
+DeployR configuration; Companion does not bypass authentication. Saving a job
+requires the complete portable release's `Runner` folder. Installed runner versions
+are not overwritten while tasks are running.
+
 ### Support
 
 The native edition's **Support** page sits immediately above **Settings** in the
@@ -519,6 +606,11 @@ For focused connection-field and server-profile checks, run
 STA mode enables the copy-shortcut clipboard checks.
 For explicit-save, Office-profile retention, and session-reset checks, run
 `pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1 -PersistenceOnly`.
+For Scheduled Tasks page/navigation checks that do not create or alter tasks, run
+`pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1 -ScheduledTasksOnly`.
+The native test executable also covers isolated automation runs, verification
+gates, overlap prevention, retention, and daily/weekly SYSTEM task definitions;
+worker tests cover GUID binding and safe unattended upload behavior.
 
 For the native settings and worker-bridge tests, use a .NET 10 SDK:
 

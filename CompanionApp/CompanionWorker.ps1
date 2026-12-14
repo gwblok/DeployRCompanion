@@ -51,6 +51,7 @@
     2026-12-13 - Share folder uploads with application installers and add separate item/version tags.
     2026-12-13 - Rebrand worker functions, protocol identifiers, scripts, and GitHub sources as Companion.
     2026-12-13 - Upload applications through the authenticated DeployR API using the connection passcode.
+    2026-12-14 - Maintain GUID-bound existing applications through unattended new-version uploads.
     2026-12-13 - Load existing application tags and replace item/version tag sets on upload.
     2026-12-13 - Upload remote application content through the authenticated Dashboard API.
 #>
@@ -583,9 +584,11 @@ function Get-ApplicationContentMatch {
 }
 
 function Get-UploadedApplicationBuild {
-    param([object]$Item)
+    param([object]$Item, [string]$Architecture, [string]$Language)
     $builds = @(
         foreach ($version in @($Item.versions | Where-Object { $_.contentSize -gt 0 })) {
+            if ($Architecture -and $Architecture -notin @($version.tags)) { continue }
+            if ($Language -and "Language:$Language" -notin @($version.tags)) { continue }
             foreach ($match in [regex]::Matches([string]$version.description, '\b\d+\.\d+(?:\.\d+){0,2}\b')) {
                 $value = [version]$match.Value
                 [version]::new($value.Major, $value.Minor, [Math]::Max($value.Build, 0), [Math]::Max($value.Revision, 0))
@@ -902,8 +905,29 @@ try {
             Connect-CompanionServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
             $passcode = $null
             $name = ([string]$request.name).Trim()
-            $existing = Get-ApplicationContentMatch -Name $name
-            $uploadedBuild = Get-UploadedApplicationBuild -Item $existing
+            if ($null -ne $request.scheduled -and $request.scheduled -isnot [bool]) { throw 'Scheduled mode must be true or false.' }
+            $scheduled = $request.scheduled -eq $true
+            if ($scheduled) {
+                if (-not [guid]::TryParse([string]$request.existingId, [ref]([guid]::Empty))) { throw 'Scheduled updates require an existing content item GUID.' }
+                if ([string]$request.architecture -notin @('x64', 'x86', 'arm64') -or
+                    [string]$request.language -notin @('', 'en-US', 'de', 'fr', 'es-ES')) { throw 'Invalid scheduled architecture or language.' }
+                Get-Command New-WindowsImage -ErrorAction Stop | Out-Null
+                Get-Command Invoke-DeployRRestMethod -ErrorAction Stop | Out-Null
+                $existing = Get-DeployRMetadata -Type ContentItem -Id ([string]$request.existingId) -ErrorAction Stop
+                if ($null -eq $existing -or [string]$existing.id -ne [string]$request.existingId -or
+                    [string]$existing.contentItemType -notin @('1', 'Folder') -or
+                    [string]$existing.contentItemPurpose -notin @('1', 'Application')) {
+                    throw 'The scheduled content item is missing or is no longer a folder-type Application. No replacement will be created.'
+                }
+                $uploadedBuild = Get-UploadedApplicationBuild -Item $existing -Architecture ([string]$request.architecture) -Language ([string]$request.language)
+                if (-not $uploadedBuild) {
+                    throw "No completed version matches the selected architecture/language for '$name'. Verify the version has its architecture tag and, for localized apps, Language:<language> (for example Language:en-US)."
+                }
+            }
+            else {
+                $existing = Get-ApplicationContentMatch -Name $name
+                $uploadedBuild = Get-UploadedApplicationBuild -Item $existing
+            }
             if ($Action -eq 'ApplicationCheck') {
                 @{ id = if ($existing) { [string]$existing.id } else { '' }; name = $name
                     uploadedBuild = if ($uploadedBuild) { $uploadedBuild.ToString() } else { '' } } |
@@ -944,8 +968,21 @@ try {
                     throw 'Create new version must be true or false.'
                 }
                 $platformTags = @('Windows', [string]$request.architecture)
+                if ([string]$request.language) {
+                    if ([string]$request.language -notin @('en-US', 'de', 'fr', 'es-ES')) { throw 'Invalid application language.' }
+                    $platformTags += "Language:$($request.language)"
+                }
                 $itemTags = @($platformTags + @($request.itemTags | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) | Sort-Object -Unique)
                 $versionTags = @($platformTags + @($request.versionTags | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) | Sort-Object -Unique)
+                if ($scheduled) {
+                    if ($request.createNewVersion -ne $true) { throw 'Scheduled updates must create a new version.' }
+                    $previousVersion = $existing.versions | Where-Object {
+                        $_.contentSize -gt 0 -and [string]$request.architecture -in @($_.tags) -and
+                        (-not [string]$request.language -or "Language:$($request.language)" -in @($_.tags))
+                    } | Sort-Object { [int]$_.versionNo } -Descending | Select-Object -First 1
+                    $itemTags = @($platformTags + @($existing.tags) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Sort-Object -Unique)
+                    $versionTags = @($platformTags + @($previousVersion.tags) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Sort-Object -Unique)
+                }
                 $description = "Application version: $versionText"
                 $imagePath = Join-Path $WorkDirectory 'application-content.wim'
                 try {
@@ -1092,6 +1129,10 @@ try {
                     if ([string]::IsNullOrWhiteSpace($installCommand)) { throw 'Enter an application installation command.' }
                     if ([string]$request.architecture -notin @('x64', 'x86', 'arm64')) { throw 'Invalid application architecture.' }
                     $officeTags = @('Windows', [string]$request.architecture)
+                    if ([string]$request.language) {
+                        if ([string]$request.language -notin @('en-US', 'de', 'fr', 'es-ES')) { throw 'Invalid application language.' }
+                        $officeTags += "Language:$($request.language)"
+                    }
                     $description = "Application version: $versionText"
                 }
                 foreach ($field in @('itemTags', 'versionTags')) {

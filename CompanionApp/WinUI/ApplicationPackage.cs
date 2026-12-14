@@ -160,7 +160,7 @@ public static class ApplicationPackage
     }
 
     public static async Task<PreparedApplication> PrepareAsync(ApplicationDefinition app, ApplicationRelease release,
-        string root, IProgress<string> progress, CancellationToken token)
+        string root, IProgress<string> progress, CancellationToken token, string powerShellPath = "pwsh.exe")
     {
         if (!Path.IsPathFullyQualified(root)) throw new InvalidDataException("Application working folder must be an absolute path.");
         var folder = Path.Combine(root, "Applications", app.Id, $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
@@ -193,7 +193,7 @@ public static class ApplicationPackage
         if (release.Sha256 is null)
         {
             progress.Report($"Checking {app.Name}'s publisher signature.");
-            var info = new ProcessStartInfo("pwsh.exe") { UseShellExecute = false, CreateNoWindow = true };
+            var info = new ProcessStartInfo(powerShellPath) { UseShellExecute = false, CreateNoWindow = true };
             info.Environment["COMPANION_APP_INSTALLER"] = file;
             info.Environment["COMPANION_APP_PUBLISHER"] = app.Publisher;
             foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-Command",

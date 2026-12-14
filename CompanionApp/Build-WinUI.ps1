@@ -24,6 +24,7 @@
     2026-12-11 - Build the self-contained unpackaged WinUI 3 application.
     2026-12-12 - Version builds and archive them in per-release folders.
     2026-12-13 - Publish Companion-branded executables, worker scripts, migration tool, and releases.
+    2026-12-14 - Bundle the headless DeployRMarket runner for server-local scheduled updates.
 #>
 
 [CmdletBinding()]
@@ -57,7 +58,9 @@ if ($LASTEXITCODE -ne 0 -or -not ($sdks -match '^10\.')) { throw 'Install a .NET
 # Bundle the native and managed runtimes; keep the worker scripts alongside the EXE.
 & $DotNetPath publish (Join-Path $PSScriptRoot 'WinUI\DeployRCompanion.WinUI.csproj') -c Release -p:Platform=x64 "-p:Version=$buildVersion" -r win-x64 --self-contained true -o $OutputDirectory --nologo
 if ($LASTEXITCODE -ne 0) { throw 'The WinUI publish failed. Review the build output above.' }
-foreach ($file in @('DeployRCompanion.exe', 'DeployRCompanion.pri', 'Worker\CompanionWorker.ps1', 'Worker\CompanionClient.ps1', 'Migrate-CompanionData.ps1')) {
+& $DotNetPath publish (Join-Path $PSScriptRoot 'AutomationRunner\DeployRMarket.Runner.csproj') -c Release "-p:Version=$buildVersion" -r win-x64 --self-contained true -o (Join-Path $OutputDirectory 'Runner') --nologo
+if ($LASTEXITCODE -ne 0) { throw 'The automation runner publish failed. Review the build output above.' }
+foreach ($file in @('DeployRCompanion.exe', 'DeployRCompanion.pri', 'Worker\CompanionWorker.ps1', 'Worker\CompanionClient.ps1', 'Migrate-CompanionData.ps1', 'Runner\DeployRMarket.Runner.exe', 'Runner\Worker\CompanionWorker.ps1')) {
     if (-not (Test-Path -LiteralPath (Join-Path $OutputDirectory $file) -PathType Leaf)) { throw "Publish is missing '$file'." }
 }
 
@@ -82,6 +85,11 @@ foreach ($relative in ($packagePaths | Sort-Object -Unique)) {
     }
 }
 Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'LICENSE') -Destination (Join-Path $OutputDirectory 'LICENSE.txt') -Force
+Copy-Item -LiteralPath (Join-Path $OutputDirectory 'LICENSE.txt') -Destination (Join-Path $OutputDirectory 'Runner\LICENSE.txt') -Force
+$runnerNotices = Join-Path $OutputDirectory 'Runner\ThirdPartyNotices'
+New-Item -ItemType Directory -Path $runnerNotices -Force | Out-Null
+Get-ChildItem -LiteralPath (Join-Path $OutputDirectory 'ThirdPartyNotices') |
+    Copy-Item -Destination $runnerNotices -Recurse -Force
 
 # Stage the ZIP separately so an interrupted archive is never mistaken for a release.
 New-Item -ItemType Directory -Path $releaseDirectory -Force | Out-Null

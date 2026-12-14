@@ -4,3 +4,5 @@
 /WinUI/releases/
 /Tests/WinUITests/bin/
 /Tests/WinUITests/obj/
+/AutomationRunner/bin/
+/AutomationRunner/obj/

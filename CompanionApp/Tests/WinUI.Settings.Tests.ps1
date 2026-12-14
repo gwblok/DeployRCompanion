@@ -16,6 +16,8 @@
     Run only the focused server-profile UI checks against isolated mock settings.
 .PARAMETER PersistenceOnly
     Verify explicit Settings saves, server profiles, persistent Office profiles, and session-only app/step selections.
+.PARAMETER ScheduledTasksOnly
+    Verify Scheduled Tasks navigation and its server/elevation gate without creating or changing tasks.
 .EXAMPLE
     pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1
 .NOTES
@@ -44,13 +46,15 @@
     2026-12-13 - Verify server profiles, switching, default startup, and removing a profile.
     2026-12-14 - Verify URL field copy shortcuts and connection URL pre-filling.
     2026-12-14 - Verify explicit-only Settings persistence and reset application/step selections on restart.
+    2026-12-14 - Verify the Scheduled Tasks page and local-server management gate without modifying Task Scheduler.
 #>
 
 [CmdletBinding()]
 param(
     [string]$ExePath = (Join-Path (Split-Path $PSScriptRoot) 'WinUI\artifacts\win-x64\DeployRCompanion.exe'),
     [switch]$ServerProfilesOnly,
-    [switch]$PersistenceOnly
+    [switch]$PersistenceOnly,
+    [switch]$ScheduledTasksOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -514,6 +518,22 @@ function Set-DeployRMetadata {
 
     $window = Start-Window
     Wait-Text $window 'VersionText' '*Client:*Module: 9.8.7*'
+    if ($ScheduledTasksOnly) {
+        Select-Navigation $window 'Id' 'ScheduledTasksNav'
+        Wait-Text $window 'AutomationAvailability' '*'
+        $availability = Find-Control $window 'Id' 'AutomationAvailability'
+        for ($i = 0; $i -lt 100 -and $availability.Current.Name.Length -eq 0; $i++) { Start-Sleep -Milliseconds 100 }
+        if ($availability.Current.Name -notlike '*server*' -and $availability.Current.Name -notlike '*administrator*') {
+            throw "Scheduled Tasks did not explain its local server/elevation requirements. Last text: '$($availability.Current.Name)'."
+        }
+        foreach ($id in @('AutomationName', 'AutomationSelect_jiffshot', 'AutomationSave', 'AutomationVerify',
+                'AutomationRun', 'AutomationRecent', 'AutomationReport')) {
+            Wait-Text $window $id '*'
+        }
+        Close-Window $window
+        Write-Host 'PASS: Scheduled Tasks page exposes job creation, SYSTEM verification, reporting, and server-local management requirements'
+        return
+    }
     if ($ServerProfilesOnly) {
         Test-ConnectionUrlCopy $window
         Test-ServerProfiles $window
@@ -965,7 +985,7 @@ catch {
     if ($null -ne $window -and $null -ne $process -and -not $process.HasExited) {
         Write-Host 'Visible application automation controls:'
         $window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
-            Where-Object { $_.Current.AutomationId -like 'Application*' -or $_.Current.Name -like '*Firefox*' } |
+            Where-Object { $_.Current.AutomationId -like 'Application*' -or $_.Current.AutomationId -like 'Automation*' -or $_.Current.Name -like '*Firefox*' } |
             ForEach-Object { Write-Host "$($_.Current.AutomationId): $($_.Current.Name) [$($_.Current.ControlType.ProgrammaticName)]" }
     }
     throw

@@ -1,0 +1,231 @@
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Globalization;
+
+namespace DeployRCompanion;
+
+public sealed record AutomationTaskStatus(string Id, string State, bool Enabled, DateTime? LastRun, DateTime? NextRun, int LastResult)
+{
+    public bool Running => State is "Running" or "Queued";
+    public string Summary => $"{State} | Last: {LastRun?.ToString("g") ?? "Never"} | Next: {NextRun?.ToString("g") ?? "None"} | Result: 0x{unchecked((uint)LastResult):X8}";
+}
+
+public sealed class AutomationTaskScheduler
+{
+    public const string FolderPath = @"\DeployRMarket";
+    private const string TaskSecurity = "D:P(A;;GA;;;SY)(A;;GA;;;BA)";
+
+    private static dynamic? OpenFolder(bool create = false)
+    {
+        var type = Type.GetTypeFromProgID("Schedule.Service") ?? throw new InvalidOperationException("Windows Task Scheduler is not available.");
+        dynamic service = Activator.CreateInstance(type)!;
+        service.Connect();
+        try { return service.GetFolder(FolderPath); }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException ||
+            exception is COMException && (exception.HResult is unchecked((int)0x80070002) or unchecked((int)0x80070003)))
+        {
+            if (!create) return null;
+            return service.GetFolder(@"\").CreateFolder("DeployRMarket", TaskSecurity);
+        }
+    }
+
+    public List<AutomationTaskStatus> List()
+    {
+        dynamic? folder = OpenFolder();
+        var result = new List<AutomationTaskStatus>();
+        if (folder is null) return result;
+        foreach (dynamic task in folder.GetTasks(1))
+        {
+            var state = (int)task.State;
+            DateTime last = task.LastRunTime;
+            DateTime next = task.NextRunTime;
+            result.Add(new AutomationTaskStatus((string)task.Name,
+                state switch { 1 => "Disabled", 2 => "Queued", 3 => "Ready", 4 => "Running", _ => "Unknown" },
+                (bool)task.Enabled, last.Year < 2000 ? null : last, next.Year < 2000 ? null : next, (int)task.LastTaskResult));
+        }
+        return result;
+    }
+
+    public void Register(AutomationJob job, bool verification = false)
+    {
+        job.Validate();
+        AutomationEnvironment.RequireTrustedPath(job.RunnerPath);
+        dynamic folder = OpenFolder(create: true)!;
+        var name = verification ? $"Verify-{job.Id}" : job.Id;
+        if (List().Any(task => task.Id == name && task.Running))
+            throw new InvalidOperationException("Stop the running task before changing it.");
+        folder.RegisterTaskDefinition(name, CreateDefinition(job, verification), 6, "SYSTEM", null, 5, TaskSecurity);
+    }
+
+    internal static string PreviewXml(AutomationJob job, bool verification = false) => (string)CreateDefinition(job, verification).XmlText;
+
+    private static dynamic CreateDefinition(AutomationJob job, bool verification)
+    {
+        job.Validate();
+        var type = Type.GetTypeFromProgID("Schedule.Service")!;
+        dynamic service = Activator.CreateInstance(type)!;
+        service.Connect();
+        dynamic definition = service.NewTask(0);
+        definition.RegistrationInfo.Description = $"DeployR Companion: {job.Name}. Existing applications only; uploads remain In Development.";
+        definition.RegistrationInfo.Author = "DeployR Companion";
+        definition.Principal.UserId = "SYSTEM";
+        definition.Principal.LogonType = 5;
+        definition.Principal.RunLevel = 1;
+        definition.Settings.Enabled = verification;
+        definition.Settings.StartWhenAvailable = true;
+        definition.Settings.DisallowStartIfOnBatteries = false;
+        definition.Settings.StopIfGoingOnBatteries = false;
+        definition.Settings.MultipleInstances = 2;
+        definition.Settings.ExecutionTimeLimit = "PT2H";
+        definition.Settings.RestartInterval = "PT15M";
+        definition.Settings.RestartCount = verification ? 0 : 2;
+        if (!verification)
+        {
+            dynamic trigger = definition.Triggers.Create(job.Frequency == "Daily" ? 2 : 3);
+            var start = DateTime.Today.AddHours(job.Hour).AddMinutes(job.Minute);
+            if (start <= DateTime.Now) start = start.AddDays(1);
+            trigger.StartBoundary = start.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);
+            if (job.Frequency == "Daily") trigger.DaysInterval = 1;
+            else { trigger.WeeksInterval = 1; trigger.DaysOfWeek = (short)(1 << job.DayOfWeek); }
+            trigger.Enabled = true;
+        }
+        dynamic action = definition.Actions.Create(0);
+        action.Path = job.RunnerPath;
+        action.Arguments = $"{(verification ? "--verify" : "--run")} {job.Id}";
+        action.WorkingDirectory = Path.GetDirectoryName(job.RunnerPath);
+        return definition;
+    }
+
+    private dynamic GetOwnedTask(AutomationJob job, bool verification = false)
+    {
+        dynamic folder = OpenFolder() ?? throw new InvalidOperationException("The DeployRMarket task folder does not exist.");
+        dynamic task = folder.GetTask(verification ? $"Verify-{job.Id}" : job.Id);
+        dynamic definition = task.Definition;
+        if ((int)definition.Actions.Count != 1 ||
+            !string.Equals((string)definition.Actions.Item(1).Path, job.RunnerPath, StringComparison.OrdinalIgnoreCase) ||
+            (string)definition.Actions.Item(1).Arguments != $"{(verification ? "--verify" : "--run")} {job.Id}" ||
+            ((string)definition.Principal.UserId is not ("SYSTEM" or "S-1-5-18") &&
+                !string.Equals((string)definition.Principal.UserId, @"NT AUTHORITY\SYSTEM", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("This task was changed outside Companion. Save and verify the job again before managing it.");
+        return task;
+    }
+
+    public void SetEnabled(AutomationJob job, bool enabled)
+    {
+        if (enabled && !new AutomationStore(AutomationEnvironment.DataRoot).IsVerified(job))
+            throw new InvalidOperationException("Verify SYSTEM access for this saved job before enabling it.");
+        GetOwnedTask(job).Enabled = enabled;
+    }
+
+    public void Run(AutomationJob job, bool verification = false)
+    {
+        dynamic task = GetOwnedTask(job, verification);
+        if (!(bool)task.Enabled) throw new InvalidOperationException("Enable the task before running it.");
+        task.Run(null);
+    }
+
+    public void Stop(AutomationJob job) => GetOwnedTask(job).Stop(0);
+
+    public void Delete(AutomationJob job, bool verification = false)
+    {
+        dynamic task = GetOwnedTask(job, verification);
+        if ((int)task.State is 2 or 4) throw new InvalidOperationException("Stop the running task before deleting it.");
+        OpenFolder()!.DeleteTask(verification ? $"Verify-{job.Id}" : job.Id, 0);
+    }
+
+    public async Task<AutomationRun> VerifyAsync(AutomationJob job, AutomationStore store, CancellationToken token)
+    {
+        dynamic savedTask = GetOwnedTask(job);
+        if ((int)savedTask.State is 2 or 4) throw new InvalidOperationException("Wait for this job to finish before verifying it.");
+        savedTask.Enabled = false;
+        var start = DateTimeOffset.UtcNow;
+        Register(job, verification: true);
+        try
+        {
+            Run(job, verification: true);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromMinutes(8));
+            while (true)
+            {
+                timeout.Token.ThrowIfCancellationRequested();
+                var report = store.LoadRuns(job.Id).FirstOrDefault(run => run.Kind == "Verification" &&
+                    run.Started >= start && run.ConfigurationHash == job.Fingerprint && run.Finished is not null);
+                var status = List().Single(task => task.Id == $"Verify-{job.Id}");
+                if (!status.Running && report is not null) return report;
+                if (!status.Running && status.LastRun is not null && status.LastRun.Value.ToUniversalTime() >= start.UtcDateTime.AddSeconds(-1) &&
+                    status.LastResult != 0)
+                    throw new InvalidOperationException($"SYSTEM verification exited with 0x{unchecked((uint)status.LastResult):X8}. Review ProgramData logs and Task Scheduler history.");
+                await Task.Delay(500, timeout.Token);
+            }
+        }
+        catch (Exception exception)
+        {
+            if (!store.LoadRuns(job.Id).Any(run => run.Kind == "Verification" && run.Started >= start &&
+                    run.ConfigurationHash == job.Fingerprint))
+            {
+                var failure = new AutomationRun
+                {
+                    JobId = job.Id, JobName = job.Name, Kind = "Verification", ConfigurationHash = job.Fingerprint,
+                    Started = start, Finished = DateTimeOffset.UtcNow, Outcome = "Failed",
+                    Error = $"No SYSTEM report was produced: {exception.Message}"
+                };
+                store.SaveRun(failure);
+                File.WriteAllText(Path.Combine(store.RunDirectory(failure), "activity.log"), failure.Error);
+            }
+            throw;
+        }
+        finally
+        {
+            dynamic task = GetOwnedTask(job, verification: true);
+            if ((int)task.State is 2 or 4) task.Stop(0);
+            for (var i = 0; i < 50 && (int)task.State is 2 or 4; i++) await Task.Delay(100, CancellationToken.None);
+            Delete(job, verification: true);
+        }
+    }
+
+    public string InstallRunner(string source)
+    {
+        if (List().Any(task => task.Running)) throw new InvalidOperationException("Wait for running DeployRMarket tasks to finish before installing or saving a job.");
+        if (!File.Exists(Path.Combine(source, "DeployRMarket.Runner.exe")))
+            throw new FileNotFoundException("The portable Runner folder is missing. Extract the complete release.");
+        AutomationStore.EnsureNoLinks(source, recursive: true);
+        var files = Directory.GetFiles(source, "*", SearchOption.AllDirectories).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        using var fingerprint = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (var file in files)
+        {
+            fingerprint.AppendData(Encoding.UTF8.GetBytes(Path.GetRelativePath(source, file)));
+            using var stream = File.OpenRead(file);
+            fingerprint.AppendData(SHA256.HashData(stream));
+        }
+        var destination = Path.Combine(AutomationEnvironment.InstallRoot, Convert.ToHexString(fingerprint.GetHashAndReset())[..24]);
+        AutomationEnvironment.SecureDirectory(AutomationEnvironment.InstallRoot);
+        if (!Directory.Exists(destination))
+        {
+            var temporary = Path.Combine(AutomationEnvironment.InstallRoot, $".install-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(temporary);
+            try
+            {
+                foreach (var file in files)
+                {
+                    var target = Path.Combine(temporary, Path.GetRelativePath(source, file));
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    File.Copy(file, target);
+                }
+                Directory.Move(temporary, destination);
+            }
+            finally { if (Directory.Exists(temporary)) Directory.Delete(temporary, recursive: true); }
+        }
+        foreach (var file in files)
+        {
+            var installed = Path.Combine(destination, Path.GetRelativePath(source, file));
+            using var original = File.OpenRead(file);
+            using var copy = File.OpenRead(installed);
+            if (!SHA256.HashData(original).SequenceEqual(SHA256.HashData(copy)))
+                throw new IOException("The installed automation runner does not match the portable release.");
+        }
+        var executable = Path.Combine(destination, "DeployRMarket.Runner.exe");
+        AutomationEnvironment.RequireTrustedPath(executable);
+        return executable;
+    }
+}

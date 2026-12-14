@@ -97,6 +97,7 @@ public sealed partial class MainWindow : Window
         RestoreOfficeSettings(CurrentOfficeSettings);
         WatchOfficeSettings();
         CreateApplicationCards();
+        InitializeAutomation();
         ApplyTheme();
         loading = false;
         Navigation.SelectedItem = Navigation.MenuItems[0];
@@ -128,17 +129,19 @@ public sealed partial class MainWindow : Window
         SupportPane.Visibility = tag == "support" ? Visibility.Visible : Visibility.Collapsed;
         OfficePane.Visibility = tag == "office" ? Visibility.Visible : Visibility.Collapsed;
         ApplicationsPane.Visibility = tag == "applications" ? Visibility.Visible : Visibility.Collapsed;
+        AutomationPane.Visibility = tag == "scheduled" ? Visibility.Visible : Visibility.Collapsed;
         ServerPane.Visibility = serverSection is not null and not "edit" ? Visibility.Visible : Visibility.Collapsed;
         ContentEditPane.Visibility = serverSection == "edit" ? Visibility.Visible : Visibility.Collapsed;
-        PlaceholderPane.Visibility = serverSection is null && tag is not ("steps" or "settings" or "support" or "office" or "applications") ? Visibility.Visible : Visibility.Collapsed;
+        PlaceholderPane.Visibility = serverSection is null && tag is not ("steps" or "settings" or "support" or "office" or "applications" or "scheduled") ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = tag switch
         {
             "steps" => "Step definitions", "settings" => "Settings", "support" => "Support", "applications" => "Applications",
-            "scripts" => "Scripts", "tasks" => "Task sequences", "office" => "Office",
+            "scripts" => "Scripts", "tasks" => "Task sequences", "office" => "Office", "scheduled" => "Scheduled Tasks",
             "server-steps" => "Your custom step definitions", "server-content" => "Your content items",
             "server-boot" => "Windows x64 boot images", "server-edit" => "Bulk edit content", _ => "DeployR Companion"
         };
-        PageSubtitle.Text = tag == "office" ? "Create an offline Microsoft 365 Apps application for DeployR."
+        PageSubtitle.Text = tag == "scheduled" ? "Manage server-local application update jobs, recent updates, and run logs."
+            : tag == "office" ? "Create an offline Microsoft 365 Apps application for DeployR."
             : tag == "applications" ? "Compare available installers and create or update your DeployR applications."
             : serverSection == "edit" ? "Review and update only the item and version rows you select."
             : serverSection == "content" ? "Browse content, inspect tags, and activate individual versions."
@@ -156,6 +159,8 @@ public sealed partial class MainWindow : Window
             await ExecuteAsync(RefreshOfficeStatusAsync);
         else if (tag == "applications")
             await ExecuteAsync(RefreshApplicationsAsync);
+        else if (tag == "scheduled")
+            await RefreshAutomationPageAsync();
     }
 
     private async Task RefreshServerInventoryAsync(CancellationToken token)
@@ -806,6 +811,7 @@ public sealed partial class MainWindow : Window
         busy = value;
         SettingsPane.IsEnabled = !value;
         OfficePane.IsEnabled = !value;
+        AutomationPane.IsEnabled = !value;
         OfficeStatusRefresh.IsEnabled = !value && connected;
         UpdateApplicationActions();
         CatalogList.IsEnabled = !value;
@@ -1313,6 +1319,7 @@ public sealed partial class MainWindow : Window
                     settings.Server, settings.ModulePath, settings.DashboardUrl, name = plan.Card.Definition.Name, existingId = plan.Id, contentFolder = package.Folder,
                     installerFile = package.InstallerFile, installationCommand = package.InstallationCommand,
                     applicationVersion = plan.Release.Version, architecture = plan.Settings.Architecture,
+                    language = plan.Card.Definition.Localized ? plan.Settings.Language : "",
                     createNewVersion = plan.Settings.CreateNewVersion,
                     itemTags = ApplicationPackage.SplitTags(plan.Settings.ItemTags),
                     versionTags = ApplicationPackage.SplitTags(plan.Settings.VersionTags)
@@ -1402,6 +1409,7 @@ public sealed partial class MainWindow : Window
         {
             if (busy && await AskAsync("Close DeployR Companion?", "Cancel the running operation and close? Already imported items and applied metadata changes will remain.", "Cancel operation & close", "Keep open") != ContentDialogResult.Primary) return;
             operationCancellation?.Cancel();
+            automationTimer?.Stop();
             worker.Dispose();
             allowClose = true;
             Close();

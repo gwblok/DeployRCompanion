@@ -9,8 +9,9 @@ public sealed class WorkerUnavailableException(string message) : IOException(mes
 
 public sealed record DashboardCredentials(string Username, string Password);
 
-public sealed class WorkerSession(string workerPath, string dataRoot) : IDisposable
+public sealed class WorkerSession(string workerPath, string dataRoot, bool containProcessTree = false) : IDisposable
 {
+    private readonly AutomationProcessJob? processJob = containProcessTree ? new AutomationProcessJob() : null;
     private Process? process;
     private readonly StringBuilder diagnostics = new();
     private readonly object outputLock = new();
@@ -62,7 +63,9 @@ public sealed class WorkerSession(string workerPath, string dataRoot) : IDisposa
         if (process is { HasExited: false }) return;
         process?.Dispose();
         if (!File.Exists(workerPath)) throw new FileNotFoundException("The portable app's Worker folder is missing. Copy the complete release folder.", workerPath);
-        var info = new ProcessStartInfo("pwsh.exe")
+        var powerShell = containProcessTree ? AutomationEnvironment.PowerShellPath : "pwsh.exe";
+        if (containProcessTree) AutomationEnvironment.RequireTrustedPath(powerShell);
+        var info = new ProcessStartInfo(powerShell)
         {
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -79,6 +82,7 @@ public sealed class WorkerSession(string workerPath, string dataRoot) : IDisposa
         try
         {
             if (!process.Start()) throw new WorkerUnavailableException("Could not start the PowerShell worker.");
+            processJob?.Add(process);
         }
         catch (System.ComponentModel.Win32Exception exception)
         {
@@ -130,5 +134,9 @@ public sealed class WorkerSession(string workerPath, string dataRoot) : IDisposa
         process = null;
     }
 
-    public void Dispose() => Stop();
+    public void Dispose()
+    {
+        try { Stop(); }
+        finally { processJob?.Dispose(); }
+    }
 }

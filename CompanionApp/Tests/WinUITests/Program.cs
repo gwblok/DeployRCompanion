@@ -38,6 +38,7 @@ var log = Path.Combine(root, "connect.log");
 Environment.SetEnvironmentVariable("COMPANION_NATIVE_TEST_LOG", log);
 try
 {
+    await AutomationTests.RunAsync(root);
     foreach (var app in ApplicationPackage.Catalog)
     {
         foreach (var architecture in app.Architectures)

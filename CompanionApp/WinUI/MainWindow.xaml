@@ -35,6 +35,9 @@
                 <NavigationViewItem Content="Office" Tag="office" AutomationProperties.AutomationId="OfficeNav">
                     <NavigationViewItem.Icon><SymbolIcon Symbol="Document" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem Content="Scheduled Tasks" Tag="scheduled" AutomationProperties.AutomationId="ScheduledTasksNav">
+                    <NavigationViewItem.Icon><SymbolIcon Symbol="Clock" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem Content="Scripts" Tag="scripts">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE943;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
@@ -112,6 +115,91 @@
                     <InfoBar x:Name="Feedback" IsOpen="False" IsClosable="True" />
                 </StackPanel>
                 <Grid Grid.Row="3">
+                    <UserControl x:Name="AutomationPane" Visibility="Collapsed">
+                      <Grid RowSpacing="12">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <TextBlock x:Name="AutomationAvailability" TextWrapping="Wrap" AutomationProperties.AutomationId="AutomationAvailability" />
+                            <Button Grid.Column="1" Content="Refresh" Click="AutomationRefresh_Click" AutomationProperties.AutomationId="AutomationRefresh" />
+                        </Grid>
+                        <TextBlock x:Name="AutomationSummary" Grid.Row="1" TextWrapping="Wrap" AutomationProperties.AutomationId="AutomationSummary" />
+                        <UserControl x:Name="AutomationManage" Grid.Row="2">
+                          <Grid ColumnSpacing="20">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel Spacing="12">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button Content="New job" Click="AutomationNew_Click" AutomationProperties.AutomationId="AutomationNew" />
+                                        <Button Content="Open logs" Click="AutomationOpenLogs_Click" AutomationProperties.AutomationId="AutomationOpenLogs" />
+                                    </StackPanel>
+                                    <ListView x:Name="AutomationJobs" MaxHeight="220" SelectionMode="Single"
+                                              SelectionChanged="AutomationJob_Changed" AutomationProperties.AutomationId="AutomationJobs">
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Spacing="4" Padding="4">
+                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding Details}" TextWrapping="Wrap" FontSize="12" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
+                                    <StackPanel Spacing="8">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button Content="Verify SYSTEM" Click="AutomationVerify_Click" AutomationProperties.AutomationId="AutomationVerify" />
+                                            <Button Content="Enable" Click="AutomationEnable_Click" AutomationProperties.AutomationId="AutomationEnable" />
+                                            <Button Content="Disable" Click="AutomationDisable_Click" AutomationProperties.AutomationId="AutomationDisable" />
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button Content="Run now" Click="AutomationRun_Click" AutomationProperties.AutomationId="AutomationRun" />
+                                            <Button Content="Stop" Click="AutomationStop_Click" AutomationProperties.AutomationId="AutomationStop" />
+                                            <Button Content="Delete" Click="AutomationDelete_Click" AutomationProperties.AutomationId="AutomationDelete" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <TextBlock Text="Recently updated (last 7 days)" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="AutomationRecent" Text="No recorded updates." TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                               AutomationProperties.AutomationId="AutomationRecent" />
+                                    <TextBlock Text="Run history (selected job, newest 100)" FontWeight="SemiBold" />
+                                    <ListView x:Name="AutomationHistory" MaxHeight="180" SelectionMode="Single" DisplayMemberPath="Summary"
+                                              SelectionChanged="AutomationHistory_Changed" AutomationProperties.AutomationId="AutomationHistory" />
+                                    <TextBox x:Name="AutomationReport" Header="Selected run details" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+                                             MaxHeight="300" ScrollViewer.VerticalScrollBarVisibility="Auto" AutomationProperties.AutomationId="AutomationReport" />
+                                    <Button Content="Open selected run log" Click="AutomationOpenRunLog_Click" AutomationProperties.AutomationId="AutomationOpenRunLog" />
+                                </StackPanel>
+                            </ScrollViewer>
+                            <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+                                <StackPanel Spacing="14" Padding="0,0,12,16">
+                                    <TextBlock x:Name="AutomationEditorTitle" Text="Create update job" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                                    <TextBox x:Name="AutomationName" Header="Job name" MaxLength="120" AutomationProperties.AutomationId="AutomationName" />
+                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                        <ComboBox x:Name="AutomationFrequency" Header="Schedule" SelectedIndex="0" MinWidth="130" AutomationProperties.AutomationId="AutomationFrequency">
+                                            <ComboBoxItem Content="Daily" /><ComboBoxItem Content="Weekly" />
+                                        </ComboBox>
+                                        <TimePicker x:Name="AutomationTime" Header="Server local time" ClockIdentifier="24HourClock" SelectedTime="02:00:00"
+                                                    AutomationProperties.AutomationId="AutomationTime" />
+                                    </StackPanel>
+                                    <ComboBox x:Name="AutomationDay" Header="Day (weekly jobs)" SelectedIndex="1" AutomationProperties.AutomationId="AutomationDay">
+                                        <ComboBoxItem Content="Sunday" /><ComboBoxItem Content="Monday" /><ComboBoxItem Content="Tuesday" />
+                                        <ComboBoxItem Content="Wednesday" /><ComboBoxItem Content="Thursday" /><ComboBoxItem Content="Friday" /><ComboBoxItem Content="Saturday" />
+                                    </ComboBox>
+                                    <NumberBox x:Name="AutomationRetention" Header="Keep completed run logs and downloads (days)" Value="30" Minimum="1" Maximum="365"
+                                               SpinButtonPlacementMode="Compact" AutomationProperties.AutomationId="AutomationRetention" />
+                                    <TextBlock Text="Applications to maintain" FontWeight="SemiBold" />
+                                    <TextBlock Text="Existing folder-type Applications only. New jobs resolve the supported name once, then bind to its GUID. Uploaded versions must carry the selected architecture tag; Firefox/Thunderbird also need a Language:en-US (or selected language) tag. Existing tags are preserved."
+                                               TextWrapping="Wrap" FontSize="12" />
+                                    <StackPanel x:Name="AutomationApplicationFields" Spacing="12" />
+                                    <TextBlock Text="Save creates or replaces a disabled task under \DeployRMarket\. Verify SYSTEM access, then Enable. The check is read-only and tests connectivity, release lookups, and required tools; upload write permission is checked during the first actual update. New versions remain In Development; existing active versions and deployment references are not changed."
+                                               TextWrapping="Wrap" FontSize="12" />
+                                    <TextBlock Text="Schedules, application choices, and retention are saved only with Save job. Run now and task controls use the saved job, not unsaved editor changes. Jobs run without Companion open; missed starts run when available. Jobs cannot overlap."
+                                               TextWrapping="Wrap" FontSize="12" />
+                                    <Button Content="Save job (disabled)" Click="AutomationSave_Click" Style="{StaticResource AccentButtonStyle}"
+                                            AutomationProperties.AutomationId="AutomationSave" />
+                                </StackPanel>
+                            </ScrollViewer>
+                          </Grid>
+                        </UserControl>
+                      </Grid>
+                    </UserControl>
                     <Grid x:Name="CatalogPane" RowSpacing="14">
                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                         <Grid ColumnSpacing="12">
