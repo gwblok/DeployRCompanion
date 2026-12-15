@@ -1,0 +1,366 @@
+#Requires -Version 7.0
+
+<#
+.SYNOPSIS
+    Tests WinPE vendor parsing and guarded DeployR publishing without network access.
+.DESCRIPTION
+    Exercises official-source parsers, redirect allowlists, safe archive paths, and
+    create/append/overwrite/stale publication flows against mocked DeployR commands.
+    No real server, vendor download, HP executable, or installer is used.
+.EXAMPLE
+    pwsh -NoProfile -File .\Tests\WinPEDriver.Tests.ps1
+.NOTES
+    Author: Copilot
+    Created: 2026-12-15
+    Change History:
+    2026-12-15 - Cover WinPE vendor discovery parsers and guarded publish decisions.
+#>
+
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = 'Stop'
+$scriptRoot = Split-Path $PSScriptRoot
+. (Join-Path $scriptRoot 'CompanionWinPEDrivers.ps1')
+$fixtureRoot = Join-Path $PSScriptRoot ".WinPEDriverTests-$([guid]::NewGuid().ToString('N'))"
+$driverFolder = Join-Path $fixtureRoot 'drivers'
+$imagePath = Join-Path $fixtureRoot 'capture.wim'
+$global:WinPEDriverTestState = $null
+
+function Assert-Test {
+    param([bool]$Condition, [string]$Message)
+    if (-not $Condition) { throw $Message }
+}
+
+function Assert-Throws {
+    param([scriptblock]$ScriptBlock, [string]$ExpectedText)
+    try { & $ScriptBlock }
+    catch {
+        if ($_.Exception.Message -like "*$ExpectedText*") { return }
+        throw "Expected error containing '$ExpectedText', got: $($_.Exception.Message)"
+    }
+    throw "Expected an error containing '$ExpectedText'."
+}
+
+function Copy-TestObject {
+    param([AllowNull()][object]$Value)
+    if ($null -eq $Value) { return $null }
+    return ($Value | ConvertTo-Json -Depth 30 | ConvertFrom-Json)
+}
+
+function New-TestZip {
+    param([string]$Path, [string[]]$Entries)
+    Add-Type -AssemblyName System.IO.Compression -ErrorAction Stop
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+    $archive = [IO.Compression.ZipFile]::Open($Path, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($name in $Entries) {
+            $entry = $archive.CreateEntry($name)
+            if (-not $name.EndsWith('/')) {
+                $stream = $entry.Open()
+                try {
+                    $bytes = [Text.Encoding]::UTF8.GetBytes('fixture')
+                    $stream.Write($bytes, 0, $bytes.Length)
+                }
+                finally { $stream.Dispose() }
+            }
+        }
+    }
+    finally { $archive.Dispose() }
+}
+
+function global:New-WindowsImage {
+    param([string]$CapturePath, [string]$ImagePath, [string]$Name, [string]$ErrorAction)
+    $global:WinPEDriverTestState.captures++
+    [IO.File]::WriteAllText($ImagePath, 'mock precompressed WIM')
+    if ($global:WinPEDriverTestState.mutateDuringCapture) {
+        $global:WinPEDriverTestState.item.versions[0].hash = 'changed-after-check'
+        $global:WinPEDriverTestState.item.versions[0].lastModifiedDate = 'changed-after-check'
+        $global:WinPEDriverTestState.mutateDuringCapture = $false
+    }
+}
+
+function global:Get-AuthenticodeSignature {
+    param([string]$LiteralPath, [string]$ErrorAction)
+    $certificate = [pscustomobject]@{ Publisher = $global:WinPEPublisher }
+    $certificate | Add-Member -MemberType ScriptMethod -Name GetNameInfo -Value { param($nameType, $forIssuer) $this.Publisher }
+    return [pscustomobject]@{ Status = $global:WinPESignatureStatus; SignerCertificate = $certificate }
+}
+
+function global:Get-DeployRMetadata {
+    param([string]$Type, [string]$Id, [int]$Version, [string]$ErrorAction)
+    $state = $global:WinPEDriverTestState
+    if ($Type -eq 'ContentItem') {
+        if ($Id) {
+            if ($null -eq $state.item -or [string]$state.item.id -ne $Id) { return }
+            return Copy-TestObject $state.item
+        }
+        if ($state.items.Count) { return @($state.items | ForEach-Object { Copy-TestObject $_ }) }
+        if ($null -eq $state.item) { return }
+        return Copy-TestObject $state.item
+    }
+    if ($Type -eq 'ContentItemVersion') {
+        if ($null -eq $state.item) { return }
+        $match = @($state.item.versions | Where-Object { [int]$_.versionNo -eq $Version } | Select-Object -First 1)
+        if ($match.Count) { return Copy-TestObject $match[0] }
+        return
+    }
+    throw "Unexpected metadata type '$Type'."
+}
+
+function global:New-DeployRContentItem {
+    param([string]$Name, [string]$Description, [string]$Type, [string]$Purpose, [string]$ErrorAction)
+    $state = $global:WinPEDriverTestState
+    $state.writes.Add('create-item')
+    $state.item = [pscustomobject]@{
+        id = [guid]::NewGuid().ToString()
+        name = $Name
+        description = $Description
+        contentItemType = 'Folder'
+        contentItemPurpose = 'Drivers'
+        tags = @()
+        lastModifiedDate = '2026-12-15T00:00:00Z'
+        versions = @()
+    }
+    return Copy-TestObject $state.item
+}
+
+function global:New-DeployRContentItemVersion {
+    param([string]$ContentItemId, [string]$Description, [string]$DriverManufacturer, [string]$DriverModel, [string]$ErrorAction)
+    $state = $global:WinPEDriverTestState
+    $state.writes.Add('create-version')
+    $next = 1
+    if ($state.item.versions.Count) { $next = 1 + [int](($state.item.versions | Measure-Object versionNo -Maximum).Maximum) }
+    $version = [pscustomobject]@{
+        id = [guid]::NewGuid().ToString()
+        contentItemId = $ContentItemId
+        versionNo = $next
+        hash = ''
+        contentSize = 0
+        status = 'In_Development'
+        description = $Description
+        driverManufacturer = $DriverManufacturer
+        driverModel = $DriverModel
+        lastModifiedDate = '2026-12-15T00:00:00Z'
+        tags = @()
+        installationCommandLine = ''
+    }
+    $state.item.versions = @($state.item.versions) + $version
+    return Copy-TestObject $version
+}
+
+function global:Invoke-DeployRRestMethod {
+    param([string]$RelativeUri, [string]$Method, [hashtable]$Form, [string]$ErrorAction)
+    $state = $global:WinPEDriverTestState
+    if ($Method -ne 'POST' -or $RelativeUri -notmatch '/Upload\?precompressed=true$' -or
+        $Form.files.Count -ne 1 -or $Form.files[0].Length -le 0) {
+        throw 'Invalid mocked precompressed upload.'
+    }
+    $state.writes.Add('upload')
+    $number = [int]([regex]::Match($RelativeUri, '/Versions/(?<number>\d+)/Upload').Groups['number'].Value)
+    $version = $state.item.versions | Where-Object { [int]$_.versionNo -eq $number } | Select-Object -First 1
+    $version.contentSize = 1024
+    $version.hash = 'uploaded-hash'
+}
+
+function global:Set-DeployRMetadata {
+    param([string]$Type, [object]$Object, [string]$ErrorAction)
+    if ($Type -ne 'ContentItemVersion') { throw "Unexpected metadata update type '$Type'." }
+    $global:WinPEDriverTestState.writes.Add('set-version')
+    for ($index = 0; $index -lt $global:WinPEDriverTestState.item.versions.Count; $index++) {
+        if ([int]$global:WinPEDriverTestState.item.versions[$index].versionNo -eq [int]$Object.versionNo) {
+            $global:WinPEDriverTestState.item.versions[$index] = Copy-TestObject $Object
+            return
+        }
+    }
+    throw 'The mocked version to update was not found.'
+}
+
+function New-TestVersion {
+    param([int]$Number, [string[]]$Tags, [string]$Status = 'Active')
+    return [pscustomobject]@{
+        id = [guid]::NewGuid().ToString()
+        contentItemId = 'c03fe1a0-0143-4f15-9d4c-9e015581fc04'
+        versionNo = $Number
+        hash = "hash-$Number"
+        contentSize = 1000
+        status = $Status
+        description = "Previous version $Number"
+        driverManufacturer = 'HP'
+        driverModel = 'WinPE'
+        lastModifiedDate = "2026-12-1$Number"
+        tags = @($Tags)
+        installationCommandLine = ''
+    }
+}
+
+function Set-TestState {
+    param([AllowNull()][object]$Item)
+    $global:WinPEDriverTestState = @{
+        item = $Item
+        items = @()
+        writes = [Collections.Generic.List[string]]::new()
+        captures = 0
+        mutateDuringCapture = $false
+    }
+}
+
+function Invoke-TestPublish {
+    param([bool]$CreateNewVersion, [string]$ExistingId, [int]$ExpectedVersion, [string]$ExpectedStateToken)
+    return Invoke-WinPEDriverPublish -Make HP -Folder $driverFolder -Fingerprint $script:fingerprint `
+        -Version '3.40' -SourceUrl 'https://ftp.ext.hp.com/pub/softpaq/sp173001-173500/sp173204.exe' `
+        -ExistingId $ExistingId -ExpectedVersion $ExpectedVersion -ExpectedStateToken $ExpectedStateToken `
+        -CreateNewVersion $CreateNewVersion -ImagePath $imagePath
+}
+
+try {
+    $null = New-Item -ItemType Directory -Path $fixtureRoot -ErrorAction Stop
+    $hpHtml = @'
+<table>
+<tr><td>WinPE 10/11</td><td>3.40</td><td>sp173204</td><td>06/22/2026</td><td><a href="https://ftp.ext.hp.com/pub/softpaq/sp173001-173500/sp173204.exe">sp173204</a></td></tr>
+<tr><td>WinPE 10/11</td><td>3.30</td><td>sp172442</td><td>04/30/2026</td><td><a href="https://ftp.ext.hp.com/pub/softpaq/sp172001-172500/sp172442.exe">sp172442</a></td></tr>
+<tr><td>WinPE 5</td><td>1.03</td><td>sp71912</td><td>09/14/2015</td><td><a href="https://ftp.hp.com/pub/softpaq/sp71501-72000/sp71912.exe">sp71912</a></td></tr>
+</table>
+'@
+    $hp = Get-WinPEDriverHpSourceFromHtml -Html $hpHtml
+    Assert-Test ($hp.version -eq '3.40' -and $hp.fileName -eq 'sp173204.exe') 'HP latest WinPE row parsing failed.'
+
+    $dellXml = @'
+<DriverPackCatalog>
+  <DriverPackage type="winpe" releaseID="A10" dateTime="2025-01-01T00:00:00" path="FOLDER100/DRVRPKG/A10/CAB/WinPE.cab">
+    <SupportedOperatingSystems><OperatingSystem osCode="winpe11x" osArch="x64" /></SupportedOperatingSystems>
+  </DriverPackage>
+  <DriverPackage type="winpe" releaseID="A11" dateTime="2026-02-01T00:00:00" path="FOLDER101/DRVRPKG/A11/CAB/WinPE.cab">
+    <SupportedOperatingSystems><OperatingSystem osCode="winpe11x" osArch="x64" /></SupportedOperatingSystems>
+  </DriverPackage>
+  <DriverPackage type="winpe" releaseID="A99" dateTime="2026-12-01T00:00:00" path="bad/WinPE.cab">
+    <SupportedOperatingSystems><OperatingSystem osCode="winpe11x" osArch="x86" /></SupportedOperatingSystems>
+  </DriverPackage>
+</DriverPackCatalog>
+'@
+    $dell = Get-WinPEDriverDellSourceFromXml -CatalogXml $dellXml
+    Assert-Test ($dell.version -eq 'A11' -and $dell.sourceUrl -eq 'https://downloads.dell.com/FOLDER101/DRVRPKG/A11/CAB/WinPE.cab') 'Dell latest WinPE x64 package selection failed.'
+
+    $panasonicHtml = @'
+<table><tr><td>Windows PE Driver Pack</td><td>V6.00</td></tr></table>
+<a href="https://pc-dl.panasonic.co.jp/public/soft_first/driver_packages/winpe/WinPE_DriverPack_V6.zip">Download</a>
+'@
+    $panasonic = Get-WinPEDriverPanasonicSourceFromHtml -Html $panasonicHtml
+    Assert-Test ($panasonic.version -eq 'V6.00' -and $panasonic.fileName -eq 'WinPE_DriverPack_V6.zip') 'Panasonic live version and archive parsing failed.'
+    $null = Assert-WinPEDriverVendorUri -Uri 'https://dl-pc-support.connect.panasonic.com/package.zip' -Make Panasonic
+    Assert-Throws { Assert-WinPEDriverVendorUri -Uri 'https://evil.example/package.zip' -Make Panasonic } 'unapproved host'
+    Assert-Throws { Assert-WinPEDriverVendorUri -Uri 'http://ftp.ext.hp.com/package.exe' -Make HP } 'HTTPS'
+    $global:WinPEPublisher = 'HP Inc.'
+    $global:WinPESignatureStatus = [Management.Automation.SignatureStatus]::Valid
+    Test-WinPEDriverHpSignature -SoftPaqPath 'fixture.exe'
+    $global:WinPEPublisher = 'Not HP Inc. Software'
+    Assert-Throws { Test-WinPEDriverHpSignature -SoftPaqPath 'fixture.exe' } 'signature is not valid and signed by HP'
+    $global:WinPEPublisher = 'HP Inc.'
+    $global:WinPESignatureStatus = [Management.Automation.SignatureStatus]::NotSigned
+    Assert-Throws { Test-WinPEDriverHpSignature -SoftPaqPath 'fixture.exe' } 'signature is not valid and signed by HP'
+    Assert-Throws { Test-WinPEDriverArchivePath -Path '../escape.inf' } 'Unsafe archive'
+    Assert-Throws { Get-WinPEDriverCabEntries -Listing "winpe/safe.inf`nwinpe/../../escape.inf" } 'Unsafe archive'
+    Assert-Test (@(Get-WinPEDriverCabEntries -Listing "winpe/x64/driver.inf").Count -eq 1) 'Valid nested CAB paths were rejected.'
+    Assert-Test ((Test-WinPEDriverArchivePath -Path 'drivers/' -Directory) -eq 'drivers') 'Normal ZIP directory entries were rejected.'
+    $safeZip = Join-Path $fixtureRoot 'safe-pack.zip'
+    New-TestZip -Path $safeZip -Entries @('drivers/', 'drivers/net.inf', 'drivers/net.sys')
+    $safeExtracted = Join-Path $fixtureRoot 'safe-extracted'
+    Expand-WinPEDriverZip -ZipPath $safeZip -DestinationPath $safeExtracted
+    Assert-Test (Test-Path -LiteralPath (Join-Path $safeExtracted 'drivers\net.inf') -PathType Leaf) 'Safe ZIP extraction did not preserve the driver layout.'
+    $unsafeZip = Join-Path $fixtureRoot 'unsafe-pack.zip'
+    New-TestZip -Path $unsafeZip -Entries @('../escaped.inf')
+    $unsafeExtracted = Join-Path $fixtureRoot 'unsafe-extracted'
+    Assert-Throws { Expand-WinPEDriverZip -ZipPath $unsafeZip -DestinationPath $unsafeExtracted } 'Unsafe archive'
+    Assert-Test (-not (Test-Path -LiteralPath $unsafeExtracted)) 'Unsafe ZIP extraction created a destination.'
+    Write-Host 'PASS: vendor discovery parsing, HTTPS vendor allowlists, and archive path validation'
+
+    $null = New-Item -ItemType Directory -Path $driverFolder -Force
+    [IO.File]::WriteAllText((Join-Path $driverFolder 'net.inf'), 'fixture INF')
+    [IO.File]::WriteAllText((Join-Path $driverFolder 'net.sys'), 'fixture driver')
+    $script:fingerprint = Get-WinPEDriverFingerprint -Folder $driverFolder
+    $contentName = Get-WinPEDriverContentName -Make HP
+    $driverStorageRoot = Join-Path $fixtureRoot 'SourceRepo\DriverPacks'
+    $durableTestFolder = Join-Path $driverStorageRoot "X64\WinPE\HP\WinPE-fixture-$script:fingerprint"
+    $null = New-Item -ItemType Directory -Path $durableTestFolder -Force
+    $publishTemp = New-WinPEDriverPublishTemporaryDirectory -Folder $durableTestFolder
+    Assert-Test ((Split-Path -Parent $publishTemp) -eq (Join-Path $fixtureRoot 'SourceRepo\Temp') -and
+        [IO.Path]::GetFileName($publishTemp) -match '^[a-f0-9]{32}$') 'Publish temporary files were not staged in the sibling Temp directory.'
+    Assert-Throws { Assert-WinPEDriverStorageRoot -StorageRoot (Join-Path $fixtureRoot 'wrong-root') } 'resolved local DriverPacks directory'
+    $junctionTarget = Join-Path $fixtureRoot 'junction-target'
+    $null = New-Item -ItemType Directory -Path (Join-Path $junctionTarget 'pack') -Force
+    $junction = Join-Path $driverStorageRoot 'X64\WinPE\Panasonic'
+    $null = New-Item -ItemType Junction -Path $junction -Target $junctionTarget
+    Assert-Throws { New-WinPEDriverPublishTemporaryDirectory -Folder (Join-Path $junction 'pack') } 'symbolic link, or junction'
+
+    Set-TestState -Item $null
+    $check = Get-WinPEDriverPublishCheck -Make HP
+    Assert-Test (-not $check.id -and $check.latestVersion -eq 0 -and $check.stateToken.Length -eq 64) 'Missing item state check did not return a stable state token.'
+    $created = Invoke-TestPublish -CreateNewVersion $false -ExistingId '' -ExpectedVersion 0 -ExpectedStateToken $check.stateToken
+    Assert-Test ($created.version -eq 1 -and $created.status -eq 'Active' -and
+        $global:WinPEDriverTestState.item.name -eq $contentName -and
+        $global:WinPEDriverTestState.item.contentItemPurpose -eq 'Drivers') 'Create did not make a DriverPack item and Active initial version.'
+    Assert-Test ($global:WinPEDriverTestState.item.versions[0].driverManufacturer -eq 'HP' -and
+        $global:WinPEDriverTestState.item.versions[0].driverModel -eq 'WinPE') 'Created version manufacturer/model metadata is incorrect.'
+    Write-Host 'PASS: create and verify Active WinPE driver pack'
+
+    $item = Copy-TestObject $global:WinPEDriverTestState.item
+    $item.tags = @('existing-item-tag')
+    $item.versions = @(
+        (New-TestVersion -Number 1 -Tags @('old-v1'))
+        (New-TestVersion -Number 2 -Tags @('keep-v2', 'production') -Status 'In_Development')
+    )
+    $item.versions[1].contentItemId = $item.id
+    $item.versions[0].contentItemId = $item.id
+    Set-TestState -Item $item
+    $check = Get-WinPEDriverPublishCheck -Make HP
+    Assert-Test ($check.latestVersion -eq 2) 'Check did not report the highest version.'
+    $appended = Invoke-TestPublish -CreateNewVersion $true -ExistingId $check.id -ExpectedVersion $check.latestVersion -ExpectedStateToken $check.stateToken
+    Assert-Test ($appended.version -eq 3 -and $global:WinPEDriverTestState.item.versions[1].tags -contains 'production' -and
+        $global:WinPEDriverTestState.item.tags -contains 'existing-item-tag') 'Append did not preserve existing item/version tags.'
+    Write-Host 'PASS: append version and preserve tags'
+
+    $item = Copy-TestObject $global:WinPEDriverTestState.item
+    $item.versions[0].tags = @('old-v1')
+    $item.versions[1].tags = @('latest-tag')
+    $item.versions[2].tags = @('newest-tag')
+    Set-TestState -Item $item
+    $check = Get-WinPEDriverPublishCheck -Make HP
+    $overwritten = Invoke-TestPublish -CreateNewVersion $false -ExistingId $check.id -ExpectedVersion $check.latestVersion -ExpectedStateToken $check.stateToken
+    Assert-Test ($overwritten.version -eq 3 -and $global:WinPEDriverTestState.item.versions[2].tags -contains 'newest-tag' -and
+        [string]$global:WinPEDriverTestState.item.versions[2].status -in @('0', 'Active') -and
+        $global:WinPEDriverTestState.item.versions[1].status -eq 'In_Development') 'Overwrite did not target only the latest version or preserve its tags.'
+    Write-Host 'PASS: overwrite latest version and preserve tags'
+
+    $check = Get-WinPEDriverPublishCheck -Make HP
+    $global:WinPEDriverTestState.mutateDuringCapture = $true
+    $writesBefore = $global:WinPEDriverTestState.writes.Count
+    Assert-Throws {
+        Invoke-TestPublish -CreateNewVersion $false -ExistingId $check.id -ExpectedVersion $check.latestVersion -ExpectedStateToken $check.stateToken
+    } 'state changed after preparation'
+    Assert-Test ($global:WinPEDriverTestState.writes.Count -eq $writesBefore) 'A stale overwrite made a DeployR write.'
+    Write-Host 'PASS: stale state-token rejection before server writes'
+
+    $numericPurpose = Copy-TestObject $global:WinPEDriverTestState.item
+    $numericPurpose.contentItemPurpose = 2
+    Set-TestState -Item $numericPurpose
+    Assert-Test ((Get-WinPEDriverPublishCheck -Make HP).id -eq $numericPurpose.id) 'The DeployR.Utility DriverPack enum value was rejected.'
+
+    $wrongType = Copy-TestObject $global:WinPEDriverTestState.item
+    $wrongType.contentItemPurpose = 'Application'
+    Set-TestState -Item $wrongType
+    Assert-Throws { Get-WinPEDriverPublishCheck -Make HP } 'not the expected folder-type DriverPack'
+
+    $duplicate = Copy-TestObject $wrongType
+    $duplicate.id = [guid]::NewGuid().ToString()
+    $global:WinPEDriverTestState.items = @($wrongType, $duplicate)
+    Assert-Throws { Get-WinPEDriverPublishCheck -Make HP } 'Duplicate DeployR content items'
+    Write-Host 'PASS: reject wrong item type and duplicate named items'
+}
+finally {
+    foreach ($name in @('New-WindowsImage', 'Get-AuthenticodeSignature', 'Get-DeployRMetadata', 'New-DeployRContentItem', 'New-DeployRContentItemVersion', 'Invoke-DeployRRestMethod', 'Set-DeployRMetadata')) {
+        Remove-Item -LiteralPath "Function:\global:$name" -ErrorAction SilentlyContinue
+    }
+    Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Variable WinPEDriverTestState -Scope Global -ErrorAction SilentlyContinue
+    Remove-Variable WinPEPublisher, WinPESignatureStatus -Scope Global -ErrorAction SilentlyContinue
+}

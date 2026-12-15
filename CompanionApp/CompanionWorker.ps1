@@ -13,7 +13,9 @@
     content or regenerating boot images; partial updates are reported per target.
     Office uploads use StifleR Dashboard credentials. Application uploads use
     the DeployR session on the server or StifleR Dashboard credentials remotely.
-    Failed uploads can leave server metadata.
+    Failed uploads can leave server metadata. WinPE driver-pack actions require an
+    elevated worker on the selected local DeployR server, use official vendor
+    sources, and publish content without rebuilding boot images.
 .PARAMETER Action
     Operation to perform.
 .PARAMETER WorkDirectory
@@ -62,12 +64,13 @@
     2026-12-14 - Allow scheduled single-version replacement; append instead when multiple content versions exist.
     2026-12-14 - Apply and verify the scheduled job's Active or In Development status after content upload.
     2026-12-14 - Prepare verified StifleR Client packages and publish user-supplied settings through DeployR.
+    2026-12-15 - Prepare and publish official HP, Dell, and Panasonic WinPE driver packs with stale-state protection.
 #>
 
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'Session')]
+    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverCheck', 'WinPEDriverPublish', 'Session')]
     [string]$Action,
 
     [Parameter(Mandatory)]
@@ -707,7 +710,7 @@ if ($Action -eq 'Session') {
         $errorMessage = $null
         $errorKind = $null
         try {
-            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload')) { throw 'Invalid session operation.' }
+            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverCheck', 'WinPEDriverPublish')) { throw 'Invalid session operation.' }
             if ($command.resetConnection) { $connection.Clear() }
             $dashboardCredential = $null
             if ($command.dashboardCredentials) {
@@ -746,6 +749,53 @@ if ($Action -eq 'Session') {
 try {
     $request = Get-Content -LiteralPath (Join-Path $WorkDirectory 'request.json') -Raw | ConvertFrom-Json
     switch ($Action) {
+        'WinPEDriverPrepare' {
+            . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
+            . (Join-Path $PSScriptRoot 'CompanionWinPEDrivers.ps1')
+            $server = Get-ServerUrl ([string]$request.server)
+            Assert-TwoPintLocalServer -Server $server -Administrator
+            $make = [string]$request.make
+            $storageRoot = [string]$request.storageRoot
+            Write-Activity "Discovering the current official $make x64 WinPE driver pack."
+            $result = Save-WinPEDriverPack -Make $make -StorageRoot $storageRoot
+            $result | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $resultPath -Encoding utf8
+            Write-Activity "Prepared $make WinPE pack $($result.version) at $($result.folder)."
+        }
+        { $_ -in @('WinPEDriverCheck', 'WinPEDriverPublish') } {
+            . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
+            . (Join-Path $PSScriptRoot 'CompanionWinPEDrivers.ps1')
+            $server = Get-ServerUrl ([string]$request.server)
+            Assert-TwoPintLocalServer -Server $server -Administrator
+            $clientInfo = Get-CompanionClientInfo -ModulePath ([string]$request.modulePath)
+            if (-not $PSBoundParameters.ContainsKey('ConnectionPasscode')) { $passcode = [Console]::In.ReadLine() }
+            Connect-CompanionServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
+            $passcode = $null
+            $make = [string]$request.make
+            if ($Action -eq 'WinPEDriverCheck') {
+                $result = Get-WinPEDriverPublishCheck -Make $make
+                $result | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $resultPath -Encoding utf8
+                Write-Activity "Checked $make WinPE driver-pack state on the selected local DeployR server. No server changes made."
+                break
+            }
+            if ($request.createNewVersion -isnot [bool]) { throw 'Append or overwrite must be explicitly selected for an existing driver pack.' }
+            $temporaryDirectory = New-WinPEDriverPublishTemporaryDirectory -Folder ([string]$request.folder)
+            $imagePath = Join-Path $temporaryDirectory 'winpe-driver-pack.wim'
+            try {
+                $result = Invoke-WinPEDriverPublish -Make $make -Folder ([string]$request.folder) `
+                    -Fingerprint ([string]$request.fingerprint) -Version ([string]$request.version) `
+                    -SourceUrl ([string]$request.sourceUrl) -ExistingId ([string]$request.existingId) `
+                    -ExpectedVersion ([int]$request.expectedVersion) -ExpectedStateToken ([string]$request.expectedStateToken) `
+                    -CreateNewVersion $request.createNewVersion -ImagePath $imagePath
+                $result | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $resultPath -Encoding utf8
+                Write-Activity "Published and verified $make WinPE driver pack item $($result.id), version $($result.version), status $($result.status)."
+            }
+            finally {
+                if (Test-Path -LiteralPath $temporaryDirectory) {
+                    try { Remove-Item -LiteralPath $temporaryDirectory -Recurse -Force -ErrorAction Stop }
+                    catch { Write-Activity "WARNING: Could not remove temporary WinPE files at $temporaryDirectory : $($_.Exception.Message)" }
+                }
+            }
+        }
         { $_ -in @('StifleRClientStatus', 'StifleRClientPrepare') } {
             . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
             . (Join-Path $PSScriptRoot 'CompanionStifleRClient.ps1')

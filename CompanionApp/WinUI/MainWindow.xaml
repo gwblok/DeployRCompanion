@@ -272,6 +272,45 @@
                             </Border>
                         </StackPanel>
                     </ScrollViewer>
+                    <ScrollViewer x:Name="WinPEPane" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                        <StackPanel Spacing="16" MaxWidth="1000" HorizontalAlignment="Stretch">
+                            <TextBlock x:Name="WinPEAvailability" TextWrapping="Wrap" AutomationProperties.AutomationId="WinPEAvailability" />
+                            <Border CornerRadius="10" Padding="20" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                <StackPanel Spacing="12">
+                                    <TextBlock Text="1   Select a WinPE driver pack" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                                    <TextBlock Text="Choose the manufacturer. Companion downloads its current x64 WinPE package from the official source and prepares the extracted drivers. Preparation does not change DeployR content."
+                                               TextWrapping="Wrap" />
+                                    <ComboBox x:Name="WinPEMake" Header="Manufacturer" SelectedIndex="0" MinWidth="240"
+                                              SelectionChanged="WinPEMake_Changed" AutomationProperties.AutomationId="WinPEMake">
+                                        <ComboBoxItem Content="HP" /><ComboBoxItem Content="Dell" /><ComboBoxItem Content="Panasonic" />
+                                    </ComboBox>
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <HyperlinkButton Content="HP source" NavigateUri="https://ftp.ext.hp.com/pub/caps-softpaq/cmit/HP_WinPE_DriverPack.html" />
+                                        <HyperlinkButton Content="Dell source" NavigateUri="https://www.dell.com/support/kbdoc/en-us/000211541/winpe-11-driver-pack" />
+                                        <HyperlinkButton Content="Panasonic source" NavigateUri="https://global-pc-support.connect.panasonic.com/dldocs/085604" />
+                                    </StackPanel>
+                                    <Button x:Name="WinPEPrepare" Content="Download and prepare drivers" Click="WinPEPrepare_Click"
+                                            AutomationProperties.AutomationId="WinPEPrepare" />
+                                </StackPanel>
+                            </Border>
+                            <Border CornerRadius="10" Padding="20" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                <StackPanel Spacing="12">
+                                    <TextBlock Text="2   Review and publish" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                                    <TextBlock x:Name="WinPESummary" Text="No driver pack prepared." TextWrapping="Wrap"
+                                               IsTextSelectionEnabled="True" AutomationProperties.AutomationId="WinPESummary" />
+                                    <TextBlock x:Name="WinPEContentDescription" Text="The content item is named Driver Pack - HP - WinPE, with manufacturer HP and model WinPE. Published versions are Active. Existing items are checked before you choose whether to append or overwrite."
+                                               AutomationProperties.AutomationId="WinPEContentDescription"
+                                               TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <Button x:Name="WinPEPublish" Content="Review and publish..." Click="WinPEPublish_Click"
+                                            Style="{ThemeResource AccentButtonStyle}" AutomationProperties.AutomationId="WinPEPublish" />
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="HP packages use a verified HP-signed extractor. Publishing creates or updates content only; it does not rebuild or change boot images."
+                                       TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </ScrollViewer>
                     <UserControl x:Name="StifleRPane" Visibility="Collapsed">
                       <Grid RowSpacing="16">
                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
@@ -1134,6 +1173,14 @@
                                     <HyperlinkButton Content="Microsoft 365 URLs and IP address ranges"
                                                      NavigateUri="https://learn.microsoft.com/microsoft-365/enterprise/urls-and-ip-address-ranges"
                                                      AutomationProperties.AutomationId="Microsoft365EndpointsLink" />
+                                </StackPanel>
+                            </Border>
+                            <Border CornerRadius="12" Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="WinPE driver packs" FontWeight="SemiBold" />
+                                    <TextBlock Text="ftp.ext.hp.com&#x0a;downloads.dell.com&#x0a;global-pc-support.connect.panasonic.com&#x0a;pc-dl.panasonic.co.jp&#x0a;dl-pc-support.connect.panasonic.com"
+                                               FontFamily="Consolas" IsTextSelectionEnabled="True" TextWrapping="Wrap" AutomationProperties.AutomationId="WinPEHostsText" />
                                 </StackPanel>
                             </Border>
                             <Border CornerRadius="12" Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"

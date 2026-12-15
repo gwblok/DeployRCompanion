@@ -104,6 +104,7 @@ public sealed partial class MainWindow : Window
         ApplyTheme();
         loading = false;
         UpdateStifleRActions();
+        UpdateWinPEActions();
         Navigation.SelectedItem = Navigation.MenuItems.OfType<NavigationViewItem>().First(item => item.Tag is "home");
     }
 
@@ -162,7 +163,6 @@ public sealed partial class MainWindow : Window
         {
             "scripts" => ("Scripts", "Import reusable scripts into your DeployR environment."),
             "tasks" => ("Task sequences", "Create and import task sequences for DeployR."),
-            "driver-packs" => ("WinPE driver packs", "Automatically generate HP and Dell WinPE driver packs."),
             "database-backup" => ("Database backups", "Create database backups for your DeployR environment."),
             "database-restore" => ("Database restores", "Restore database backups for your DeployR environment."),
             "transfer" => ("Server-to-server transfer", "Transfer between DeployR servers."),
@@ -179,6 +179,7 @@ public sealed partial class MainWindow : Window
         AutomationPane.Visibility = tag == "scheduled" ? Visibility.Visible : Visibility.Collapsed;
         ProductUpdatesPane.Visibility = tag == "product-updates" ? Visibility.Visible : Visibility.Collapsed;
         StifleRPane.Visibility = tag == "stifler-application" ? Visibility.Visible : Visibility.Collapsed;
+        WinPEPane.Visibility = tag == "driver-packs" ? Visibility.Visible : Visibility.Collapsed;
         ServerPane.Visibility = serverSection is not null and not "edit" ? Visibility.Visible : Visibility.Collapsed;
         ContentEditPane.Visibility = serverSection == "edit" ? Visibility.Visible : Visibility.Collapsed;
         PlaceholderPane.Visibility = placeholder is not null ? Visibility.Visible : Visibility.Collapsed;
@@ -189,11 +190,13 @@ public sealed partial class MainWindow : Window
             "office" => "Office", "scheduled" => "Scheduled Tasks",
             "product-updates" => "2Pint Software updates",
             "stifler-application" => "StifleR application",
+            "driver-packs" => "WinPE driver packs",
             "server-steps" => "Your custom step definitions", "server-content" => "Your content items",
             "server-boot" => "Windows x64 boot images", "server-edit" => "Bulk edit content", _ => "DeployR Companion"
         });
         PageSubtitle.Text = placeholder?.Description ?? (tag == "home" ? "Your server, updates, and automation at a glance."
             : tag == "stifler-application" ? "Package the StifleR Client with your settings and publish it as a DeployR application."
+            : tag == "driver-packs" ? "Prepare and publish HP, Dell, or Panasonic WinPE drivers."
             : tag == "product-updates" ? "Compare installed and available versions, then review upgrades on this DeployR server."
             : tag == "scheduled" ? "View saved tasks, check their results, or create a new application update task."
             : tag == "office" ? "Create an offline Microsoft 365 Apps application for DeployR."
@@ -856,6 +859,7 @@ public sealed partial class MainWindow : Window
         }
         UpdateHomeStatus();
         UpdateStifleRActions();
+        UpdateWinPEActions();
     }
 
     private void UpdateVersions(JsonObject result)
@@ -877,7 +881,7 @@ public sealed partial class MainWindow : Window
     private async Task<JsonObject> RunOperationAsync(string action, object request, CancellationToken token, string passcode = "", DashboardCredentials? dashboardCredentials = null)
     {
         ActivityBox.Text = $"Starting {action}...";
-        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload")
+        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverCheck" or "WinPEDriverPublish")
         {
             ConnectionDot.Fill = new SolidColorBrush(Colors.Goldenrod);
             ConnectionText.Text = $"Checking server access: {settings.Server}";
@@ -885,7 +889,7 @@ public sealed partial class MainWindow : Window
         var outcome = await worker.RunAsync(action, request, passcode, resetConnection,
             new Progress<string>(text => ActivityBox.Text = text), token, dashboardCredentials);
         resetConnection = false;
-        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload")
+        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverCheck" or "WinPEDriverPublish")
         {
             SetConnection(outcome.Completion.Connection);
             if (!outcome.Completion.Success && connected)
@@ -894,7 +898,7 @@ public sealed partial class MainWindow : Window
         if (!outcome.Completion.Success)
         {
             var message = outcome.Completion.ErrorMessage;
-            if (!connected && action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload")
+            if (!connected && action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverCheck" or "WinPEDriverPublish")
             {
                 connectionDiagnostic = await ReadFailedConnectionDiagnosticAsync(token);
                 message += $"{Environment.NewLine}{Environment.NewLine}{connectionDiagnostic}";
@@ -929,6 +933,8 @@ public sealed partial class MainWindow : Window
     private void SetBusy(bool value)
     {
         busy = value;
+        WinPEPane.IsEnabled = !value;
+        UpdateWinPEActions();
         StifleRPane.IsEnabled = !value;
         UpdateStifleRActions();
         HomePane.IsEnabled = !value;

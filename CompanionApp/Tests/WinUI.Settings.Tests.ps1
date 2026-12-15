@@ -19,7 +19,7 @@
 .PARAMETER ScheduledTasksOnly
     Verify task list/details/editor navigation, draft isolation, and discard prompts without saving or changing tasks.
 .PARAMETER ScreenshotDirectory
-    Optional absolute folder for native task workflow screenshots or the light/dark StifleR page during NavigationOnly.
+    Optional absolute folder for native task, WinPE, or light/dark StifleR page screenshots.
 .PARAMETER NavigationOnly
     Verify fixed category headings, coming-soon pages, and startup/disconnect navigation against the mock server.
 .PARAMETER ApplicationTagsOnly
@@ -32,6 +32,7 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-15 - Verify WinPE manufacturer selection and remote preparation/publishing gates.
     2026-12-14 - Verify step catalog source and descriptions, and accurately label the not-yet-implemented scripts source.
     2026-12-14 - Verify prominent Office build comparison states and changes since uploaded build from Microsoft release notes.
     2026-12-14 - Verify plain language-code tags, legacy tag loading, and stale language replacement.
@@ -986,7 +987,6 @@ public static class CompanionWindowIcon {
         foreach ($page in @(
             @{ Id = 'ScriptsNav'; Title = 'Scripts'; Description = '*reusable scripts*' }
             @{ Id = 'TaskSequencesNav'; Title = 'Task sequences'; Description = '*task sequences*' }
-            @{ Id = 'DriverPacksNav'; Title = 'WinPE driver packs'; Description = '*HP and Dell WinPE*' }
             @{ Id = 'DatabaseBackupsNav'; Title = 'Database backups'; Description = '*database backups*' }
             @{ Id = 'DatabaseRestoresNav'; Title = 'Database restores'; Description = '*Restore database backups*' }
             @{ Id = 'ServerTransferNav'; Title = 'Server-to-server transfer'; Description = '*between DeployR servers*' }
@@ -1001,6 +1001,21 @@ public static class CompanionWindowIcon {
                 if ($null -eq (Find-Control $window 'Id' 'ScriptsSourceLink')) { throw 'The scripts repository link is missing.' }
             }
         }
+        Select-Navigation $window 'Id' 'DriverPacksNav'
+        Wait-Text $window 'PageTitle' 'WinPE driver packs'
+        Wait-Text $window 'PageSubtitle' '*HP, Dell, or Panasonic*'
+        Wait-Text $window 'WinPEAvailability' '*directly on the selected DeployR server*'
+        Wait-Text $window 'WinPESummary' 'No driver pack prepared.'
+        foreach ($id in @('WinPEPrepare', 'WinPEPublish')) {
+            if ((Find-Control $window 'Id' $id).Current.IsEnabled) { throw "Remote WinPE action '$id' was enabled." }
+        }
+        foreach ($name in @('HP', 'Dell', 'Panasonic')) {
+            Select-ComboValue $window 'WinPEMake' $name
+            Wait-ComboSelection $window 'WinPEMake' $name
+        }
+        Wait-Text $window 'WinPESummary' '*selected manufacturer*'
+        Wait-Text $window 'WinPEContentDescription' '*Driver Pack - Panasonic - WinPE*Manufacturer: Panasonic*Model: WinPE*'
+        Save-TaskScreenshot $window 'winpe-driver-packs'
         Select-Navigation $window 'Id' 'ProductUpdatesNav'
         Wait-Text $window 'PageTitle' '2Pint Software updates'
         Wait-Text $window 'ProductAvailability' '*only when Companion is running directly on the selected DeployR server*'

@@ -70,7 +70,7 @@ Navigation uses fixed, non-collapsible section headings:
 
 | Section | Available | Coming soon |
 | --- | --- | --- |
-| Content Creation | Step definitions, Applications, Office, StifleR Client application | Task sequences, HP/Dell WinPE driver packs |
+| Content Creation | Step definitions, Applications, Office, StifleR Client application, WinPE driver packs | Task sequences |
 | Your DeployR Server | Custom step definitions, Content items, x64 boot images, Bulk edit content | None |
 | Automation | Scheduled Tasks | Scripts |
 | Server Maintenance | None | Database backups, Database restores, Server transfer |
@@ -79,7 +79,37 @@ Navigation uses fixed, non-collapsible section headings:
 
 Planned pages are selectable without a server connection and display **Coming soon**,
 with no feature actions enabled. They do not perform backups, restores, transfers,
-driver-pack generation, or troubleshooting.
+or troubleshooting.
+
+### WinPE driver packs
+
+On the selected DeployR server, run Companion as administrator and connect to
+DeployR. The **WinPE driver packs** page prepares x64 HP, Dell, or Panasonic
+drivers from the respective official source. It creates folder-type DriverPack
+content; it does not modify or rebuild boot images.
+
+1. Select the manufacturer and choose **Download and prepare drivers**. Companion
+   discovers and extracts the current vendor package. HP packages use an
+   HP-signed extraction executable; driver installation is not run. Preparation
+   does not change DeployR content.
+2. Review the package version, source, and prepared folder, then choose
+   **Review and publish**. The item is named `Driver Pack - {make} - WinPE`,
+   with manufacturer `{make}` and model `WinPE`.
+3. If the item exists, choose whether to append a version or overwrite the
+   displayed latest version. Confirm the final summary. The uploaded version is
+   set to **Active**, so it can be used immediately.
+
+Files are staged in `SourceRepo\Temp` and retained under
+`SourceRepo\DriverPacks\X64\WinPE\<make>`. If SourceRepo is unavailable,
+Companion reports its ProgramData fallback. Review activity logs for failures;
+failed preparation files are retained in the temporary folder shown in the log.
+An interrupted upload can leave incomplete metadata or content and completed
+server changes are not rolled back. Existing boot-image references to an
+overwritten version will use its replacement content.
+
+Sources: [HP](https://ftp.ext.hp.com/pub/caps-softpaq/cmit/HP_WinPE_DriverPack.html),
+[Dell](https://www.dell.com/support/kbdoc/en-us/000211541/winpe-11-driver-pack),
+and [Panasonic](https://global-pc-support.connect.panasonic.com/dldocs/085604).
 
 The StifleR application navigation entry uses the
 [official StifleR icon](https://2pintsoftware.com/_SiteFiles/CMS/d0f260fe-6623-44e2-9e60-57c2fcd31820-stifler-icon-400.svg),
@@ -364,7 +394,7 @@ are not overwritten while tasks are running.
 
 The native edition's **Support** page sits immediately above **Settings** in the
 navigation pane. It links to the Companion and DeployR GitHub repositories and
-lists the public HTTPS hosts used for catalog access,
+lists the public HTTPS hosts used for catalog access, WinPE driver packs,
 application release checks/downloads, and Office package creation. All support
 is provided by the community. Log issues on [GitHub](https://github.com/gwblok/DeployRCompanion/issues);
 ask for help in [r/DeployR](https://www.reddit.com/r/DeployR) or the
@@ -840,6 +870,7 @@ The confirmation dialogs show the effective download location.
 | Office | `<SourceRepo>\Office` | `%ProgramData%\DeployRCompanion\Office` |
 | Imported step content | `<SourceRepo>\Content` | `%ProgramData%\DeployRCompanion\Downloads` |
 | Product upgrades | `<SourceRepo>\2Pint Software Updates` | `%ProgramData%\DeployRCompanion\2Pint Software Updates` |
+| WinPE driver packs | `<SourceRepo>\DriverPacks\X64\WinPE` | `%ProgramData%\DeployRCompanion\DriverPacks\X64\WinPE` |
 
 Settings, credentials, the catalog, client downloads and operation logs stay in
 ProgramData. Existing files are not moved or deleted. Legacy custom-folder values
