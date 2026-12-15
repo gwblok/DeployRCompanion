@@ -247,9 +247,12 @@ selected server profile. It does not change server authentication settings.
 1. Create the applications manually in DeployR first. Each must be a folder-type
    Application with a completed upload and a recognized numeric application build.
    The uploaded version needs its architecture tag (`x64`, `x86`, or `arm64`).
-   Firefox/Thunderbird also need a matching tag such as `Language:en-US`.
-   New Companion uploads add this language tag; use **Bulk edit content** to
-   label older versions after verifying their language.
+   Firefox/Thunderbird also need a matching language-code tag such as `en-US`.
+   New Companion uploads use plain codes without a `Language:` prefix. Scheduled
+   checks also recognize legacy tags such as `Language:en-US`; existing versions
+   do not need retagging. New uploads normalize those legacy tags to plain codes.
+   Use **Bulk edit content** to label untagged older versions after verifying
+   their language.
 2. Open **Scheduled Tasks**, select **+ New task**, and give the task a name.
    Choose applications, architecture/language, daily or weekly timing in the
    server's local time zone, completed-run retention (1-365 days; default 30), and
@@ -405,7 +408,8 @@ in the separate 2Pint-DeployR repository; that script is not executed by the app
    DeployR when connected. Changing architecture/language invalidates the displayed
    online version; refresh to check again.
    **Version tags** automatically includes `Windows`, the selected architecture
-   (`x64`, `x86`, or `arm64`), and `Language:<language>` for Firefox/Thunderbird.
+   (`x64`, `x86`, or `arm64`), and the plain language code (for example `en-US`)
+   for Firefox/Thunderbird, without a `Language:` prefix.
    Each card explains that architecture/language version tags are required for
    **Automation > Scheduled Tasks** auto-updates. Changing these selections
    replaces stale managed tags while retaining custom tags. Required tags return
@@ -497,6 +501,21 @@ create and upload content. Office downloads can be several gigabytes.
    release metadata supplies the latest build for the selected channel without
    downloading Office. Imported XML selects the channel; a pinned XML version is
    displayed separately from the latest online build.
+   A prominent banner highlights **Office update available** when the online build
+   is newer than the completed upload, shows **Office is up to date** when they
+   match, and distinguishes a newer uploaded build, unknown/missing content, stale
+   selections, and failed checks. Imported XML pins remain respected when building,
+   even if a newer online build is advertised.
+   Select **What's changed?** when an update is available to fetch Microsoft's
+   release notes for the selected channel. The dialog includes only builds newer
+   than the uploaded build and no newer than the displayed online build, with
+   official per-build links. Missing online-build notes or an older baseline
+   outside the current page's coverage are identified explicitly; use the official
+   page's archives for older notes. Microsoft sometimes publishes only generic
+   functionality/performance fixes, and feature rollouts/security advisories may
+   be documented separately. Unsupported channels or failed note downloads are
+   reported, not presented as no changes. This check never downloads Office payloads
+   or changes server content; it uses `learn.microsoft.com` only when selected.
    Use **Refresh status** after changing the name, channel, or XML path, or after
    an upload. Missing build/date metadata is shown as unknown/not recorded, and
    lookup failures are explicitly displayed. This read-only check uses your
@@ -641,18 +660,31 @@ Windows build tools from NuGet; a full Visual Studio installation is not needed.
 From the `CompanionApp` directory:
 
 ```powershell
+.\Build-WinUI.ps1 -SkipRelease
+```
+
+Test builds always refresh the same `WinUI\artifacts\win-x64` folder. Keep using
+`Start-CompanionApp-WinUI.cmd` or that folder's `DeployRCompanion.exe`; do not
+switch to a version-named test folder. Close the app before rebuilding; the script
+refuses to overwrite the executable in use. `-SkipRelease` can be run repeatedly
+within the same hour and leaves existing release ZIPs untouched.
+
+To build a release ZIP while updating that same test folder:
+
+```powershell
 .\Build-WinUI.ps1
 ```
 
 The build script prefers the SDK at
 `%LOCALAPPDATA%\DeployRCompanion\BuildTools\dotnet\dotnet.exe`, if present, then
 `dotnet.exe` on PATH. An explicit SDK can be selected with `-DotNetPath`.
-The default publish output remains `WinUI\artifacts\win-x64`. Each successful
-build also creates `WinUI\releases\1.0.YYMM.DDHH\DeployRCompanion-1.0.YYMM.DDHH-win-x64.zip`
+The default publish output remains `WinUI\artifacts\win-x64`. A release build
+also creates `WinUI\releases\1.0.YYMM.DDHH\DeployRCompanion-1.0.YYMM.DDHH-win-x64.zip`
 and sets the application version to `1.0.YYMM.DDHH` using local build time
 (for example, `1.0.2612.1210` for December 12, 2026 at 10 AM). Both output
 directories are excluded from Git. The version has hourly precision: an existing
-release is never overwritten, so wait until the next hour to build again.
+release is never overwritten, so wait until the next hour to create another
+release, or use `-SkipRelease` to update only the test build.
 An `-OutputDirectory` override must not overlap `WinUI\releases`.
 Source Link is disabled because its current GitHub provider rejects this
 repository's SHA-256 Git object IDs. This does not affect application behavior.
@@ -700,6 +732,15 @@ the app does not independently verify the client package signature.
 6. On **Step Definitions**, select **Refresh catalog**, search if desired, and
    select one or more rows using Ctrl or Shift. Select **Import selected**, review
    the initial confirmation, and review any conflicts found by the server scan.
+   The page links to the GitHub `main` branch used for the manifest, exports,
+   and referenced content. Select a row to read its catalog description; searches
+   also match descriptions. Older cached manifests may not include descriptions:
+   refresh after the updated catalog has been published.
+
+The **Scripts** page links to the Companion repository's Scripts folder but remains
+coming soon; the app does not fetch or import standalone scripts from it yet.
+Step-definition support scripts instead come from referenced content under
+`StepDefinitions\StepDefRefContent`.
 
 The app downloads the selected JSON exports and each unique referenced content
 item and scans both content items and step definitions before any server writes.

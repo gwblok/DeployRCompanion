@@ -587,8 +587,11 @@
                       </Grid>
                     </UserControl>
                     <Grid x:Name="CatalogPane" RowSpacing="14">
-                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-                        <Grid ColumnSpacing="12">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                        <HyperlinkButton Content="Source: DeployR Companion step definitions on GitHub (main)"
+                                         NavigateUri="https://github.com/gwblok/DeployRCompanion/tree/main/StepDefinitions"
+                                         AutomationProperties.AutomationId="CatalogSourceLink" />
+                        <Grid Grid.Row="1" ColumnSpacing="12">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <TextBox x:Name="SearchBox" PlaceholderText="Search steps and referenced content" TextChanged="Search_TextChanged"
                                      AutomationProperties.AutomationId="SearchBox" />
@@ -596,7 +599,7 @@
                                 <StackPanel Orientation="Horizontal" Spacing="8"><SymbolIcon Symbol="Refresh" /><TextBlock Text="Refresh catalog" /></StackPanel>
                             </Button>
                         </Grid>
-                        <Grid Grid.Row="1" ColumnSpacing="18">
+                        <Grid Grid.Row="2" ColumnSpacing="18">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="300" /></Grid.ColumnDefinitions>
                             <Border CornerRadius="12" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Padding="6">
@@ -628,8 +631,9 @@
                                     <FontIcon Glyph="&#xE8A5;" FontSize="32" HorizontalAlignment="Left"
                                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                     <TextBlock x:Name="DetailName" Text="Make it yours" Style="{ThemeResource SubtitleTextBlockStyle}" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="DetailHint" Text="Select a step to see its identity and required content. Select multiple steps to import them together."
-                                               TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock x:Name="DetailHint" Text="Select a step to see its description and required content. Select multiple steps to import them together."
+                                               TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               AutomationProperties.AutomationId="CatalogDescription" />
                                     <TextBlock Text="COMPANION GUID" FontSize="11" CharacterSpacing="100" />
                                     <TextBlock x:Name="DetailId" Text="No selection" FontFamily="Consolas" FontSize="12" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                                     <TextBlock Text="REFERENCED CONTENT" FontSize="11" CharacterSpacing="100" />
@@ -639,7 +643,7 @@
                                 </ScrollViewer>
                             </Border>
                         </Grid>
-                        <Grid Grid.Row="2" ColumnSpacing="16">
+                        <Grid Grid.Row="3" ColumnSpacing="16">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center" Spacing="2">
                                 <TextBlock x:Name="CatalogCount" Text="Refresh the catalog to get started" />
@@ -781,6 +785,14 @@
                     </Grid>
                     <ScrollViewer x:Name="OfficePane" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                         <StackPanel Spacing="16" MaxWidth="760" HorizontalAlignment="Stretch">
+                            <InfoBar x:Name="OfficeUpdateBanner" IsOpen="True" IsClosable="False" Severity="Informational"
+                                     Title="Connect to compare Office builds" Message="Connect to DeployR to check whether newer Office content is available."
+                                     AutomationProperties.Name="Connect to compare Office builds" AutomationProperties.AutomationId="OfficeUpdateBanner">
+                                <InfoBar.ActionButton>
+                                    <Button x:Name="OfficeChanges" Content="What's changed?" Click="OfficeChanges_Click" IsEnabled="False"
+                                            AutomationProperties.AutomationId="OfficeChanges" />
+                                </InfoBar.ActionButton>
+                            </InfoBar>
                             <TextBlock Text="Build an offline Office application" Style="{ThemeResource SubtitleTextBlockStyle}" />
                             <TextBlock Text="Configure common settings below, or import an XML exported from the Office Customization Tool. The imported XML takes precedence."
                                        TextWrapping="Wrap" />
@@ -1116,7 +1128,7 @@
                                 <StackPanel Spacing="8">
                                     <TextBlock Text="Microsoft 365 Apps — Office package creation" FontWeight="SemiBold" />
                                     <TextBlock x:Name="OfficeHostsText"
-                                               Text="clients.config.office.net (release metadata)&#x0a;www.microsoft.com (Office Deployment Tool details)&#x0a;download.microsoft.com (Office Deployment Tool download)&#x0a;officecdn.microsoft.com (Office content; additional Microsoft 365 endpoints may apply)"
+                                               Text="clients.config.office.net (release metadata)&#x0a;learn.microsoft.com (Office release notes)&#x0a;www.microsoft.com (Office Deployment Tool details)&#x0a;download.microsoft.com (Office Deployment Tool download)&#x0a;officecdn.microsoft.com (Office content; additional Microsoft 365 endpoints may apply)"
                                                FontFamily="Consolas" IsTextSelectionEnabled="True" TextWrapping="Wrap"
                                                AutomationProperties.AutomationId="OfficeHostsText" />
                                     <HyperlinkButton Content="Microsoft 365 URLs and IP address ranges"
@@ -1150,6 +1162,13 @@
                                    AutomationProperties.AutomationId="PlaceholderStatus" />
                         <TextBlock Text="This feature is planned and is not available in this release. No actions are enabled on this page."
                                    TextAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <StackPanel x:Name="ScriptsSource" Visibility="Collapsed" Spacing="4">
+                            <TextBlock Text="Scripts are not fetched by Companion yet. Browse the repository's Scripts folder:"
+                                      TextAlignment="Center" TextWrapping="Wrap" AutomationProperties.AutomationId="ScriptsSourceNote" />
+                            <HyperlinkButton Content="DeployR Companion scripts on GitHub (main)"
+                                            NavigateUri="https://github.com/gwblok/DeployRCompanion/tree/main/Scripts"
+                                            HorizontalAlignment="Center" AutomationProperties.AutomationId="ScriptsSourceLink" />
+                        </StackPanel>
                     </StackPanel>
                 </Grid>
                 <Expander x:Name="ActivityDrawer" Grid.Row="4" Header="Activity &amp; operation log" HorizontalAlignment="Stretch"

@@ -101,6 +101,7 @@ public sealed class CompanionDefinition
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
+    public string? Description { get; set; }
     public string JsonFile { get; set; } = "";
     public List<CompanionReference> ReferencedContentItems { get; set; } = [];
     public string ReferenceSummary => ReferencedContentItems.Count == 0

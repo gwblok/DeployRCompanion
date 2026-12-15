@@ -8,8 +8,70 @@ using System.Xml.Linq;
 
 namespace DeployRCompanion;
 
+public sealed record OfficeReleaseNote(Version Build, string Title, string Notes, Uri Source);
+public sealed record OfficeChangelog(OfficeReleaseNote[] Releases, bool IncludesOnlineBuild, bool CoversUploadedBuild);
+
 public static class OfficePackage
 {
+    public static Uri ReleaseNotesUri(string channel)
+    {
+        var page = channel.ToLowerInvariant() switch
+        {
+            "current" or "monthly" => "current-channel",
+            "currentpreview" or "insiderslow" or "firstreleasecurrent" or "insiders" => "current-channel-preview",
+            "monthlyenterprise" => "monthly-enterprise-channel",
+            "semiannual" or "deferred" or "broad" => "semi-annual-enterprise-channel",
+            "semiannualpreview" or "firstreleasedeferred" or "targeted" => "semi-annual-enterprise-channel-preview",
+            _ => throw new InvalidDataException($"Release notes are not supported for Office channel '{channel}'.")
+        };
+        return new Uri($"https://learn.microsoft.com/en-us/officeupdates/{page}");
+    }
+
+    public static async Task<OfficeChangelog> GetChangelogAsync(string channel, Version uploaded, Version online, CancellationToken token)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30), MaxResponseContentBufferSize = 2_000_000 };
+        using var response = await http.GetAsync(ReleaseNotesUri(channel).AbsoluteUri + "?accept=text/markdown", token);
+        response.EnsureSuccessStatusCode();
+        if (response.Content.Headers.ContentType?.MediaType != "text/markdown")
+            throw new InvalidDataException("Microsoft's release-notes response was not Markdown. Open the official release notes to review this build.");
+        return ReadChangelog(await response.Content.ReadAsStringAsync(token), channel, uploaded, online);
+    }
+
+    public static OfficeChangelog ReadChangelog(string markdown, string channel, Version uploaded, Version online)
+    {
+        if (online <= uploaded) throw new InvalidDataException("The online Office build must be newer than the uploaded build.");
+        if (markdown.Length > 2_000_000) throw new InvalidDataException("Microsoft's release notes exceed the supported size.");
+        var source = ReleaseNotesUri(channel);
+        var headings = Regex.Matches(markdown, @"(?m)^## (?<title>[^\r\n]+)\r?$");
+        var releases = new List<OfficeReleaseNote>();
+        for (var index = 0; index < headings.Count; index++)
+        {
+            var heading = headings[index];
+            if (!heading.Groups["title"].Value.StartsWith("Version ", StringComparison.Ordinal)) continue;
+            var start = heading.Index + heading.Length;
+            var end = index + 1 < headings.Count ? headings[index + 1].Index : markdown.Length;
+            var section = markdown[start..end];
+            var metadata = Regex.Match(section, @"(?m)^[*_]?Version \d{4} \(Build (?<build>\d+\.\d+(?:\.\d+){0,2})\)[*_]?[ \t]*\r?$");
+            if (!metadata.Success) throw new InvalidDataException($"Microsoft's release notes have no build number for '{heading.Groups["title"].Value}'.");
+            var buildText = metadata.Groups["build"].Value;
+            var build = ParseBuild(buildText.Count(character => character == '.') == 1 ? "16.0." + buildText : buildText);
+            var notes = section[(metadata.Index + metadata.Length)..].Trim();
+            notes = Regex.Replace(notes, @"(?m)^#{3,6}\s+", "");
+            notes = Regex.Replace(notes, @"\[([^\]]+)\]\([^)]+\)", "$1");
+            notes = WebUtility.HtmlDecode(notes.Replace("**", "").Replace("__", ""));
+            if (notes.Length == 0) notes = "Microsoft has not provided change details for this release.";
+            var title = heading.Groups["title"].Value.Trim();
+            var anchor = Regex.Replace(Regex.Replace(title.ToLowerInvariant(), @"[^a-z0-9 -]", ""), @"\s+", "-");
+            releases.Add(new(build, title, notes, new Uri(source.AbsoluteUri + "#" + anchor)));
+        }
+        if (releases.Count == 0) throw new InvalidDataException("Microsoft's release notes did not contain recognizable version sections.");
+        return new(
+            releases.Where(release => release.Build > uploaded && release.Build <= online)
+                .OrderByDescending(release => release.Build).ToArray(),
+            releases.Any(release => release.Build == online),
+            releases.Any(release => release.Build <= uploaded));
+    }
+
     public static async Task<Version> GetAvailableBuildAsync(XDocument configuration, CancellationToken token)
     {
         var add = configuration.Root!.Element("Add")!;
@@ -37,7 +99,7 @@ public static class OfficePackage
         return ParseBuild(matches[0].GetProperty("latestVersion").GetString());
     }
 
-    private static Version ParseBuild(string? value)
+    internal static Version ParseBuild(string? value)
     {
         if (!Version.TryParse(value, out var build) || build.Build < 0 || build.Revision < 0)
             throw new InvalidDataException($"Invalid Office build number: '{value}'.");

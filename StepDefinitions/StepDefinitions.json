@@ -4,6 +4,7 @@
     {
       "id": "753771ea-0a3b-4e34-9931-301e0971c3c3",
       "name": "App - Install M365 Apps - Office",
+      "description": "Installs Microsoft 365 Apps with the selected products and settings using the Office Deployment Tool.",
       "jsonFile": "StepDefJSONs/App - Install M365 Apps - Office-753771ea-0a3b-4e34-9931-301e0971c3c3.json",
       "referencedContentItems": [
         {
@@ -20,6 +21,7 @@
     {
       "id": "f773b057-22c4-4a8e-bbcc-a98919189b9e",
       "name": "Apps - Install WMI Explorer",
+      "description": "Installs WMI Explorer from a content item or GitHub and creates a Start menu shortcut.",
       "jsonFile": "StepDefJSONs/Apps - Install WMI Explorer-f773b057-22c4-4a8e-bbcc-a98919189b9e.json",
       "referencedContentItems": [
         {
@@ -36,6 +38,7 @@
     {
       "id": "49ddc4a3-5ec3-480b-a609-fc380587b20c",
       "name": "Customize - Configure Default Start Menu Layout",
+      "description": "This will set a clean Start Menu, or allow you to supply a content item which contains a Start2.bin and settings.dat files that you'd like to use as the Windows 11 Start Menu Layout",
       "jsonFile": "StepDefJSONs/Customize - Configure Default Start Menu Layout-49ddc4a3-5ec3-480b-a609-fc380587b20c.json",
       "referencedContentItems": [
         {
@@ -52,6 +55,7 @@
     {
       "id": "be7ccba3-e775-4f83-84c9-4c90dac3b32b",
       "name": "Customize - Configure Lockscreen Image from Content Item",
+      "description": "This will replace the default lock screen image with one you specify",
       "jsonFile": "StepDefJSONs/Customize - Configure Lockscreen Image from Content Item-be7ccba3-e775-4f83-84c9-4c90dac3b32b.json",
       "referencedContentItems": [
         {
@@ -68,6 +72,7 @@
     {
       "id": "5d7a8c81-808d-4999-aa7d-ef221b600e99",
       "name": "Customize - Configure Lockscreen Image from URL",
+      "description": "This will set the Lockscreen Image on the endpoint based on the URL you specify",
       "jsonFile": "StepDefJSONs/Customize - Configure Lockscreen Image from URL-5d7a8c81-808d-4999-aa7d-ef221b600e99.json",
       "referencedContentItems": [
         {
@@ -84,6 +89,7 @@
     {
       "id": "7e40b89c-7e46-45f1-b9ae-c539b40ea937",
       "name": "Customize - Configure Theme Settings",
+      "description": "This will set the background and system mode (Dark/Light)",
       "jsonFile": "StepDefJSONs/Customize - Configure Theme Settings-7e40b89c-7e46-45f1-b9ae-c539b40ea937.json",
       "referencedContentItems": [
         {
@@ -100,6 +106,7 @@
     {
       "id": "1965103f-e964-46a0-87f5-7bd4553ada60",
       "name": "Customize - Configure User Account Image from Content Item",
+      "description": "Sets the default user account pictures from an image in a content item.",
       "jsonFile": "StepDefJSONs/Customize - Configure User Account Image from Content Item-1965103f-e964-46a0-87f5-7bd4553ada60.json",
       "referencedContentItems": [
         {
@@ -116,6 +123,7 @@
     {
       "id": "ff0e0038-d361-4ce0-87d8-b0b5ce0a0a98",
       "name": "Customize - Configure User Account Image from URL",
+      "description": "Sets the default user account pictures from an image at a URL.",
       "jsonFile": "StepDefJSONs/Customize - Configure User Account Image from URL-ff0e0038-d361-4ce0-87d8-b0b5ce0a0a98.json",
       "referencedContentItems": [
         {
@@ -132,6 +140,7 @@
     {
       "id": "3068fdcb-7269-45e5-a369-a6285a8a5ec2",
       "name": "Customize - Configure User Explorer Defaults",
+      "description": "Sets Explorer Options for the User",
       "jsonFile": "StepDefJSONs/Customize - Configure User Explorer Defaults-3068fdcb-7269-45e5-a369-a6285a8a5ec2.json",
       "referencedContentItems": [
         {
@@ -148,6 +157,7 @@
     {
       "id": "e148a1ad-77ed-4849-925c-858e23a8f66a",
       "name": "Customize - Configure User Taskbar Defaults",
+      "description": "This will modify the defaults for the User's Task Bar",
       "jsonFile": "StepDefJSONs/Customize - Configure User Taskbar Defaults-e148a1ad-77ed-4849-925c-858e23a8f66a.json",
       "referencedContentItems": [
         {
@@ -164,6 +174,7 @@
     {
       "id": "f2d7e3af-517e-47db-948b-c75d5fd0eb42",
       "name": "Customize - Configure Windows Network Settings",
+      "description": "This will enable different items in Windows Networking",
       "jsonFile": "StepDefJSONs/Customize - Configure Windows Network Settings-f2d7e3af-517e-47db-948b-c75d5fd0eb42.json",
       "referencedContentItems": [
         {
@@ -180,6 +191,7 @@
     {
       "id": "6cc2a6c6-181d-4da9-87f2-2fccf7d217df",
       "name": "Customize - Configure Windows Settings",
+      "description": "This will adjust some preselected Windows settings",
       "jsonFile": "StepDefJSONs/Customize - Configure Windows Settings-6cc2a6c6-181d-4da9-87f2-2fccf7d217df.json",
       "referencedContentItems": [
         {
@@ -196,6 +208,7 @@
     {
       "id": "67f3b9c9-21bf-48fd-90c4-a9be28aed6b8",
       "name": "Customize - Create a Local Admin Account",
+      "description": "Creates a user and password of your choosing, please note that this will show in the log as CLEAR text.  This is nice for a lab or testing, or if you have LAPS change it after.",
       "jsonFile": "StepDefJSONs/Customize - Create a Local Admin Account-67f3b9c9-21bf-48fd-90c4-a9be28aed6b8.json",
       "referencedContentItems": [
         {
@@ -212,6 +225,7 @@
     {
       "id": "a93bdb31-a943-4d2a-b221-4dd7fbf81068",
       "name": "Customize - Inventory OSD Data in Registry",
+      "description": "This will grab several data points and records them into the registry",
       "jsonFile": "StepDefJSONs/Customize - Inventory OSD Data in Registry-a93bdb31-a943-4d2a-b221-4dd7fbf81068.json",
       "referencedContentItems": [
         {
@@ -228,6 +242,7 @@
     {
       "id": "a9004f4f-6106-4778-aad1-60325a2b8fe6",
       "name": "Dell - Configure DCU",
+      "description": "Configures Dell Command Update schedules, deferrals and update filters on Dell systems.",
       "jsonFile": "StepDefJSONs/Dell - Configure DCU-a9004f4f-6106-4778-aad1-60325a2b8fe6.json",
       "referencedContentItems": [
         {
@@ -244,6 +259,7 @@
     {
       "id": "422d847e-bab7-4059-b9b5-fb8bb2adb793",
       "name": "Dell - Run Command Update",
+      "description": "Run Dell Command Update - Limit the Updates to the boxes below. If you uncheck all boxes, then it will update everything it finds. Example, to limit updates to drivers, check the drivers box.",
       "jsonFile": "StepDefJSONs/Dell - Run Command Update-422d847e-bab7-4059-b9b5-fb8bb2adb793.json",
       "referencedContentItems": [
         {
@@ -260,6 +276,7 @@
     {
       "id": "ef3e89db-9202-4b29-b3bd-c41ac88dcae4",
       "name": "Download and Apply Driver(s) or Driver Pack from Cloud",
+      "description": "This will run during WinPE, scan the device and download the latest available drivers and build a driver pack for the machine, or download and apply the standard Driver Pack based on your options.\n\nWorks with Lenovo, Dell & HP business class devices.",
       "jsonFile": "StepDefJSONs/Download and Apply Driver(s) or Driver Pack from Cloud-ef3e89db-9202-4b29-b3bd-c41ac88dcae4.json",
       "referencedContentItems": [
         {
@@ -276,6 +293,7 @@
     {
       "id": "b7f53ecb-9248-401c-a7b9-ea156fa0d8ea",
       "name": "Enable Windows Optional Features - Client OS",
+      "description": "Enables different Windows Client OS Features",
       "jsonFile": "StepDefJSONs/Enable Windows Optional Features - Client OS-b7f53ecb-9248-401c-a7b9-ea156fa0d8ea.json",
       "referencedContentItems": [
         {
@@ -292,6 +310,7 @@
     {
       "id": "bf494d64-c128-4711-b009-569bcb62e9d6",
       "name": "Format Disk Advanced",
+      "description": "Erases and partitions a selected disk for Windows, with an option to format additional disks.",
       "jsonFile": "StepDefJSONs/Format Disk Advanced-bf494d64-c128-4711-b009-569bcb62e9d6.json",
       "referencedContentItems": [
         {
@@ -308,6 +327,7 @@
     {
       "id": "1b83df80-a0f6-421c-85be-0facc3d69638",
       "name": "HP - Run Image Assistant",
+      "description": "This will trigger HP Image Assistant to update the system",
       "jsonFile": "StepDefJSONs/HP - Run Image Assistant-1b83df80-a0f6-421c-85be-0facc3d69638.json",
       "referencedContentItems": [
         {
@@ -324,6 +344,7 @@
     {
       "id": "72ba1284-4e89-47a1-b226-aec22e9222af",
       "name": "Install MS Defender updates",
+      "description": "Installs MS Defender Platform and Definition Updates",
       "jsonFile": "StepDefJSONs/Install MS Defender updates-72ba1284-4e89-47a1-b226-aec22e9222af.json",
       "referencedContentItems": [
         {
@@ -340,6 +361,7 @@
     {
       "id": "5df7638b-8697-4876-8c4e-9f747a2b30cf",
       "name": "Lenovo - Configure Commercial Vantage Auto Updates",
+      "description": "Requires you installed Lenovo Commercial Vantage before you run this step. This configures the LCV auto updater features.\nIf No Week or Days are selected, it defaults to the first Wednesday of the month.",
       "jsonFile": "StepDefJSONs/Lenovo - Configure Commercial Vantage Auto Updates-5df7638b-8697-4876-8c4e-9f747a2b30cf.json",
       "referencedContentItems": [
         {
@@ -356,6 +378,7 @@
     {
       "id": "c46a0174-8cac-4f11-ba6c-c3134351ca8a",
       "name": "Lenovo - Configure Commercial Vantage System Updates",
+      "description": "Requires you installed Lenovo Commercial Vantage before you run this step. This configures the updates available in the LCU tool for users to install when they go in and scan for updates.  By not configuring, defaults are applied, and all updates are available.",
       "jsonFile": "StepDefJSONs/Lenovo - Configure Commercial Vantage System Updates-c46a0174-8cac-4f11-ba6c-c3134351ca8a.json",
       "referencedContentItems": [
         {
@@ -372,6 +395,7 @@
     {
       "id": "1acefc54-3bc7-4225-8da1-563a2dde5b2e",
       "name": "Lenovo - Install Commercial Vantage",
+      "description": "This will install Lenovo Commerical Vantage while in the Full OS",
       "jsonFile": "StepDefJSONs/Lenovo - Install Commercial Vantage-1acefc54-3bc7-4225-8da1-563a2dde5b2e.json",
       "referencedContentItems": [
         {
@@ -388,6 +412,7 @@
     {
       "id": "e793c6ef-cbf2-4705-a41b-eec85993c3d4",
       "name": "Lenovo - Run LSU Module",
+      "description": "While in the Full OS, this step will run the PowerShell Module to Update the Lenovo Drivers from Lenovo's servers.",
       "jsonFile": "StepDefJSONs/Lenovo - Run LSU Module-e793c6ef-cbf2-4705-a41b-eec85993c3d4.json",
       "referencedContentItems": [
         {
@@ -404,6 +429,7 @@
     {
       "id": "ae77ec8d-17e5-4341-b011-d0684a7c7813",
       "name": "Migrate Drivers from WinPE",
+      "description": "This will migrate active drivers in WinPE into the Full OS to ensure basic functionality after booting into Windows.",
       "jsonFile": "StepDefJSONs/Migrate Drivers from WinPE-ae77ec8d-17e5-4341-b011-d0684a7c7813.json",
       "referencedContentItems": [
         {
@@ -420,6 +446,7 @@
     {
       "id": "7e12116e-6c80-4e28-abef-1b9219b8a3e0",
       "name": "Readiness Checker",
+      "description": "This will check several characteristics of the machine and report on them.",
       "jsonFile": "StepDefJSONs/Readiness Checker-7e12116e-6c80-4e28-abef-1b9219b8a3e0.json",
       "referencedContentItems": [
         {
@@ -436,6 +463,7 @@
     {
       "id": "8fc981f9-9c51-47bb-ab53-7375a9cb340c",
       "name": "Rename Computer to BIOS Asset Tag",
+      "description": "Renames the computer using the enclosure asset tag, falling back to the BIOS serial number.",
       "jsonFile": "StepDefJSONs/Rename Computer to BIOS Asset Tag-8fc981f9-9c51-47bb-ab53-7375a9cb340c.json",
       "referencedContentItems": []
     }

@@ -14,6 +14,7 @@ public sealed record PreparedApplication(string Folder, string InstallerFile, st
 
 public static class ApplicationPackage
 {
+    public static readonly string[] Languages = ["en-US", "de", "fr", "es-ES"];
     public static readonly ApplicationDefinition[] Catalog =
     [
         new("firefox", "Firefox", ["x64", "x86"], null, "", "Mozilla", true),
@@ -40,7 +41,7 @@ public static class ApplicationPackage
     public static async Task<ApplicationRelease> GetReleaseAsync(ApplicationDefinition app, ApplicationSettings settings, CancellationToken token)
     {
         if (!app.Architectures.Contains(settings.Architecture)) throw new InvalidDataException($"Unsupported architecture for {app.Name}.");
-        if (app.Localized && !new[] { "en-US", "de", "fr", "es-ES" }.Contains(settings.Language))
+        if (app.Localized && !Languages.Contains(settings.Language))
             throw new InvalidDataException($"Unsupported language for {app.Name}.");
         using var http = CreateClient();
         http.Timeout = TimeSpan.FromSeconds(30);

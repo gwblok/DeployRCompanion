@@ -56,7 +56,7 @@ public sealed class ApplicationCard
         header.Children.Add(summary);
         View.Header = header;
         architecture = new ComboBox { Header = "Architecture", ItemsSource = definition.Architectures, SelectedItem = settings.Architecture };
-        language = new ComboBox { Header = "Language", ItemsSource = new[] { "en-US", "de", "fr", "es-ES" }, SelectedItem = settings.Language,
+        language = new ComboBox { Header = "Language", ItemsSource = ApplicationPackage.Languages, SelectedItem = settings.Language,
             Visibility = definition.Localized ? Visibility.Visible : Visibility.Collapsed };
         if (architecture.SelectedItem is null || definition.Localized && language.SelectedItem is null)
             throw new InvalidDataException($"Invalid saved options for {definition.Name}.");
@@ -125,11 +125,12 @@ public sealed class ApplicationCard
     private void UpdateRequiredVersionTags()
     {
         var required = new List<string> { (string)architecture.SelectedItem };
-        if (Definition.Localized) required.Add($"Language:{language.SelectedItem}");
+        if (Definition.Localized) required.Add((string)language.SelectedItem);
         var custom = ApplicationPackage.SplitTags(versionTags.Text).Where(tag =>
             !string.Equals(tag, "Windows", StringComparison.OrdinalIgnoreCase) &&
             !new[] { "x64", "x86", "arm64" }.Contains(tag, StringComparer.OrdinalIgnoreCase) &&
-            !tag.StartsWith("Language:", StringComparison.OrdinalIgnoreCase));
+            !tag.StartsWith("Language:", StringComparison.OrdinalIgnoreCase) &&
+            (!Definition.Localized || !ApplicationPackage.Languages.Contains(tag, StringComparer.OrdinalIgnoreCase)));
         var wasApplying = applyingServerTags;
         applyingServerTags = true;
         try

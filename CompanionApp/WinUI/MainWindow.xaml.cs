@@ -182,6 +182,7 @@ public sealed partial class MainWindow : Window
         ServerPane.Visibility = serverSection is not null and not "edit" ? Visibility.Visible : Visibility.Collapsed;
         ContentEditPane.Visibility = serverSection == "edit" ? Visibility.Visible : Visibility.Collapsed;
         PlaceholderPane.Visibility = placeholder is not null ? Visibility.Visible : Visibility.Collapsed;
+        ScriptsSource.Visibility = tag == "scripts" ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = placeholder?.Title ?? (tag switch
         {
             "home" => "Home", "steps" => "Step definitions", "settings" => "Settings", "support" => "Support", "applications" => "Applications",
@@ -421,6 +422,7 @@ public sealed partial class MainWindow : Window
         var selected = CatalogList.SelectedItems.Cast<CompanionDefinition>().Select(item => item.Id).ToHashSet();
         var query = SearchBox.Text.Trim();
         var visible = definitions.Where(item => item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            (item.Description?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
             item.ReferenceSummary.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
         CatalogList.ItemsSource = visible;
         foreach (var item in visible.Where(item => selected.Contains(item.Id))) CatalogList.SelectedItems.Add(item);
@@ -438,7 +440,9 @@ public sealed partial class MainWindow : Window
         DetailName.Text = selected?.Name ?? "Make it yours";
         DetailId.Text = selected?.Id ?? "No selection";
         DetailContent.Text = selected?.ReferenceSummary ?? "Content is checked and imported before its steps.";
-        DetailHint.Text = selected is null ? "Choose a step, or select several to import together." : "Step definition from the community companion.";
+        DetailHint.Text = selected is null ? "Choose a step, or select several to import together."
+            : string.IsNullOrWhiteSpace(selected.Description) ? "No description is available in this catalog. Refresh after catalog updates are published."
+            : selected.Description;
         UpdateSelection();
     }
 
@@ -1152,6 +1156,11 @@ public sealed partial class MainWindow : Window
 
     private void ClearOfficeStatus()
     {
+        officeComparison = null;
+        OfficeChanges.IsEnabled = false;
+        SetOfficeUpdateBanner(connected ? "Refresh Office status" : "Connect to compare Office builds",
+            connected ? "The selection changed. Refresh to compare uploaded and online builds." : "Connect to DeployR to check whether newer Office content is available.",
+            InfoBarSeverity.Informational);
         OfficeServerStatus.Text = connected
             ? "Selection changed. Refresh status to check the content item."
             : "Connect to DeployR to check the content item.";
@@ -1166,8 +1175,15 @@ public sealed partial class MainWindow : Window
     private async Task RefreshOfficeStatusAsync(CancellationToken token)
     {
         if (!connected) throw new InvalidOperationException("Connect to DeployR before checking Office status.");
+        ClearOfficeStatus();
+        SetOfficeUpdateBanner("Checking Office builds", "Comparing the uploaded content with Microsoft's online build.", InfoBarSeverity.Informational);
         OfficeServerStatus.Text = $"Checking content item on {settings.Server}...";
         OfficeOnlineStatus.Text = "Checking Microsoft's available online build...";
+        string? itemId = null;
+        Version? uploaded = null;
+        Version? online = null;
+        string? channel = null;
+        string? pinned = null;
         var errors = new List<string>();
         try
         {
@@ -1177,6 +1193,8 @@ public sealed partial class MainWindow : Window
                     new { settings.Server, settings.ModulePath, name = OfficeName.Text.Trim() }, token);
                 var id = result["id"]?.GetValue<string>() ?? throw new InvalidDataException("Office status returned no item ID.");
                 var build = result["uploadedBuild"]?.GetValue<string>() ?? "";
+                itemId = id;
+                if (build.Length > 0) uploaded = OfficePackage.ParseBuild(build);
                 var updated = result["lastModifiedDate"]?.GetValue<string>() ?? "";
                 var updatedText = updated.Length == 0 ? "Not recorded"
                     : DateTimeOffset.TryParse(updated, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
@@ -1194,9 +1212,10 @@ public sealed partial class MainWindow : Window
             {
                 var configuration = await ReadOfficeConfigurationAsync(token);
                 var build = await OfficePackage.GetLatestBuildAsync(configuration, token);
-                var channel = (string?)configuration.Root!.Element("Add")!.Attribute("Channel") ?? "Current";
+                online = build;
+                channel = (string?)configuration.Root!.Element("Add")!.Attribute("Channel") ?? "Current";
                 OfficeOnlineStatus.Text = $"Available online build ({channel}): {build}";
-                var pinned = (string?)configuration.Root.Element("Add")!.Attribute("Version");
+                pinned = (string?)configuration.Root.Element("Add")!.Attribute("Version");
                 if (!string.IsNullOrWhiteSpace(pinned)) OfficeOnlineStatus.Text += $"\nConfigured XML build: {pinned}";
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
@@ -1204,7 +1223,14 @@ public sealed partial class MainWindow : Window
                 OfficeOnlineStatus.Text = $"Online build unavailable: {exception.Message}";
                 errors.Add(exception.Message);
             }
-            if (errors.Count > 0) throw new InvalidOperationException(string.Join("\n", errors));
+            if (errors.Count > 0)
+            {
+                SetOfficeUpdateBanner("Office comparison unavailable", "One or more checks failed. Review the status details below and refresh to retry.", InfoBarSeverity.Warning);
+                throw new InvalidOperationException(string.Join("\n", errors));
+            }
+            ShowOfficeComparison(itemId ?? throw new InvalidDataException("Missing Office content lookup."),
+                uploaded, online ?? throw new InvalidDataException("Missing online Office build."),
+                channel ?? throw new InvalidDataException("Missing Office channel."), pinned);
         }
         catch (OperationCanceledException)
         {

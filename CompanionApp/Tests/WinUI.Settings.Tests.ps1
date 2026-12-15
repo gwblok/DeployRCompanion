@@ -24,12 +24,17 @@
     Verify fixed category headings, coming-soon pages, and startup/disconnect navigation against the mock server.
 .PARAMETER ApplicationTagsOnly
     Verify visible automation-required version tags, selector changes, and server-tag refresh behavior.
+.PARAMETER OfficeStatusOnly
+    Verify noticeable Office comparison banners and official release notes without publishing content.
 .EXAMPLE
     pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1
 .NOTES
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-14 - Verify step catalog source and descriptions, and accurately label the not-yet-implemented scripts source.
+    2026-12-14 - Verify prominent Office build comparison states and changes since uploaded build from Microsoft release notes.
+    2026-12-14 - Verify plain language-code tags, legacy tag loading, and stale language replacement.
     2026-12-14 - Verify explicit StifleR config saves, server-isolated drafts, and restoring ProgramData copies after restart.
     2026-12-11 - Verify the native WinUI app and existing worker operate together.
     2026-12-11 - Verify connection-gated server navigation and boot-image content references.
@@ -81,6 +86,7 @@ param(
     [switch]$ScheduledTasksOnly,
     [switch]$NavigationOnly,
     [switch]$ApplicationTagsOnly,
+    [switch]$OfficeStatusOnly,
     [string]$ScreenshotDirectory
 )
 
@@ -340,23 +346,94 @@ function Test-ApplicationTags {
     Open-Applications $Window
     (Find-Control $Window 'Id' 'Application_firefox').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     Wait-Text $Window 'ApplicationItemTags_firefox' 'Existing item'
-    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Existing version, Windows, x64, Language:en-US'
+    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Existing version, Windows, x64, en-US'
     Select-ComboValue $Window 'ApplicationArchitecture_firefox' 'x86'
-    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Existing version, Windows, x86, Language:en-US'
+    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Existing version, Windows, x86, en-US'
     Select-ComboValue $Window 'ApplicationLanguage_firefox' 'de'
-    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Existing version, Windows, x86, Language:de'
-    Wait-Text $Window 'ApplicationAutomationTags_firefox' '*version tags: x86, Language:de.*'
+    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Existing version, Windows, x86, de'
+    Wait-Text $Window 'ApplicationAutomationTags_firefox' '*version tags: x86, de.*'
+    Select-ComboValue $Window 'ApplicationLanguage_firefox' 'es-ES'
+    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Existing version, Windows, x86, es-ES'
+    Select-ComboValue $Window 'ApplicationLanguage_firefox' 'de'
+    Set-Field $Window 'ApplicationVersionTags_firefox' 'Pilot, en-US, Language:fr, de, Windows, x86'
+    (Find-Control $Window 'Id' 'ApplicationItemTags_firefox').SetFocus()
+    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Pilot, Windows, x86, de'
     (Find-Control $Window 'Id' 'ApplicationVersionTags_firefox').SetFocus()
     Set-Field $Window 'ApplicationVersionTags_firefox' ''
     (Find-Control $Window 'Id' 'ApplicationItemTags_firefox').SetFocus()
-    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Windows, x86, Language:de'
+    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Windows, x86, de'
     Invoke-Control $Window 'Id' 'ApplicationsRefresh'
     Open-Applications $Window
-    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Windows, x86, Language:de'
+    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Windows, x86, de'
     Wait-Text $Window 'ApplicationVersionTags_vscode' 'Pilot, Windows, arm64'
     if (Test-Path (Join-Path $Root 'writes.log')) { throw 'Editing application tags wrote to the server.' }
     Close-Window $Window
     Write-Host 'PASS: Application version tags follow architecture/language, preserve custom edits across refresh, and explain scheduled auto-update requirements'
+}
+
+function Test-OfficeStatus {
+    param($Window, [string]$Root)
+    Select-Navigation $Window 'Id' 'OfficeNav'
+    Wait-Text $Window 'OfficeUpdateBanner' 'Connect to compare Office builds'
+    if ((Find-Control $Window 'Id' 'OfficeChanges').Current.IsEnabled) { throw 'Office changes were enabled without compared builds.' }
+    @{
+        id = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; name = 'Microsoft Office 365'
+        contentItemType = 'Folder'; contentItemPurpose = 'Application'; lastModifiedDate = 1797210152
+    } | ConvertTo-Json | Set-Content (Join-Path $Root 'server-content-item.json')
+    $versionsPath = Join-Path $Root 'server-content-versions.json'
+    @(@{ versionNo = 1; contentSize = 1234; description = 'Office build 16.0.20625.20206' }) |
+        ConvertTo-Json -AsArray | Set-Content $versionsPath
+    Invoke-Control $Window 'Id' 'ConnectButton'
+    Wait-Text $Window 'ConnectionText' 'Connected to*'
+    Wait-Text $Window 'OfficeOnlineStatus' 'Available online build (Current): 16.0.*'
+    $onlineText = (Find-Control $Window 'Id' 'OfficeOnlineStatus').Current.Name
+    $online = [version]([regex]::Match($onlineText, '\d+\.\d+\.\d+\.\d+').Value)
+    if ($online -le [version]'16.0.20625.20206') { throw 'The focused Office fixture requires a newer online build.' }
+    foreach ($theme in @('Light', 'Dark')) {
+        Select-Navigation $Window 'Name' 'Settings'
+        Select-ComboValue $Window 'ThemeBox' $theme
+        Select-Navigation $Window 'Id' 'OfficeNav'
+        Wait-Text $Window 'OfficeUpdateBanner' 'Office update available'
+        $banner = Find-Control $Window 'Id' 'OfficeUpdateBanner'
+        if ($banner.Current.ItemStatus -ne 'Warning' -or $banner.Current.IsOffscreen -or $banner.Current.BoundingRectangle.Height -lt 60) {
+            throw "The Office update warning was not prominent and initially visible in $theme mode."
+        }
+    }
+    Invoke-Control $Window 'Id' 'OfficeChanges'
+    Wait-Text $Window 'OfficeChangesRange' "*Uploaded: 16.0.20625.20206*Online (Current): $online*"
+    Wait-Text $Window "OfficeChangeBuild_$online" "Build $online*"
+    Wait-Text $Window 'OfficeChangesCoverage' '*generic fixes*'
+    Invoke-DialogAction $Window 'Office changes since uploaded build' 'Close'
+    foreach ($case in @(
+        @{ Build = $online.ToString(); Title = 'Office is up to date'; Severity = 'Success' },
+        @{ Build = [version]::new($online.Major, $online.Minor, $online.Build, $online.Revision + 1).ToString()
+            Title = 'Uploaded Office build is newer'; Severity = 'Informational' },
+        @{ Build = ''; Title = 'Uploaded Office build unknown'; Severity = 'Warning' }
+    )) {
+        @(@{ versionNo = 1; contentSize = 1234; description = if ($case.Build) { "Office build $($case.Build)" } else { 'No build recorded' } }) |
+            ConvertTo-Json -AsArray | Set-Content $versionsPath
+        Invoke-Control $Window 'Id' 'OfficeStatusRefresh'
+        Wait-Text $Window 'OfficeUpdateBanner' $case.Title
+        if ((Find-Control $Window 'Id' 'OfficeUpdateBanner').Current.ItemStatus -ne $case.Severity -or
+            (Find-Control $Window 'Id' 'OfficeChanges').Current.IsEnabled) {
+            throw "Office comparison state '$($case.Title)' had the wrong severity or enabled unavailable changes."
+        }
+    }
+    Select-ComboValue $Window 'OfficeProfile' 'Variant 1'
+    Wait-Text $Window 'OfficeUpdateBanner' 'Office content not created'
+    if ((Find-Control $Window 'Id' 'OfficeChanges').Current.IsEnabled) { throw 'A missing Office item enabled changes without a baseline.' }
+    Select-ComboValue $Window 'OfficeProfile' 'Default'
+    Set-Field $Window 'OfficeXmlPath' (Join-Path $Root 'missing-office.xml')
+    Wait-Text $Window 'OfficeUpdateBanner' 'Refresh Office status'
+    Invoke-Control $Window 'Id' 'OfficeStatusRefresh'
+    Wait-Text $Window 'OfficeUpdateBanner' 'Office comparison unavailable'
+    if ((Find-Control $Window 'Id' 'OfficeChanges').Current.IsEnabled) { throw 'Failed Office comparisons retained stale change details.' }
+    Invoke-Control $Window 'Name' 'Disconnect'
+    Select-Navigation $Window 'Id' 'OfficeNav'
+    Wait-Text $Window 'OfficeUpdateBanner' 'Connect to compare Office builds'
+    if (Test-Path (Join-Path $Root 'writes.log')) { throw 'Office status or release-note inspection wrote to the server.' }
+    Close-Window $Window
+    Write-Host 'PASS: prominent light/dark Office updates, official changes since uploaded build, equal/newer/unknown/missing/error/disconnected states, and no server writes'
 }
 
 function Start-Window {
@@ -671,7 +748,7 @@ function Set-DeployRMetadata {
         @{ id = [guid]::NewGuid().ToString(); contentItemId = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; versionNo = 2; status = 'In_Development'; tags = @() }
     ) | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $root 'server-content-versions.json')
     @{ stepDefinitions = @(
-        @{ id = $definitionId; name = $step.name; jsonFile = 'StepDefJSONs/first.json'; referencedContentItems = @() },
+        @{ id = $definitionId; name = $step.name; description = 'Installs a fixture utility for browsing WMI.'; jsonFile = 'StepDefJSONs/first.json'; referencedContentItems = @() },
         @{ id = '753771ea-0a3b-4e34-9931-301e0971c3c3'; name = 'Other fixture'; jsonFile = 'StepDefJSONs/second.json'; referencedContentItems = @() }
     ) } | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $data 'StepDefinitions.json')
     $settingsFile = Join-Path $data 'settings.json'
@@ -683,6 +760,10 @@ function Set-DeployRMetadata {
 
     $window = Start-Window
     Wait-Text $window 'VersionText' '*Client:*Module: 9.8.7*'
+    if ($OfficeStatusOnly) {
+        Test-OfficeStatus $window $root
+        return
+    }
     if ($NavigationOnly) {
         Add-Type -AssemblyName System.Drawing
         Add-Type @'
@@ -873,6 +954,21 @@ public static class CompanionWindowIcon {
         Select-Navigation $window 'Id' 'HomeNav'
         Invoke-Control $window 'Id' 'HomeSteps'
         Wait-Text $window 'PageTitle' 'Step definitions'
+        if ($null -eq (Find-Control $window 'Id' 'CatalogSourceLink')) { throw 'The step catalog GitHub source link is missing.' }
+        Set-Field $window 'SearchBox' 'browsing WMI'
+        $catalog = Find-Control $window 'Id' 'CatalogList'
+        $catalogItem = $catalog.FindFirst([Windows.Automation.TreeScope]::Descendants,
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem))
+        if ($null -eq $catalogItem) { throw 'Step description search did not return the matching item.' }
+        $catalogItem.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Wait-Text $window 'CatalogDescription' 'Installs a fixture utility for browsing WMI.'
+        Set-Field $window 'SearchBox' 'Other fixture'
+        $catalogItem = $catalog.FindFirst([Windows.Automation.TreeScope]::Descendants,
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem))
+        if ($null -eq $catalogItem) { throw 'Legacy catalog item without a description was not found.' }
+        $catalogItem.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Wait-Text $window 'CatalogDescription' 'No description is available in this catalog.*'
+        Set-Field $window 'SearchBox' ''
         $headers = @('CONTENT CREATION', 'YOUR DEPLOYR SERVER', 'AUTOMATION',
             'SERVER MAINTENANCE', 'DIAGNOSTICS', '2PINT SOFTWARE')
         Assert-NavigationOrder $window $headers
@@ -900,6 +996,10 @@ public static class CompanionWindowIcon {
             Wait-Text $window 'PageTitle' $page.Title
             Wait-Text $window 'PageSubtitle' $page.Description
             Wait-Text $window 'PlaceholderStatus' 'Coming soon'
+            if ($page.Id -eq 'ScriptsNav') {
+                Wait-Text $window 'ScriptsSourceNote' '*not fetched by Companion yet*'
+                if ($null -eq (Find-Control $window 'Id' 'ScriptsSourceLink')) { throw 'The scripts repository link is missing.' }
+            }
         }
         Select-Navigation $window 'Id' 'ProductUpdatesNav'
         Wait-Text $window 'PageTitle' '2Pint Software updates'
@@ -1178,7 +1278,7 @@ public static class CompanionWindowIcon {
     Toggle-Checkbox $window 'ApplicationSelect_thunderbird'
     (Find-Control $window 'Id' 'Application_firefox').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     Wait-Text $window 'ApplicationItemTags_firefox' 'Existing item, Windows'
-    Wait-Text $window 'ApplicationVersionTags_firefox' 'Existing version, stable, Windows, x64, Language:en-US'
+    Wait-Text $window 'ApplicationVersionTags_firefox' 'Existing version, stable, Windows, x64, en-US'
     Set-Field $window 'ApplicationItemTags_firefox' ''
     Set-Field $window 'ApplicationVersionTags_firefox' ''
     Invoke-Control $window 'Id' 'ApplicationsRefresh'
@@ -1194,7 +1294,7 @@ public static class CompanionWindowIcon {
     }
     if (-not $applicationRefresh.Current.IsEnabled) { throw 'Application tag refresh did not finish.' }
     Wait-Text $window 'ApplicationItemTags_firefox' ''
-    Wait-Text $window 'ApplicationVersionTags_firefox' 'Windows, x64, Language:en-US'
+    Wait-Text $window 'ApplicationVersionTags_firefox' 'Windows, x64, en-US'
     Set-Field $window 'ApplicationItemTags_firefox' 'Application item'
     Set-Field $window 'ApplicationVersionTags_firefox' 'Application version'
     Toggle-Checkbox $window 'ApplicationNewVersion_firefox'

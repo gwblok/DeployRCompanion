@@ -13,6 +13,7 @@
     Author: Not specified
     Created: 2026-12-12
     Change History:
+    2026-12-14 - Verify plain language-code uploads and backward-compatible scheduled matching of legacy tags.
     2026-12-12 - Test Office preflight, upload, and stale-match safeguards.
     2026-12-13 - Test authenticated dashboard uploads and relative paths.
     2026-12-13 - Cover file sizes larger than the 32-bit integer limit.
@@ -244,8 +245,8 @@ try {
     $applicationId = 'a0b0c0d0-0000-0000-0000-000000000001'
     $global:officeTest.application = $true
     $global:officeTest.item = [pscustomobject]@{
-        id = $applicationId; name = '7-Zip'; contentItemType = 1; contentItemPurpose = 1
-        description = 'Application version: 1.2.2'; tags = @('keep')
+        id = $applicationId; name = 'Firefox'; contentItemType = 1; contentItemPurpose = 1
+        description = 'Application version: 1.2.2'; tags = @('keep', 'Language:en-US')
     }
     $global:officeTest.versions = @{
         1 = [pscustomobject]@{
@@ -261,10 +262,11 @@ try {
     $dashboardApplicationRun = Join-Path $root 'dashboard-application-run'
     New-Item -ItemType Directory -Path $dashboardApplicationRun | Out-Null
     $dashboardApplicationRequest = @{
-        dashboardUrl = 'https://example.test/Dashboard'; name = '7-Zip'; existingId = $applicationId
+        dashboardUrl = 'https://example.test/Dashboard'; name = 'Firefox'; existingId = $applicationId
         contentFolder = $applicationFolder; installerFile = 'installer.msi'
         installationCommand = 'msiexec.exe /i "installer.msi" /qn /norestart'; applicationVersion = '1.2.3'
-        architecture = 'x64'; itemTags = @('item-only'); versionTags = @('version-only'); createNewVersion = $true
+        architecture = 'x64'; language = 'en-US'; itemTags = @('item-only')
+        versionTags = @('version-only', 'Language:en-US'); createNewVersion = $true
     }
     $dashboardApplicationRequest | ConvertTo-Json | Set-Content (Join-Path $dashboardApplicationRun 'request.json')
     $failed = $false
@@ -285,6 +287,11 @@ try {
         'version-only' -notin $uploadedApplicationVersion.tags -or
         $uploadedApplicationVersion.installationCommandLine -ne $dashboardApplicationRequest.installationCommand) {
         throw 'Remote Dashboard-authenticated application upload did not create and verify the requested version.'
+    }
+    foreach ($tags in @($global:officeTest.item.tags, $uploadedApplicationVersion.tags)) {
+        if ('en-US' -notin $tags -or @($tags | Where-Object { $_ -like 'Language:*' }).Count -gt 0) {
+            throw 'Remote application uploads did not normalize legacy tags to plain language codes.'
+        }
     }
     Write-Host 'PASS: remote application upload requires Dashboard credentials and uploads through the authenticated Dashboard API'
     $module = Join-Path $root 'MockDeployR.psm1'
@@ -544,11 +551,32 @@ function Invoke-DeployRRestMethod {
     $failed = $false
     try { & $worker -Action ApplicationCheck -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode' }
     catch { $failed = $_.Exception.Message -like '*No completed version matches*' }
-    if (-not $failed) { throw 'Scheduled mode treated another language as an installed matching version.' }
-    $scheduledVersion.tags += 'Language:fr'
-    & $worker -Action ApplicationCheck -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
-    $check = Get-Content (Join-Path $appRun 'result.json') -Raw | ConvertFrom-Json
-    if ($check.uploadedBuild -ne '1.2.7.0') { throw 'Language-scoped completed version was not detected.' }
+    if (-not $failed -or $global:deployRAppTest.calls.Count -ne $writesBeforeScheduledFailure) {
+        throw 'Scheduled mode accepted another language or changed server content during a failed check.'
+    }
+    $originalScheduledTags = @($scheduledVersion.tags)
+    foreach ($languageTag in @('Language:fr', 'FR')) {
+        $scheduledVersion.tags = $originalScheduledTags + $languageTag
+        & $worker -Action ApplicationCheck -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+        $check = Get-Content (Join-Path $appRun 'result.json') -Raw | ConvertFrom-Json
+        if ($check.uploadedBuild -ne '1.2.7.0') { throw "Completed version with language tag '$languageTag' was not detected." }
+    }
+    $scheduledVersion.tags = $originalScheduledTags + 'Language:fr'
+    $global:deployRAppTest.item.tags += 'Language:fr'
+    $legacyVersionBefore = $scheduledVersion | ConvertTo-Json -Compress
+    & $worker -Action ApplicationUpload -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $localizedResult = Get-Content (Join-Path $appRun 'result.json') -Raw | ConvertFrom-Json
+    $localizedVersion = $global:deployRAppTest.item.versions | Where-Object versionNo -eq $localizedResult.version
+    if ($localizedResult.version -ne 6 -or 'retain-version' -notin $localizedVersion.tags -or
+        ($scheduledVersion | ConvertTo-Json -Compress) -ne $legacyVersionBefore) {
+        throw 'Scheduled language-tag normalization lost previous version tags or changed the legacy version.'
+    }
+    foreach ($tags in @($global:deployRAppTest.item.tags, $localizedVersion.tags)) {
+        if ('fr' -notin $tags -or @($tags | Where-Object { $_ -like 'Language:*' }).Count -gt 0) {
+            throw 'Scheduled updates did not write plain language codes to item and version tags.'
+        }
+    }
+    $writesBeforeScheduledFailure = $global:deployRAppTest.calls.Count
     $global:deployRAppTest.item = $null
     $request | ConvertTo-Json | Set-Content (Join-Path $appRun 'request.json')
     $failed = $false

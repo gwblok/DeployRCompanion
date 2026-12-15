@@ -8,6 +8,7 @@
     and publishes the .NET and Windows App SDK runtimes beside the executable.
     Includes dependency license/notice files and creates a versioned ZIP under
     WinUI\releases. The version uses local time and permits one release per hour.
+    Use SkipRelease for repeatable test builds in the same publish folder.
     Does not install the application or modify the PowerShell/WPF edition.
 .PARAMETER OutputDirectory
     Absolute destination for the complete portable publish folder. It must not
@@ -15,8 +16,13 @@
 .PARAMETER DotNetPath
     Optional dotnet executable. Otherwise prefers the user-local DeployR Companion
     build tools SDK, then dotnet on PATH.
+.PARAMETER SkipRelease
+    Publish the complete test build without creating a release ZIP. Allows repeated
+    builds within the same hour while preserving existing release archives.
 .EXAMPLE
     .\Build-WinUI.ps1
+.EXAMPLE
+    .\Build-WinUI.ps1 -SkipRelease
 .NOTES
     Author: Copilot
     Created: 2026-12-11
@@ -27,12 +33,14 @@
     2026-12-14 - Bundle the headless DeployRMarket runner for server-local scheduled updates.
     2026-12-14 - Require the product-update helper in the portable UI and runner payloads.
     2026-12-14 - Bundle the StifleR client content helper with both worker payloads.
+    2026-12-14 - Support repeatable test builds in the stable output folder without replacing release ZIPs.
 #>
 
 [CmdletBinding()]
 param(
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'WinUI\artifacts\win-x64'),
-    [string]$DotNetPath
+    [string]$DotNetPath,
+    [switch]$SkipRelease
 )
 
 $ErrorActionPreference = 'Stop'
@@ -45,10 +53,18 @@ $isWithin = { param($Path) $Path -eq '.' -or ($Path -ne '..' -and -not $Path.Sta
 if ((& $isWithin $releaseRelativeToOutput) -or (& $isWithin $outputRelativeToReleases)) {
     throw 'OutputDirectory must not overlap the WinUI releases directory.'
 }
+$executable = Join-Path $OutputDirectory 'DeployRCompanion.exe'
+$runningApp = @(Get-Process -Name DeployRCompanion -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -eq $executable })
+if ($runningApp.Count -gt 0) {
+    throw "Close DeployR Companion running from '$executable', then retry the build. Its files have not been overwritten."
+}
 $buildVersion = '1.0.' + (Get-Date -Format 'yyMM.ddHH')
 $releaseDirectory = Join-Path $releasesDirectory $buildVersion
 $releaseZip = Join-Path $releaseDirectory "DeployRCompanion-$buildVersion-win-x64.zip"
-if (Test-Path -LiteralPath $releaseZip) { throw "Release '$buildVersion' already exists at '$releaseZip'. Try again in a later hour." }
+if (-not $SkipRelease -and (Test-Path -LiteralPath $releaseZip)) {
+    throw "Release '$buildVersion' already exists at '$releaseZip'. Use -SkipRelease to update the test build, or create a new release in a later hour."
+}
 if (-not $DotNetPath) {
     $localSdk = Join-Path $env:LOCALAPPDATA 'DeployRCompanion\BuildTools\dotnet\dotnet.exe'
     $DotNetPath = if (Test-Path -LiteralPath $localSdk) { $localSdk } else { (Get-Command dotnet.exe -ErrorAction Stop).Source }
@@ -92,6 +108,12 @@ $runnerNotices = Join-Path $OutputDirectory 'Runner\ThirdPartyNotices'
 New-Item -ItemType Directory -Path $runnerNotices -Force | Out-Null
 Get-ChildItem -LiteralPath (Join-Path $OutputDirectory 'ThirdPartyNotices') |
     Copy-Item -Destination $runnerNotices -Recurse -Force
+
+if ($SkipRelease) {
+    Write-Host "Portable WinUI app: $executable"
+    Write-Host "Test build $buildVersion refreshed in the same output folder. No release ZIP was created."
+    return
+}
 
 # Stage the ZIP separately so an interrupted archive is never mistaken for a release.
 New-Item -ItemType Directory -Path $releaseDirectory -Force | Out-Null

@@ -181,6 +181,48 @@ try
         catch (InvalidDataException) { failed = true; }
         Check(failed, "Missing or invalid release metadata was accepted.");
     }
+    const string officeNotes = """
+        ## Version 2612: December 20
+        *Version 2612 (Build 20630.20299)*
+        - Future release outside the requested range.
+        ## Version 2611: December 15
+        *Version 2611 (Build 20625.20232)*
+        ### Resolved issues
+        ### Excel
+        - Test fix for saving a workbook.
+        ## Version 2611: December 10
+        *Version 2611 (Build 20625.20220)*
+        - Test performance improvement.
+        ## Version 2611: December 08
+        *Version 2611 (Build 20625.20206)*
+        - Baseline release, not a new change.
+        ## Archives
+        Not part of a release.
+        """;
+    var uploadedOffice = new Version("16.0.20625.20206");
+    var onlineOffice = new Version("16.0.20625.20232");
+    var officeChanges = OfficePackage.ReadChangelog(officeNotes, "Monthly", uploadedOffice, onlineOffice);
+    Check(officeChanges.Releases.Select(release => release.Build).SequenceEqual(
+        new[] { onlineOffice, new Version("16.0.20625.20220") }) &&
+        officeChanges.IncludesOnlineBuild && officeChanges.CoversUploadedBuild,
+        "Office changelog did not include exactly builds newer than uploaded and at most the online build.");
+    Check(officeChanges.Releases[0].Notes.Contains("Excel") && officeChanges.Releases[0].Notes.Contains("Test fix") &&
+        !officeChanges.Releases[0].Notes.Contains("###") &&
+        officeChanges.Releases[0].Source.AbsoluteUri == "https://learn.microsoft.com/en-us/officeupdates/current-channel#version-2611-december-15",
+        "Office changelog lost published details or the official per-build source.");
+    var partialOfficeChanges = OfficePackage.ReadChangelog(officeNotes, "Current",
+        new Version("16.0.1.1"), new Version("16.0.20625.20233"));
+    Check(!partialOfficeChanges.IncludesOnlineBuild && !partialOfficeChanges.CoversUploadedBuild &&
+        partialOfficeChanges.Releases.All(release => !release.Notes.Contains("Not part of a release")),
+        "Office changelog implied complete coverage or included non-release sections.");
+    foreach (var invalidOfficeNotes in new[] { "Unexpected HTML or Markdown", "## Version 2611: December 15\nMissing build metadata." })
+    {
+        var notesRejected = false;
+        try { OfficePackage.ReadChangelog(invalidOfficeNotes, "Current", uploadedOffice, onlineOffice); }
+        catch (InvalidDataException) { notesRejected = true; }
+        Check(notesRejected, "Unrecognized Office release notes were silently presented as no changes.");
+    }
+    Console.WriteLine("PASS: Office changelog exact build range, official source links, archive boundaries, and explicit incomplete/invalid-note handling");
     var config = OfficePackage.CreateConfiguration("O365ProPlusEEANoTeamsRetail",
         ["VisioPro2024Volume", "ProjectProRetail", "AccessRuntimeRetail"], "64", "MonthlyEnterprise",
         "en-US", "fr-FR, EN-us, de-DE", ["Access", "Publisher", "OneDrive", "Groove"],

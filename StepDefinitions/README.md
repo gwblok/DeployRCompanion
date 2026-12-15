@@ -7,6 +7,11 @@ Each step definition is a JSON export in `StepDefJSONs`. Some step definitions a
 on referenced DeployR content items. Each content item's JSON metadata and ID-named content
 folder are grouped in a friendly-name folder under `StepDefRefContent`.
 `StepDefinitions.json` maps each step definition to its JSON export and referenced content.
+The catalog descriptions summarize what each step does; the exports also include
+step and version descriptions for DeployR. Companion reads the published `main`
+branch, so local catalog edits are not visible there until they are published and
+the catalog is refreshed. Existing DeployR definitions are not changed by a
+refresh; updating them requires an explicit, reviewed import.
 
 The recommended way to import these steps is to use
 `Import-StepDefinitionsFromCompanion.ps1`. The script reads the companion manifest, displays an
