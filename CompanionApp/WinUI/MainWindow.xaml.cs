@@ -84,6 +84,7 @@ public sealed partial class MainWindow : Window
         RefreshServerProfiles();
         RestoreConnectionUrls();
         StorageFallbackText.Text = $"Fallback storage: {store.DataRoot}";
+        BackupPathBox.Text = settings.BackupPath;
         ModuleBox.Text = settings.ModulePath;
         ThemeBox.SelectedIndex = settings.Theme switch { "Light" => 1, "Dark" => 2, _ => 0 };
         OverwriteBox.IsChecked = settings.AlwaysOverwrite;
@@ -123,7 +124,7 @@ public sealed partial class MainWindow : Window
         if (startupWarnings.Any())
             Notify("Startup warning", string.Join(Environment.NewLine + Environment.NewLine, startupWarnings), InfoBarSeverity.Warning);
         if (UsingLocalServer || (AutoConnectBox.IsEnabled && AutoConnectBox.IsChecked == true))
-            await ExecuteAsync(ConnectToDeployRAsync);
+            await ExecuteAsync(token => ConnectToDeployRAsync(token));
     }
 
     private void StifleRNavigationIcon_Opened(SvgImageSource sender, SvgImageSourceOpenedEventArgs args) =>
@@ -163,9 +164,6 @@ public sealed partial class MainWindow : Window
         {
             "scripts" => ("Scripts", "Import reusable scripts into your DeployR environment."),
             "tasks" => ("Task sequences", "Create and import task sequences for DeployR."),
-            "database-backup" => ("Database backups", "Create database backups for your DeployR environment."),
-            "database-restore" => ("Database restores", "Restore database backups for your DeployR environment."),
-            "transfer" => ("Server-to-server transfer", "Transfer between DeployR servers."),
             "troubleshooting" => ("Troubleshooting", "Run troubleshooting and health checks inside Companion."),
             _ => null
         };
@@ -180,6 +178,9 @@ public sealed partial class MainWindow : Window
         ProductUpdatesPane.Visibility = tag == "product-updates" ? Visibility.Visible : Visibility.Collapsed;
         StifleRPane.Visibility = tag == "stifler-application" ? Visibility.Visible : Visibility.Collapsed;
         WinPEPane.Visibility = tag == "driver-packs" ? Visibility.Visible : Visibility.Collapsed;
+        TransferPane.Visibility = tag == "transfer" ? Visibility.Visible : Visibility.Collapsed;
+        BackupPane.Visibility = tag == "database-backup" ? Visibility.Visible : Visibility.Collapsed;
+        FullBackupPane.Visibility = tag == "full-backup" ? Visibility.Visible : Visibility.Collapsed;
         ServerPane.Visibility = serverSection is not null and not "edit" ? Visibility.Visible : Visibility.Collapsed;
         ContentEditPane.Visibility = serverSection == "edit" ? Visibility.Visible : Visibility.Collapsed;
         PlaceholderPane.Visibility = placeholder is not null ? Visibility.Visible : Visibility.Collapsed;
@@ -191,12 +192,18 @@ public sealed partial class MainWindow : Window
             "product-updates" => "2Pint Software updates",
             "stifler-application" => "StifleR application",
             "driver-packs" => "WinPE driver packs",
+            "transfer" => "Server-to-server transfer",
+            "database-backup" => "Database backups",
+            "full-backup" => "Full server backup",
             "server-steps" => "Your custom step definitions", "server-content" => "Your content items",
             "server-boot" => "Windows x64 boot images", "server-edit" => "Bulk edit content", _ => "DeployR Companion"
         });
         PageSubtitle.Text = placeholder?.Description ?? (tag == "home" ? "Your server, updates, and automation at a glance."
             : tag == "stifler-application" ? "Package the StifleR Client with your settings and publish it as a DeployR application."
             : tag == "driver-packs" ? "Prepare and publish HP, Dell, or Panasonic WinPE drivers."
+            : tag == "transfer" ? "Copy task sequences, content items, and step definitions between connected DeployR servers."
+            : tag == "database-backup" ? "Back up local DeployR and optional 2Pint product databases."
+            : tag == "full-backup" ? "Back up the DeployR database and content root on this server."
             : tag == "product-updates" ? "Compare installed and available versions, then review upgrades on this DeployR server."
             : tag == "scheduled" ? "View saved tasks, check their results, or create a new application update task."
             : tag == "office" ? "Create an offline Microsoft 365 Apps application for DeployR."
@@ -228,6 +235,13 @@ public sealed partial class MainWindow : Window
             await ExecuteAsync(RefreshProductUpdatesAsync);
         else if (tag == "stifler-application")
             await ExecuteAsync(token => RefreshStifleRAsync(token));
+        else if (tag == "transfer")
+        {
+            InitializeTransferPage();
+            if (connected) await ExecuteAsync(RefreshTransferSourceAsync);
+        }
+        else if (tag is "database-backup" or "full-backup")
+            await ExecuteAsync(RefreshBackupStatusAsync);
     }
 
     private async Task RefreshServerInventoryAsync(CancellationToken token)
@@ -466,6 +480,7 @@ public sealed partial class MainWindow : Window
         settings.Server = IsEmptyUrl(ServerBox.Text) ? "" : ServerBox.Text.Trim();
         settings.DashboardUrl = IsEmptyUrl(DashboardBox.Text) ? "" : DashboardBox.Text.Trim();
         settings.ServerProfiles.Single(profile => profile.Id == settings.SelectedServerProfileId).SourceRepo = SourceRepoBox.Text.Trim();
+        settings.BackupPath = BackupPathBox.Text.Trim();
         settings.ModulePath = ModuleBox.Text.Trim();
         settings.Theme = (string)((ComboBoxItem)ThemeBox.SelectedItem).Content;
         settings.AlwaysOverwrite = OverwriteBox.IsChecked == true;
@@ -534,8 +549,8 @@ public sealed partial class MainWindow : Window
             RefreshServerProfiles();
         }
         finally { loading = false; }
-        worker.Stop();
         InvalidateConnection();
+        worker.Stop();
         ClearProductUpdates();
         if (StifleRPane.Visibility == Visibility.Visible) RestoreStifleRConfig();
     }
@@ -544,18 +559,24 @@ public sealed partial class MainWindow : Window
     {
         if (loading || busy || ServerProfilePicker.SelectedItem is not ServerProfile selected ||
             selected.Id == settings.SelectedServerProfileId) return;
-        await ExecuteAsync(async token =>
+        await ExecuteAsync(token => SelectServerProfileAsync(selected, token));
+    }
+
+    private async Task SelectServerProfileAsync(ServerProfile selected, CancellationToken token)
+    {
+        try
         {
-            try
-            {
-                CaptureSettings();
-                SettingsStore.SelectServerProfile(settings, selected.Id);
-                RestoreServerProfile();
-            }
-            finally { RefreshServerProfiles(); }
-            if (HomePane.Visibility == Visibility.Visible)
-                await RefreshHomeAsync(token);
-        });
+            CaptureSettings();
+            SettingsStore.SelectServerProfile(settings, selected.Id);
+            RestoreServerProfile();
+        }
+        finally
+        {
+            RefreshServerProfiles();
+            if (TransferPane.Visibility == Visibility.Visible) InitializeTransferPage();
+        }
+        if (HomePane.Visibility == Visibility.Visible)
+            await RefreshHomeAsync(token);
     }
 
     private async void AddServer_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(_ =>
@@ -860,6 +881,8 @@ public sealed partial class MainWindow : Window
         UpdateHomeStatus();
         UpdateStifleRActions();
         UpdateWinPEActions();
+        UpdateTransferState();
+        UpdateBackupActions();
     }
 
     private void UpdateVersions(JsonObject result)
@@ -881,15 +904,22 @@ public sealed partial class MainWindow : Window
     private async Task<JsonObject> RunOperationAsync(string action, object request, CancellationToken token, string passcode = "", DashboardCredentials? dashboardCredentials = null)
     {
         ActivityBox.Text = $"Starting {action}...";
-        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverCheck" or "WinPEDriverPublish")
+        if (action is "TransferInventory" or "TransferPrepare")
+            ActivityDrawer.IsExpanded = true;
+        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare")
         {
             ConnectionDot.Fill = new SolidColorBrush(Colors.Goldenrod);
-            ConnectionText.Text = $"Checking server access: {settings.Server}";
+            ConnectionText.Text = action switch
+            {
+                "TransferInventory" => $"Loading transfer inventory: {settings.Server}",
+                "TransferPrepare" => $"Preparing transfer: {settings.Server}",
+                _ => $"Checking server access: {settings.Server}"
+            };
         }
         var outcome = await worker.RunAsync(action, request, passcode, resetConnection,
             new Progress<string>(text => ActivityBox.Text = text), token, dashboardCredentials);
         resetConnection = false;
-        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverCheck" or "WinPEDriverPublish")
+        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare")
         {
             SetConnection(outcome.Completion.Connection);
             if (!outcome.Completion.Success && connected)
@@ -898,7 +928,7 @@ public sealed partial class MainWindow : Window
         if (!outcome.Completion.Success)
         {
             var message = outcome.Completion.ErrorMessage;
-            if (!connected && action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverCheck" or "WinPEDriverPublish")
+            if (!connected && action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare")
             {
                 connectionDiagnostic = await ReadFailedConnectionDiagnosticAsync(token);
                 message += $"{Environment.NewLine}{Environment.NewLine}{connectionDiagnostic}";
@@ -933,6 +963,10 @@ public sealed partial class MainWindow : Window
     private void SetBusy(bool value)
     {
         busy = value;
+        UpdateTransferState();
+        BackupPane.IsEnabled = !value;
+        FullBackupPane.IsEnabled = !value;
+        UpdateBackupActions();
         WinPEPane.IsEnabled = !value;
         UpdateWinPEActions();
         StifleRPane.IsEnabled = !value;
@@ -1036,14 +1070,15 @@ public sealed partial class MainWindow : Window
         finally { dialogOpen = false; }
     }
 
-    private async void Connect_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(ConnectToDeployRAsync);
+    private async void Connect_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(token => ConnectToDeployRAsync(token));
 
-    private async Task ConnectToDeployRAsync(CancellationToken token)
+    private async Task ConnectToDeployRAsync(CancellationToken token, bool notifyConnected = true)
     {
         CaptureSettings();
         var result = await RunOperationAsync("Connect", new { settings.Server, settings.ModulePath }, token, GetConnectionPasscode());
         UpdateVersions(result);
-        Notify("Connected", "The authenticated session will be reused for imports.", InfoBarSeverity.Success);
+        if (notifyConnected)
+            Notify("Connected", "The authenticated session will be reused for imports.", InfoBarSeverity.Success);
         if (OfficePane.Visibility == Visibility.Visible) await RefreshOfficeStatusAsync(token);
         if (ApplicationsPane.Visibility == Visibility.Visible) await RefreshApplicationsAsync(token);
         if (StifleRPane.Visibility == Visibility.Visible) await RefreshStifleRAsync(token);
@@ -1126,6 +1161,13 @@ public sealed partial class MainWindow : Window
         var picker = new FolderPicker(AppWindow.Id);
         var folder = await picker.PickSingleFolderAsync();
         if (folder is not null) SourceRepoBox.Text = folder.Path;
+    });
+
+    private async void BrowseBackupPath_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async _ =>
+    {
+        var picker = new FolderPicker(AppWindow.Id);
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder is not null) BackupPathBox.Text = folder.Path;
     });
 
     private async void BrowseOfficeXml_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async _ =>
@@ -1418,7 +1460,6 @@ public sealed partial class MainWindow : Window
         if (!connected) throw new InvalidOperationException("Connect to DeployR before creating applications.");
         if (cards.Length == 0) throw new InvalidOperationException("Select at least one application.");
         CaptureSettings();
-        var useDashboardUpload = !UsingLocalServer;
         var passcode = GetConnectionPasscode();
         var plans = new List<(ApplicationCard Card, ApplicationRelease Release, string Id, ApplicationSettings Settings)>();
         foreach (var card in cards)
@@ -1443,19 +1484,8 @@ public sealed partial class MainWindow : Window
         }
         var summary = string.Join("\n", plans.Select(plan =>
             $"{plan.Card.Definition.Name} {plan.Release.Version}: {(plan.Id.Length == 0 ? "create item and version 1" : plan.Settings.CreateNewVersion ? "add new version" : "overwrite version 1")}"));
-        var uploadAuthentication = useDashboardUpload
-            ? "This remote system will upload through the StifleR Dashboard; you will be prompted for Dashboard credentials after confirmation."
-            : "On the DeployR server, the authenticated DeployR connection creates and uploads a WIM without Dashboard credentials.";
         var downloadPath = await ResolveStorageAsync("Applications", token);
-        if (await AskAsync("Create/update applications?", $"{summary}\n\nVersion 1 overwrites permanently replace its content. Other versions are unchanged. Downloads use official vendor/release sources. Installers are not run locally. {uploadAuthentication} New versions remain in development.\n\nFiles are retained under {downloadPath}. Failed uploads can leave metadata; completed changes are not rolled back.", "Download and upload") != ContentDialogResult.Primary) return;
-        DashboardCredentials? dashboardCredentials = null;
-        if (useDashboardUpload)
-        {
-            if (string.IsNullOrWhiteSpace(settings.DashboardUrl))
-                throw new InvalidDataException("Set the StifleR Dashboard URL in Settings before uploading applications from this system.");
-            dashboardCredentials = await PromptDashboardCredentialsAsync();
-            if (dashboardCredentials is null) return;
-        }
+        if (await AskAsync("Create/update applications?", $"{summary}\n\nVersion 1 overwrites permanently replace its content. Other versions are unchanged. Downloads use official vendor/release sources. Installers are not run locally. The authenticated DeployR connection uploads a locally created WIM without Dashboard credentials. New versions remain in development.\n\nFiles are retained under {downloadPath}. Failed uploads can leave metadata; completed changes are not rolled back.", "Download and upload") != ContentDialogResult.Primary) return;
         var failures = new List<string>();
         foreach (var plan in plans)
         {
@@ -1466,16 +1496,16 @@ public sealed partial class MainWindow : Window
                 var package = await ApplicationPackage.PrepareAsync(plan.Card.Definition, plan.Release, downloadPath,
                     new Progress<string>(text => ActivityBox.Text = text), token);
                 plan.Card.State.Text = "Uploading...";
-                var result = await RunOperationAsync(useDashboardUpload ? "DashboardApplicationUpload" : "ApplicationUpload", new
+                var result = await RunOperationAsync("ApplicationUpload", new
                 {
-                    settings.Server, settings.ModulePath, settings.DashboardUrl, name = plan.Card.Definition.Name, existingId = plan.Id, contentFolder = package.Folder,
+                    settings.Server, settings.ModulePath, name = plan.Card.Definition.Name, existingId = plan.Id, contentFolder = package.Folder,
                     installerFile = package.InstallerFile, installationCommand = package.InstallationCommand,
                     applicationVersion = plan.Release.Version, architecture = plan.Settings.Architecture,
                     language = plan.Card.Definition.Localized ? plan.Settings.Language : "",
                     createNewVersion = plan.Settings.CreateNewVersion,
                     itemTags = ApplicationPackage.SplitTags(plan.Settings.ItemTags),
                     versionTags = ApplicationPackage.SplitTags(plan.Settings.VersionTags)
-                }, token, passcode, dashboardCredentials);
+                }, token, passcode);
                 plan.Card.State.Text = result["skipped"]?.GetValue<bool>() == true ? "Skipped - version no longer newer" : $"Uploaded - version {result["version"]} in development";
                 plan.Card.ServerStatus.Text = result["skipped"]?.GetValue<bool>() == true
                     ? "DeployR: Refresh versions for current metadata"
@@ -1539,12 +1569,13 @@ public sealed partial class MainWindow : Window
 
     private async void Cancel_Click(object sender, RoutedEventArgs args)
     {
-        if (!busy || dialogOpen || installingProducts) return;
+        if (!busy || dialogOpen || installingProducts || backupRunning) return;
         try
         {
             if (await AskAsync("Cancel this operation?", "Already imported items and applied metadata changes will remain on the server. The authenticated worker session will be discarded.", "Cancel operation", "Keep working") != ContentDialogResult.Primary) return;
             operationCancellation?.Cancel();
             worker.Stop();
+            ResetTransferDestination();
             resetConnection = true;
             SetConnection(null, "Not connected - operation cancelled");
         }
@@ -1560,6 +1591,11 @@ public sealed partial class MainWindow : Window
             Notify("Product upgrade in progress", "Wait for the upgrade to finish before closing Companion. Check the activity/MSI logs for progress.", InfoBarSeverity.Warning);
             return;
         }
+        if (backupRunning)
+        {
+            Notify("Backup in progress", "Wait for the backup and service restart to finish before closing.", InfoBarSeverity.Warning);
+            return;
+        }
         if (closing || dialogOpen) return;
         closing = true;
         try
@@ -1569,6 +1605,7 @@ public sealed partial class MainWindow : Window
             operationCancellation?.Cancel();
             automationTimer?.Stop();
             worker.Dispose();
+            transferWorker?.Dispose();
             allowClose = true;
             Close();
         }

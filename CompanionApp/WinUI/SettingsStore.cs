@@ -22,13 +22,14 @@ public sealed class SettingsStore
             ? JsonSerializer.Deserialize<CompanionSettings>(File.ReadAllText(SettingsPath), CompanionJson.Options)
                 ?? throw new InvalidDataException("The settings file contains no settings.")
             : new CompanionSettings { DownloadPath = Path.Combine(DataRoot, "Downloads") };
-        if (settings.Server is null || settings.DashboardUrl is null || settings.DownloadPath is null || settings.OfficePath is null || settings.ModulePath is null ||
+        if (settings.Server is null || settings.DashboardUrl is null || settings.DownloadPath is null || settings.OfficePath is null || settings.BackupPath is null || settings.ModulePath is null ||
             settings.Theme is null || settings.ProtectedPasscode is null || HasNullOfficeValues(settings.Office) ||
             settings.OfficeVariants is null || settings.OfficeVariants.Any(HasNullOfficeValues))
             throw new InvalidDataException("Settings text values cannot be null.");
         if (settings.OfficeVariants.Count != 3 || settings.SelectedOfficeProfile is < 0 or > 3)
             throw new InvalidDataException("Office settings must contain three variants and a selected profile from 0 to 3.");
         if (settings.OfficePath.Length == 0) settings.OfficePath = Path.Combine(DataRoot, "Office");
+        if (settings.BackupPath.Length == 0) settings.BackupPath = Path.Combine(DataRoot, "Backups");
         if (settings.Office.Name == "Microsoft 365 Apps") settings.Office.Name = "Microsoft Office 365";
         EnsureServerProfiles(settings);
         return settings;
@@ -47,6 +48,8 @@ public sealed class SettingsStore
             throw new InvalidDataException("Download folder must be an absolute path.");
         if (string.IsNullOrWhiteSpace(settings.OfficePath) || !Path.IsPathFullyQualified(settings.OfficePath))
             throw new InvalidDataException("Office working folder must be an absolute path.");
+        if (string.IsNullOrWhiteSpace(settings.BackupPath) || !Path.IsPathFullyQualified(settings.BackupPath))
+            throw new InvalidDataException("Backup folder must be an absolute path.");
         if (string.IsNullOrWhiteSpace(settings.ModulePath))
             throw new InvalidDataException("Enter the DeployR.Utility module path.");
         settings.AutoConnect = settings.AutoConnect && settings.SavePasscode && passcode.Length > 0 &&
@@ -177,10 +180,16 @@ public sealed class SettingsStore
         File.Move(temporary, SettingsPath, overwrite: true);
     }
 
-    public string RestorePasscode(CompanionSettings settings)
+    public string RestorePasscode(CompanionSettings settings) =>
+        RestorePasscode(settings.SavePasscode, settings.ProtectedPasscode);
+
+    public string RestorePasscode(ServerProfile profile) =>
+        RestorePasscode(profile.SavePasscode, profile.ProtectedPasscode);
+
+    private static string RestorePasscode(bool savePasscode, string protectedPasscode)
     {
-        if (!settings.SavePasscode || settings.ProtectedPasscode.Length == 0) return "";
-        var encrypted = Convert.FromHexString(settings.ProtectedPasscode);
+        if (!savePasscode || protectedPasscode.Length == 0) return "";
+        var encrypted = Convert.FromHexString(protectedPasscode);
         var bytes = ProtectedData.Unprotect(encrypted, null, DataProtectionScope.CurrentUser);
         try { return Encoding.Unicode.GetString(bytes); }
         finally { CryptographicOperations.ZeroMemory(bytes); }

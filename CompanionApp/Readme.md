@@ -73,13 +73,110 @@ Navigation uses fixed, non-collapsible section headings:
 | Content Creation | Step definitions, Applications, Office, StifleR Client application, WinPE driver packs | Task sequences |
 | Your DeployR Server | Custom step definitions, Content items, x64 boot images, Bulk edit content | None |
 | Automation | Scheduled Tasks | Scripts |
-| Server Maintenance | None | Database backups, Database restores, Server transfer |
+| Server Maintenance | Database backups, Full server backup, Server transfer and local export | None |
 | Diagnostics | None | Troubleshooting |
 | 2Pint Software | Local installed/release versions and confirmed product upgrades | None |
 
 Planned pages are selectable without a server connection and display **Coming soon**,
-with no feature actions enabled. They do not perform backups, restores, transfers,
-or troubleshooting.
+with no feature actions enabled. They do not perform backups, restores, or
+troubleshooting.
+
+### Database backups
+
+On the selected local DeployR server, open **Database backups** to detect the
+DeployR database type. Run Companion as administrator to create a backup.
+DeployR is always included; optionally include the locally installed iPXE Anywhere
+Web Service SQL database and StifleR Server ESE databases. StifleR is stopped
+for an offline copy and restarted if it was running. Running dependent services
+must be stopped separately before the backup.
+When multiple iPXE databases are found, select the one used by the Web Service.
+
+The default location is `%ProgramData%\DeployRCompanion\Backups`; change and
+save it in Settings. Each backup uses a separate folder restricted to the current
+user, administrators, SYSTEM, and any local SQL Server service accounts needed
+to write the backup. Protect backup destinations and copy them off the server.
+SQL backups require an installed SqlServer PowerShell module, permissions to back
+up the database, and a local SQL instance; remote SQL instances are not supported.
+SQLite uses the installed DeployR SQLite library and an integrity check. SQL
+backups use copy-only, checksummed backups and `RESTORE VERIFYONLY`. StifleR copies
+are checked for matching file sizes; test restores separately.
+
+Only databases are included: DeployR content, product configuration, and optional
+StifleR SQL History are not included. Failed backups retain partial files. There
+is no automatic retention, restore, or rollback.
+
+### Full server backup
+
+On the selected local DeployR server, run Companion as administrator and connect
+to DeployR. **Full server backup** detects the database and registry
+`ContentLocation`, falling back to `%ProgramData%\2Pint Software\DeployR` only
+when no location is configured. It backs up the database separately and copies
+the entire content root, excluding the live SQLite database files and content
+items marked read-only by DeployR. Unrecognized GUID-named content folders stop
+the backup rather than risk copying built-in content.
+
+Confirming the operation stops DeployRService, interrupting active deployments;
+Companion attempts to restart it even if the backup fails. Stop dependent
+services separately. External writers can still change the database or files
+while DeployR is stopped. An abrupt termination can prevent service restart;
+check and restart it manually if necessary.
+
+Robocopy updates one `DeployR-Full-Backup` folder under the Settings backup
+location. It skips unchanged files based on file attributes and timestamps, not
+block-level changes. It does not delete files removed from the source or retain
+previous versions. The backup's `backup-status.json` says `Complete` only after
+the copy and service restart succeed; incomplete copies must not be used as a
+restore point. SQL requirements match database backups. Directory links and
+junctions are rejected. The backup does not include registry settings or
+configuration outside the content root; restoring also requires compatible
+DeployR built-in content. Copy backups off the server and test restores.
+
+### Server transfer
+
+Open **Server transfer** and choose a saved source profile on the left and a
+different saved destination profile on the right, then connect to both. The source
+dropdown also changes the app's current server and disconnects its previous source
+session. If the new source is the selected destination, that destination is
+disconnected and must be reselected. Each connection is
+independent; save destination credentials in its profile or enter them when
+prompted. Select source task sequences, content items, or step definitions across
+the three sections, then choose **Review transfer**. Review included dependencies
+and destination conflicts before confirming any imports. The confirmation hides
+available built-in references by default; clear **Hide built-in references** to
+show them. Unavailable built-in dependencies remain visible because they block
+dependent items.
+
+The activity log opens during transfer operations and identifies the server and
+inventory type being loaded. It also reports completed inventory timings and
+source exports; slow server requests or retries can take time.
+
+Content exports include all versions, remain compressed as WIMs, and are staged
+under `%ProgramData%\DeployRCompanion\Transfer`. You need read and export
+permissions on the source, import permissions on the destination, and enough local
+disk space for the staged content. A same-ID conflict requires an explicit
+overwrite or skip; a same-name, different-ID conflict can only be skipped until
+resolved on the destination. Built-in (read-only) step definitions and content
+items are not exported or imported. When custom items reference them, Companion
+checks the destination for the required IDs and pinned versions without comparing
+their content; missing built-ins or versions block their dependents. Skipping a
+dependency blocks its dependents. References generated dynamically by scripts
+cannot be discovered reliably and must be checked separately.
+
+Alternatively, check **Export to a local folder instead** on the destination
+side. Select a folder on the computer running Companion and confirm the export.
+The output includes the selected items, custom dependencies, compressed content
+versions and a `plan.json` dependency manifest. Built-in dependencies are listed
+in the manifest but not exported; they must exist on the eventual destination.
+Exports use a new folder for each run, retain the protected ProgramData staging
+folder, and never import into a server. Failed exports may leave partial files.
+
+Successful transfers remove their staging folder. Cancelled, skipped, or failed
+transfers retain it for inspection; the path appears in the activity or
+notification. Staging is restricted to the current user, administrators, and
+SYSTEM, but can contain deployment content and configuration. Imports are not
+transactional: a failure or cancellation can
+leave items already imported on the destination. Check the activity and destination
+inventory before retrying.
 
 ### WinPE driver packs
 
@@ -399,13 +496,11 @@ application release checks/downloads, and Office package creation. All support
 is provided by the community. Log issues on [GitHub](https://github.com/gwblok/DeployRCompanion/issues);
 ask for help in [r/DeployR](https://www.reddit.com/r/DeployR) or the
 [2Pint community on WinAdmins Discord](https://discord.gg/winadmins). DeployR and StifleR Dashboard hosts are environment-specific and are shown by
-the URLs configured in **Settings**. Application uploads on the DeployR server
-use its authenticated DeployR API; remote application uploads use the StifleR
-Dashboard and prompt for credentials after confirmation. The server's
-**Bypass local authentication** setting does not apply to remote requests, so a
-403 on upload indicates an authorization failure. Office uploads also use the
-StifleR Dashboard.
-setup and downloaded installers can contact additional CDN endpoints; use the
+the URLs configured in **Settings**. Application uploads use the authenticated
+DeployR API locally and remotely. Remote administration must allow the client's
+server-observed address, and the connection must have permission to create and
+update content. Office uploads use the StifleR Dashboard.
+Office setup and downloaded installers can contact additional CDN endpoints; use the
 linked Microsoft 365 endpoint list and your
 organization's network logs for the complete allowlist. URLs embedded in
 imported step definitions are outside the Companion app's own network requests.
@@ -421,9 +516,8 @@ The initial catalog follows the applications in the
 in the separate 2Pint-DeployR repository; that script is not executed by the app.
 
 1. Configure the DeployR API URL in **Settings** and select **Connect**. Application
-   checks use this authenticated DeployR connection. Uploads on the DeployR
-   server also use it; uploads from another system prompt for StifleR Dashboard
-   credentials and use the Dashboard URL configured in **Settings**.
+   checks and uploads use this authenticated DeployR connection, including when
+   running remotely. Dashboard credentials are not required for applications.
 2. Open **Applications** or select **Refresh versions**. Each card shows the
    successfully uploaded version and last update from DeployR, the latest online
    version, and whether it is missing, current, or needs an update. Online checks
@@ -449,18 +543,19 @@ in the separate 2Pint-DeployR repository; that script is not executed by the app
    version tags without reuploading.
 4. Use a card's **Review and create/update**, or check multiple cards and select
    **Review selected applications**. A fresh DeployR preflight and online lookup
-   precede confirmation. After confirmation, remote systems prompt for Dashboard
-   credentials; credentials are not saved.
+   precede confirmation.
    Same or older versions are skipped without downloading. When existing content
    has no recognizable numeric version description, a confirmed upload is allowed.
 5. Review the proposed actions. By default, uploads create or overwrite **version 1**;
    check **Create a new version instead of overwriting version 1** per app to keep
    version 1 and create another version. Other versions are unchanged. Downloads
    are retained under the effective `Applications` folder (see Storage and settings).
-   On the DeployR server, Windows DISM creates a WIM for upload through DeployR;
-   remote systems upload the prepared installer files through the Dashboard.
-   Installers are not executed locally. Paint.NET's archive is extracted for MSI
-   installation, and HTML/DOS-only EXE downloads are rejected.
+   Windows DISM creates a WIM on the computer running Companion for upload
+   through DeployR, whether the server is local or remote.
+   The original installer filename is retained and quoted in the installation
+   command. Installers are not executed locally. Paint.NET's archive is extracted
+   for MSI installation, and HTML/DOS-only EXE downloads are rejected. Existing
+   uploaded versions are not renamed or reuploaded by this change.
 6. Review and activate successful uploads under **Your DeployR server > Content items**.
    Versions remain in development with their silent installation command.
    Application uploads set the content-item description to
@@ -477,7 +572,8 @@ digest, or a valid expected-publisher signature when no digest is published.
 Internet access and sufficient local/server space are required. Vendor naming
 changes, missing architecture-specific assets, or public GitHub API rate limits
 cause explicit lookup errors; retry refresh when appropriate. Application uploads
-also require Windows' `New-WindowsImage` DISM command. The connected DeployR
+also require Windows' `New-WindowsImage` DISM command and administrator rights
+on the computer running Companion. The connected DeployR
 identity must have permission to create and update content items and versions;
 a successful read-only connection does not imply write access. These checks do
 not prove that every installer works in every task sequence: validate licensing,

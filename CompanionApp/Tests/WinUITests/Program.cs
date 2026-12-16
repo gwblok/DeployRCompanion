@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Win32;
@@ -23,7 +24,8 @@ if (args.Contains("--check-app-download"))
         var prepared = await ApplicationPackage.PrepareAsync(app, release, downloadRoot,
             new Progress<string>(Console.WriteLine), CancellationToken.None);
         if (!File.Exists(Path.Combine(prepared.Folder, prepared.InstallerFile)) ||
-            prepared.InstallationCommand != "msiexec.exe /i \"installer.msi\" /qn /norestart")
+            !prepared.InstallerFile.StartsWith("Devolutions.Jiffshot-", StringComparison.OrdinalIgnoreCase) ||
+            prepared.InstallationCommand != $"msiexec.exe /i \"{prepared.InstallerFile}\" /qn /norestart")
             throw new InvalidDataException("Downloaded installer was not prepared for silent MSI installation.");
         Console.WriteLine($"PASS: official Jiffshot {release.Version} installer downloaded and validated without running it");
     }
@@ -104,6 +106,58 @@ try
     ApplicationPackage.ValidateInstaller(installerFixture);
     Check(ApplicationPackage.InstallCommand(ApplicationPackage.Catalog.Single(app => app.Id == "paintdotnet"), "installer.msi")
         == "msiexec.exe /i \"installer.msi\" /qn /norestart", "Paint.NET MSI received EXE installation arguments.");
+    var msiBytes = new byte[] { 0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1 };
+    var msiHash = Convert.ToHexString(SHA256.HashData(msiBytes));
+    var progressFixture = new Progress<string>(_ => { });
+    var firefox = ApplicationPackage.Catalog.Single(app => app.Id == "firefox");
+    using (var http = new HttpClient(new FixtureDownloadHandler(msiBytes)))
+    {
+        var release = new ApplicationRelease("1.2.3",
+            new Uri("https://archive.mozilla.org/pub/firefox/Firefox%20Setup%201.2.3.msi"), msiHash);
+        var prepared = await ApplicationPackage.PrepareAsync(firefox, release, root, progressFixture, CancellationToken.None, "pwsh.exe", http);
+        Check(prepared.InstallerFile == "Firefox Setup 1.2.3.msi" &&
+            prepared.InstallationCommand == "msiexec.exe /i \"Firefox Setup 1.2.3.msi\" /qn /norestart" &&
+            File.ReadAllBytes(Path.Combine(prepared.Folder, prepared.InstallerFile)).SequenceEqual(msiBytes),
+            "Firefox filename or installation command did not preserve the downloaded MSI.");
+    }
+    using (var http = new HttpClient(new FixtureDownloadHandler(dos, "attachment; filename=\"VSCode Setup 1.2.3.exe\"")))
+    {
+        var app = ApplicationPackage.Catalog.Single(item => item.Id == "vscode");
+        var release = new ApplicationRelease("1.2.3",
+            new Uri("https://update.code.visualstudio.com/1.2.3/win32-x64/stable"), Convert.ToHexString(SHA256.HashData(dos)));
+        var prepared = await ApplicationPackage.PrepareAsync(app, release, root, progressFixture, CancellationToken.None, "pwsh.exe", http);
+        Check(prepared.InstallerFile == "VSCode Setup 1.2.3.exe" &&
+            prepared.InstallationCommand == "\"VSCode Setup 1.2.3.exe\" /VERYSILENT /NORESTART /MERGETASKS=!runcode",
+            "The response filename or EXE installation command was not preserved.");
+    }
+    using var archiveStream = new MemoryStream();
+    using (var archive = new ZipArchive(archiveStream, ZipArchiveMode.Create, true))
+    using (var entry = archive.CreateEntry("paint.net.1.2.3.msi").Open())
+        entry.Write(msiBytes);
+    var archiveBytes = archiveStream.ToArray();
+    using (var http = new HttpClient(new FixtureDownloadHandler(archiveBytes)))
+    {
+        var app = ApplicationPackage.Catalog.Single(item => item.Id == "paintdotnet");
+        var release = new ApplicationRelease("1.2.3",
+            new Uri("https://github.com/vendor/app/releases/download/v1/paint.net.1.2.3.winmsi.x64.zip"),
+            Convert.ToHexString(SHA256.HashData(archiveBytes)));
+        var prepared = await ApplicationPackage.PrepareAsync(app, release, root, progressFixture, CancellationToken.None, "pwsh.exe", http);
+        Check(prepared.InstallerFile == "paint.net.1.2.3.msi" &&
+            prepared.InstallationCommand == "msiexec.exe /i \"paint.net.1.2.3.msi\" /qn /norestart" &&
+            File.Exists(Path.Combine(prepared.Folder, prepared.InstallerFile)) &&
+            Directory.GetFiles(prepared.Folder).Length == 1,
+            "Paint.NET did not retain the extracted MSI's filename.");
+    }
+    foreach (var header in new[] { "attachment; filename=\"..\\evil.msi\"", "attachment; filename=\"CON.msi\"", "attachment; filename=\"bad.exe\"" })
+    {
+        using var http = new HttpClient(new FixtureDownloadHandler(msiBytes, header));
+        var release = new ApplicationRelease("1.2.3", new Uri("https://archive.mozilla.org/Firefox.msi"), msiHash);
+        var rejectedName = false;
+        try { await ApplicationPackage.PrepareAsync(firefox, release, root, progressFixture, CancellationToken.None, "pwsh.exe", http); }
+        catch (InvalidDataException) { rejectedName = true; }
+        Check(rejectedName, "Unsafe or mismatched download filename was accepted.");
+    }
+    Console.WriteLine("PASS: original MSI, EXE, and extracted archive filenames, install commands, and unsafe filename rejection");
     Console.WriteLine("PASS: application release metadata, supported architectures, numeric comparisons, and installer validation");
     var store = new SettingsStore(Path.Combine(root, "data"));
     var passcode = "fixture-native-passcode";
@@ -272,6 +326,7 @@ try
     Console.WriteLine("PASS: Office defaults, generated settings, XML import, and unsafe XML rejection");
     Check(!defaults.SavePasscode && !defaults.AlwaysOverwrite && !defaults.AutoConnect,
         "Sensitive and destructive preferences must default off.");
+    Check(defaults.BackupPath == Path.Combine(store.DataRoot, "Backups"), "Database backups must default to the Companion data folder.");
     Check(DeployRRegistryConnectionReader.Read(null) is null, "A missing server registry key should not be treated as a connection.");
     var registryTestPath = $@"Software\DeployRCompanionTests\{Guid.NewGuid():N}";
     try
@@ -439,6 +494,16 @@ try
     catch (InvalidDataException) { rejected = true; }
     Check(rejected && File.ReadAllText(store.SettingsPath) == saved, "Invalid input overwrote valid settings.");
     defaults.DownloadPath = Path.Combine(root, "downloads");
+    defaults.BackupPath = Path.Combine(root, "custom-backups");
+    store.Save(defaults, passcode);
+    Check(store.Load().BackupPath == defaults.BackupPath, "The selected backup folder did not persist.");
+    saved = File.ReadAllText(store.SettingsPath);
+    defaults.BackupPath = "relative-backups";
+    rejected = false;
+    try { store.Save(defaults, passcode); }
+    catch (InvalidDataException) { rejected = true; }
+    Check(rejected && File.ReadAllText(store.SettingsPath) == saved, "A relative backup folder overwrote saved settings.");
+    defaults.BackupPath = Path.Combine(root, "custom-backups");
     defaults.SavePasscode = true;
     defaults.ProtectedPasscode = "invalid-cipher";
     rejected = false;
@@ -479,6 +544,9 @@ try
     Check(profileStore.RestorePasscode(multiServer) == passcode && multiServer.Server == legacyProfileSettings.Server &&
         multiServer.DashboardUrl == legacyProfileSettings.DashboardUrl && multiServer.AutoConnect,
         "Switching back did not restore the first server's independent connection settings.");
+    Check(profileStore.RestorePasscode(secondProfile) == "second-fixture-passcode" &&
+        profileStore.RestorePasscode(multiServer) == passcode && multiServer.SelectedServerProfileId == firstProfileId,
+        "Reading the destination profile's saved passcode changed or inherited the active source profile.");
     profileStore.Save(multiServer, passcode);
     profileStore.SaveOffice(new OfficeSettings { Company = "Shared office settings" });
     multiServer = profileStore.Load();
@@ -648,4 +716,19 @@ static async Task<string> PowerShellAsync(string script, string settingsPath, st
     await process.WaitForExitAsync();
     if (process.ExitCode != 0) throw new IOException(await error);
     return await output;
+}
+
+sealed class FixtureDownloadHandler(byte[] bytes, string? contentDisposition = null) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        {
+            RequestMessage = request,
+            Content = new ByteArrayContent(bytes)
+        };
+        if (contentDisposition is not null)
+            response.Content.Headers.TryAddWithoutValidation("Content-Disposition", contentDisposition);
+        return Task.FromResult(response);
+    }
 }

@@ -19,6 +19,7 @@
     Created: 2026-12-14
     Change History:
     2026-12-14 - Adapt release discovery and StifleR-first upgrades from Update-2PintSoftware.ps1.
+    2026-12-15 - Use operation-neutral local-server and administrator errors.
 #>
 
 function Get-TwoPintDefinitions {
@@ -60,10 +61,10 @@ function Assert-TwoPintLocalServer {
     $local = Get-TwoPintLocalServerUrl
     if ([string]::IsNullOrWhiteSpace($local) -or
         -not [string]::Equals($local.Trim().TrimEnd('/'), $Server.Trim().TrimEnd('/'), [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'Product updates are available only on the selected DeployR server itself.'
+        throw 'This operation is available only on the selected DeployR server itself.'
     }
     if ($Administrator -and -not (Test-TwoPintAdministrator)) {
-        throw 'Run Companion as administrator to upgrade installed products.'
+        throw 'Run Companion as administrator for this operation.'
     }
 }
 

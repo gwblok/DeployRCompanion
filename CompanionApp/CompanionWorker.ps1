@@ -65,12 +65,15 @@
     2026-12-14 - Apply and verify the scheduled job's Active or In Development status after content upload.
     2026-12-14 - Prepare verified StifleR Client packages and publish user-supplied settings through DeployR.
     2026-12-15 - Prepare and publish official HP, Dell, and Panasonic WinPE driver packs with stale-state protection.
+    2026-12-15 - Transfer staged server content using independently authenticated worker sessions.
+    2026-12-15 - Report transfer inventory and export progress.
+    2026-12-15 - Discover and back up local product databases after confirmation.
 #>
 
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverCheck', 'WinPEDriverPublish', 'Session')]
+    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Session')]
     [string]$Action,
 
     [Parameter(Mandatory)]
@@ -710,7 +713,7 @@ if ($Action -eq 'Session') {
         $errorMessage = $null
         $errorKind = $null
         try {
-            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverCheck', 'WinPEDriverPublish')) { throw 'Invalid session operation.' }
+            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate')) { throw 'Invalid session operation.' }
             if ($command.resetConnection) { $connection.Clear() }
             $dashboardCredential = $null
             if ($command.dashboardCredentials) {
@@ -749,6 +752,64 @@ if ($Action -eq 'Session') {
 try {
     $request = Get-Content -LiteralPath (Join-Path $WorkDirectory 'request.json') -Raw | ConvertFrom-Json
     switch ($Action) {
+        { $_ -in @('BackupStatus', 'BackupCreate', 'FullBackupCreate') } {
+            . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
+            . (Join-Path $PSScriptRoot 'CompanionBackup.ps1')
+            Assert-TwoPintLocalServer -Server ([string]$request.server) -Administrator:($Action -ne 'BackupStatus')
+            if ($Action -eq 'BackupStatus') {
+                $result = Get-BackupInventory
+            }
+            else {
+                if ($request.confirmed -ne $true) { throw 'Explicit backup confirmation is required.' }
+                if ($Action -eq 'FullBackupCreate') {
+                    . (Join-Path $PSScriptRoot 'CompanionTransfer.ps1')
+                    $server = Get-ServerUrl ([string]$request.server)
+                    $clientInfo = Get-CompanionClientInfo -ModulePath ([string]$request.modulePath)
+                    if (-not $persistent -or $Session.server -ine $server -or $Session.modulePath -ine $clientInfo.modulePath) {
+                        throw 'Connect to the selected local DeployR server before creating a full backup.'
+                    }
+                }
+                $lockPath = Join-Path (Join-Path $env:ProgramData 'DeployRCompanion') 'database-backup.lock'
+                $lock = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+                try {
+                    if ($Action -eq 'FullBackupCreate') {
+                        $result = New-CompanionFullBackup -Root ([string]$request.root) -Server $server -ExpectedType ([string]$request.expectedType) -ExpectedDetails ([string]$request.expectedDetails) -ExpectedContentRoot ([string]$request.expectedContentRoot) -Activity ${function:Write-Activity}
+                    }
+                    else {
+                        $result = New-CompanionDatabaseBackup -Root ([string]$request.root) -ExpectedType ([string]$request.expectedType) -ExpectedDetails ([string]$request.expectedDetails) -IncludeStifleR ([bool]$request.includeStifler) -IncludeIpxe ([bool]$request.includeIpxe) -IpxeInstance ([string]$request.ipxeInstance) -IpxeDatabase ([string]$request.ipxeDatabase) -Activity ${function:Write-Activity}
+                    }
+                }
+                finally { $lock.Dispose() }
+            }
+            $result | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $resultPath -Encoding utf8
+        }
+        { $_ -in @('TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport') } {
+            . (Join-Path $PSScriptRoot 'CompanionTransfer.ps1')
+            $server = Get-ServerUrl ([string]$request.server)
+            $clientInfo = Get-CompanionClientInfo -ModulePath ([string]$request.modulePath)
+            if (-not $persistent -or $Session.server -ine $server -or $Session.modulePath -ine $clientInfo.modulePath) {
+                throw 'Connect this worker session to the selected server before transferring. Use a separate worker session for each server.'
+            }
+            Write-Activity "$Action started for $server."
+            $result = switch ($Action) {
+                'TransferInventory' { Get-TransferInventoryResult -Activity ${function:Write-Activity} }
+                'TransferPrepare' { New-TransferPlan -Server $server -Items @($request.items) -StagingRoot ([string]$request.stagingRoot) -Activity ${function:Write-Activity} }
+                'TransferExport' {
+                    if ($request.confirmed -ne $true) { throw 'Explicit export confirmation is required.' }
+                    Export-TransferPlan -Path ([string]$request.planPath) -Server $server -Destination ([string]$request.destination) -Activity ${function:Write-Activity}
+                }
+                'TransferPreflight' {
+                    $loaded = Read-TransferPlan -Path ([string]$request.planPath) -Server $server
+                    Get-TransferPreflight -Loaded $loaded -Server $server -Activity ${function:Write-Activity}
+                }
+                'TransferApply' {
+                    $loaded = Read-TransferPlan -Path ([string]$request.planPath) -Server $server
+                    Invoke-TransferApply -Loaded $loaded -Server $server -Decisions @($request.decisions) -Confirmed $request.confirmed
+                }
+            }
+            $result | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $resultPath -Encoding utf8
+            Write-Activity "$Action completed for $server."
+        }
         'WinPEDriverPrepare' {
             . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
             . (Join-Path $PSScriptRoot 'CompanionWinPEDrivers.ps1')

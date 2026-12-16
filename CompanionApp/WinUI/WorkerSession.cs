@@ -118,7 +118,9 @@ public sealed class WorkerSession(string workerPath, string dataRoot, bool conta
             using var reader = new StreamReader(stream);
             text = await reader.ReadToEndAsync(cancellationToken);
         }
-        progress.Report(text + Environment.NewLine + RecentOutput());
+        var output = RecentOutput();
+        if (text.Length > 0 || output.Length > 0)
+            progress.Report(text + Environment.NewLine + output);
     }
 
     public void Stop()

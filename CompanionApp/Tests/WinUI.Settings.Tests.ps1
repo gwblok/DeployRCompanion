@@ -7,7 +7,7 @@
     Requires an interactive Windows desktop, PowerShell 7 in STA mode, and a published x64
     WinUI app. Tests actual native controls, conflict dialogs, theme persistence,
     saved-passcode compatibility, cancellation, and connection status. No real
-    DeployR server is contacted. Office and application status checks require internet
+    DeployR server is contacted except for read-only local discovery with BackupOnly. Office and application status checks require internet
     access to public release metadata; no Office payload or installer is downloaded.
     Temporary settings and mock server data are removed.
 .PARAMETER ExePath
@@ -22,6 +22,10 @@
     Optional absolute folder for native task, WinPE, or light/dark StifleR page screenshots.
 .PARAMETER NavigationOnly
     Verify fixed category headings, coming-soon pages, and startup/disconnect navigation against the mock server.
+.PARAMETER BackupOnly
+    Check local read-only database discovery and backup settings; requires DeployR on this computer.
+.PARAMETER TransferOnly
+    Verify independent source and destination connections and conflict review without importing.
 .PARAMETER ApplicationTagsOnly
     Verify visible automation-required version tags, selector changes, and server-tag refresh behavior.
 .PARAMETER OfficeStatusOnly
@@ -32,6 +36,14 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-15 - Verify application command previews identify filenames as examples.
+    2026-12-15 - Verify remote application confirmation proceeds without Dashboard sign-in.
+    2026-12-15 - Verify full backup discovery and local-folder exports without touching product services.
+    2026-12-15 - Verify the backup page and removal of the restore navigation.
+    2026-12-15 - Verify built-in review filtering and visible missing-dependency warnings.
+    2026-12-15 - Verify built-in content is hidden and automatically reused as a destination dependency.
+    2026-12-15 - Verify source profile switching, connection isolation, and same-server protection on the transfer page.
+    2026-12-15 - Verify the server transfer page, independent connections, conflict review, and disconnected action gates.
     2026-12-15 - Verify WinPE manufacturer selection and remote preparation/publishing gates.
     2026-12-14 - Verify step catalog source and descriptions, and accurately label the not-yet-implemented scripts source.
     2026-12-14 - Verify prominent Office build comparison states and changes since uploaded build from Microsoft release notes.
@@ -86,6 +98,8 @@ param(
     [switch]$PersistenceOnly,
     [switch]$ScheduledTasksOnly,
     [switch]$NavigationOnly,
+    [switch]$BackupOnly,
+    [switch]$TransferOnly,
     [switch]$ApplicationTagsOnly,
     [switch]$OfficeStatusOnly,
     [string]$ScreenshotDirectory
@@ -164,8 +178,8 @@ function Invoke-Control {
 }
 
 function Wait-Text {
-    param($Window, [string]$Id, [string]$Pattern)
-    for ($i = 0; $i -lt 100; $i++) {
+    param($Window, [string]$Id, [string]$Pattern, [int]$TimeoutSeconds = 20)
+    for ($i = 0; $i -lt ($TimeoutSeconds * 5); $i++) {
         $control = Find-Control $Window 'Id' $Id
         if ($null -ne $control) {
             $value = $null
@@ -325,6 +339,7 @@ function Test-ApplicationTags {
     param($Window, [string]$Root)
     Open-Applications $Window
     (Find-Control $Window 'Id' 'Application_vscode').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Wait-Text $Window 'ApplicationInstallHint_vscode' 'Example installation command (actual filename is determined at download):*'
     Wait-Text $Window 'ApplicationVersionTags_vscode' 'Windows, x64'
     Wait-Text $Window 'ApplicationAutomationTags_vscode' '*Scheduled Tasks*version tags: x64.*'
     Set-Field $Window 'ApplicationVersionTags_vscode' 'Pilot, X64, Windows, x64'
@@ -736,6 +751,73 @@ function Set-DeployRMetadata {
     Add-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'writes.log') "update:$($Object.id)"
 }
 '@ | Set-Content (Join-Path $module 'DeployR.Utility.psm1')
+if ($TransferOnly) {
+    @'
+$script:server = ''
+$script:id = 'f773b057-22c4-4a8e-bbcc-a98919189b9e'
+function Connect-DeployR {
+[CmdletBinding()] param($Url, $Passcode)
+if (($Url -eq 'https://example.test:7281' -and $Passcode -eq 'fixture-ui-passcode') -or
+    ($Url -eq 'https://alternate.test:7281' -and $Passcode -eq 'fixture-alternate-passcode') -or
+    ($Url -eq 'https://destination.test:7281' -and $Passcode -eq 'fixture-destination-passcode')) {
+    $script:server = $Url
+    Add-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'transfer-connect.log') $Url
+} else { throw 'Fixture authentication rejected.' }
+}
+function Get-DeployRMetadata {
+[CmdletBinding()] param($Type, $Id, [switch]$Export)
+if (-not $script:server) { throw 'Fixture authentication was lost.' }
+if ($Type -eq 'ContentItem') {
+    $custom = [pscustomobject]@{ id = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; name = 'Content fixture'; readOnly = $false }
+    $builtIn = [pscustomobject]@{
+        id = '00000000-0000-0000-0000-000000000002'; name = 'DeployR Windows content'; readOnly = $true
+        versions = @(@{ id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; versionNo = 1
+            hash = if ($script:server -eq 'https://destination.test:7281') { 'destination' } else { 'source' } })
+    }
+    $items = if ($script:server -eq 'https://destination.test:7281' -and
+        (Test-Path (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'destination-missing-builtin'))) { @($custom) } else { @($custom, $builtIn) }
+    if ($Id) { return $items | Where-Object id -eq $Id }
+    return $items
+}
+if ($Type -ne 'StepDefinition') { return }
+$item = [pscustomobject]@{
+    id = $script:id
+    name = if ($script:server -eq 'https://example.test:7281') { 'Source fixture' }
+           elseif ($script:server -eq 'https://alternate.test:7281') { 'Alternate fixture' }
+           else { 'Destination fixture' }
+    versions = @(@{ versionNo = 1; options = @(@{
+        name = 'content'; type = 'Content'; defaultValue = '00000000-0000-0000-0000-000000000002:1'
+    }) })
+    readOnly = ($script:server -eq 'https://destination.test:7281' -and
+                (Test-Path (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'destination-readonly')))
+}
+$targetPath = Join-Path $env:COMPANION_NATIVE_UI_ROOT 'transferred-step.json'
+if ($script:server -eq 'https://destination.test:7281' -and (Test-Path -LiteralPath $targetPath)) {
+    $item = Get-Content -LiteralPath $targetPath -Raw | ConvertFrom-Json
+}
+if ($Id -and $Id -ne $script:id) { throw 'Unexpected fixture ID.' }
+if ($Export) { return ($item | ConvertTo-Json -Depth 20 -Compress) }
+return $item
+}
+function Export-DeployRContentItem {
+[CmdletBinding()] param($Id, $DestinationFolder, [switch]$Compressed)
+throw 'Unexpected content export.'
+}
+function Export-DeployRStepDefinition {
+[CmdletBinding()] param($Id, $DestinationFolder)
+Get-DeployRMetadata -Type StepDefinition -Id $Id | ConvertTo-Json -Depth 20 |
+    Set-Content -LiteralPath (Join-Path $DestinationFolder "$Id.json")
+}
+function Invoke-DeployRRestMethod {
+    [CmdletBinding()] param($RelativeUri, $Method, $Body)
+    if ($script:server -ne 'https://destination.test:7281' -or $Method -ne 'PUT' -or $RelativeUri -ne "/v1/StepDefinition/$script:id") {
+    throw 'Unexpected transfer write.'
+    }
+    Set-Content -LiteralPath (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'transferred-step.json') -Value $Body
+    Add-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'writes.log') $RelativeUri
+}
+'@ | Set-Content (Join-Path $module 'DeployR.Utility.psm1')
+}
     Copy-Item (Join-Path $PSHOME 'pwsh.exe') (Join-Path $root 'client\TwoPint.DeployR.ClientEngine.dll')
     $step = @{ id = $definitionId; name = 'WMI Explorer fixture' }
     $step | ConvertTo-Json | Set-Content (Join-Path $root 'definition.json')
@@ -753,14 +835,223 @@ function Set-DeployRMetadata {
         @{ id = '753771ea-0a3b-4e34-9931-301e0971c3c3'; name = 'Other fixture'; jsonFile = 'StepDefJSONs/second.json'; referencedContentItems = @() }
     ) } | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $data 'StepDefinitions.json')
     $settingsFile = Join-Path $data 'settings.json'
-    @{
+    $fixtureSettings = @{
         server = 'https://example.test:7281'; dashboardUrl = 'https://example.test/Dashboard'; downloadPath = (Join-Path $root 'downloads')
         modulePath = $module; theme = 'Dark'; alwaysOverwrite = $false; savePasscode = $true
         protectedPasscode = ('fixture-ui-passcode' | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString)
-    } | ConvertTo-Json | Set-Content $settingsFile
+    }
+    if ($BackupOnly) {
+        $localSettings = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\2Pint Software\DeployR\GeneralSettings' -ErrorAction Stop
+        $fixtureSettings.server = [string]$localSettings.ClientURL
+        if (-not $fixtureSettings.server) { throw 'A local DeployR ClientURL is required for BackupOnly.' }
+    }
+    if ($TransferOnly) {
+        $fixtureSettings.defaultServerProfileId = 'source'
+        $fixtureSettings.selectedServerProfileId = 'source'
+        $fixtureSettings.serverProfiles = @(
+            @{ id = 'source'; name = 'Source'; server = 'https://example.test:7281'; savePasscode = $true; protectedPasscode = $fixtureSettings.protectedPasscode }
+            @{ id = 'destination'; name = 'Destination'; server = 'https://destination.test:7281'; savePasscode = $true
+               protectedPasscode = ('fixture-destination-passcode' | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString) }
+            @{ id = 'alternate'; name = 'Alternate'; server = 'https://alternate.test:7281'; savePasscode = $true
+               protectedPasscode = ('fixture-alternate-passcode' | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString) }
+        )
+    }
+    $fixtureSettings | ConvertTo-Json -Depth 10 | Set-Content $settingsFile
 
     $window = Start-Window
     Wait-Text $window 'VersionText' '*Client:*Module: 9.8.7*'
+    if ($BackupOnly) {
+        Wait-Text $window 'ActivityBox' '*Fixture authentication rejected*'
+        Select-Navigation $window 'Id' 'DatabaseBackupsNav'
+        $expectedType = if ($localSettings.SqlConnectionBy -eq 'SQLite') { 'SQLite' } else { 'SQL Server' }
+        Wait-Text $window 'BackupDeployRInfo' "DeployR database: $expectedType*" 90
+        Wait-Text $window 'BackupLocationInfo' "*$(Join-Path $data 'Backups')*"
+        if (Get-Service -Name 'iPXEWS' -ErrorAction SilentlyContinue) {
+            $ipxe = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\2Pint Software\iPXE Anywhere Web Service\GeneralSettings'
+            $names = @(Get-SqlDatabase -ServerInstance $ipxe.ConnectionInstance -TrustServerCertificate -ErrorAction Stop |
+                Where-Object Name -Like 'iPXEAnywhere*' | Sort-Object Name | ForEach-Object Name)
+            if ($names.Count -gt 1) {
+                Wait-ComboSelection $window 'BackupIpxeDatabase' ''
+                Select-ComboValue $window 'BackupIpxeDatabase' $names[-1]
+                Wait-ComboSelection $window 'BackupIpxeDatabase' $names[-1]
+            }
+        }
+        Select-Navigation $window 'Id' 'FullBackupNav'
+        Wait-Text $window 'FullBackupDatabase' "DeployR database: $expectedType*" 90
+        Wait-Text $window 'FullBackupSource' "*$($localSettings.ContentLocation)*"
+        Wait-Text $window 'FullBackupDestination' '*DeployR-Full-Backup*'
+        Select-Navigation $window 'Name' 'Settings'
+        $newBackupPath = Join-Path $root 'custom-backups'
+        Set-Field $window 'BackupPathBox' $newBackupPath
+        Invoke-Control $window 'Id' 'SaveButton'
+        $saved = Get-Content -LiteralPath $settingsFile -Raw | ConvertFrom-Json
+        if ($saved.backupPath -ne $newBackupPath) { throw 'The backup folder setting was not saved.' }
+        Close-Window $window
+        Write-Host 'PASS: local database detection, iPXE selection and saved backup folder; no backup was started'
+        return
+    }
+    if ($TransferOnly) {
+        Select-Navigation $window 'Id' 'ServerTransferNav'
+        Wait-ComboSelection $window 'TransferSource' 'Source'
+        Invoke-Control $window 'Id' 'TransferSourceConnect'
+        Wait-Text $window 'TransferSourceName' '*example.test:7281*Connected*'
+        Select-ComboValue $window 'TransferDestination' 'Destination'
+        Invoke-Control $window 'Id' 'TransferDestinationConnect'
+        Wait-Text $window 'TransferDestinationStatus' '*destination.test:7281*Connected*'
+        Select-Navigation $window 'Id' 'TransferStepsSection'
+        $list = Find-Control $window 'Id' 'TransferSourceList'
+        $checkboxCondition = [Windows.Automation.AndCondition]::new(
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Source fixture'),
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::CheckBox))
+        for ($i = 0; $i -lt 100; $i++) {
+            $item = $list.FindFirst([Windows.Automation.TreeScope]::Descendants, $checkboxCondition)
+            if ($null -ne $item) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($null -eq $item) { throw 'The source step definition was not listed.' }
+        $item.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+        Wait-Text $window 'TransferSummary' '1 selected*'
+        Toggle-Checkbox $window 'TransferToFolder'
+        $exportRoot = Join-Path $root 'local-exports'
+        Set-Field $window 'TransferFolderPath' $exportRoot
+        Invoke-Control $window 'Id' 'TransferReview'
+        Invoke-DialogAction $window 'Confirm local export' 'Export'
+        for ($i = 0; $i -lt 200; $i++) {
+            $exports = @(Get-ChildItem -LiteralPath $exportRoot -Directory -ErrorAction SilentlyContinue)
+            if ($exports.Count -eq 1 -and (Test-Path -LiteralPath (Join-Path $exports[0].FullName 'plan.json'))) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($exports.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $exports[0].FullName "StepDefinition\$definitionId\$definitionId.json"))) {
+            throw 'The local export did not include the selected step and manifest.'
+        }
+        Toggle-Checkbox $window 'TransferToFolder'
+        Wait-Text $window 'TransferDestinationStatus' '*destination.test:7281*Connected*'
+        Select-ComboValue $window 'TransferSource' 'Alternate'
+        Wait-ComboSelection $window 'ServerProfilePicker' 'Alternate'
+        Wait-Text $window 'TransferSourceName' 'Not connected*'
+        Wait-Text $window 'TransferSummary' 'Connect both servers*'
+        Wait-Text $window 'TransferDestinationStatus' '*destination.test:7281*Connected*'
+        if ((Find-Control $window 'Id' 'TransferReview').Current.IsEnabled) { throw 'A source change retained stale selected items.' }
+        Invoke-Control $window 'Id' 'TransferSourceConnect'
+        Wait-Text $window 'TransferSourceName' '*alternate.test:7281*Connected*'
+        for ($i = 0; $i -lt 100 -and $null -eq (Find-Control $list 'Name' 'Alternate fixture'); $i++) {
+            Start-Sleep -Milliseconds 100
+        }
+        if ($null -eq (Find-Control $list 'Name' 'Alternate fixture')) { throw 'The new source inventory did not load.' }
+        if (@(Get-Content (Join-Path $root 'transfer-connect.log') | Where-Object { $_ -eq 'https://destination.test:7281' }).Count -ne 1) {
+            throw 'Switching to a different source unnecessarily reconnected the destination.'
+        }
+        Select-ComboValue $window 'ServerProfilePicker' 'Source'
+        Wait-ComboSelection $window 'TransferSource' 'Source'
+        Wait-Text $window 'TransferSourceName' 'Not connected*'
+        Wait-Text $window 'TransferDestinationStatus' '*destination.test:7281*Connected*'
+        Select-ComboValue $window 'TransferSource' 'Destination'
+        Wait-ComboSelection $window 'ServerProfilePicker' 'Destination'
+        Wait-Text $window 'TransferDestinationStatus' 'Choose another server*'
+        if ((Find-Control $window 'Id' 'TransferDestinationConnect').Current.IsEnabled) {
+            throw 'The same server could be connected as source and destination.'
+        }
+        Select-ComboValue $window 'TransferSource' 'Source'
+        Wait-ComboSelection $window 'ServerProfilePicker' 'Source'
+        Wait-Text $window 'TransferSourceName' 'Not connected*'
+        Invoke-Control $window 'Id' 'TransferSourceConnect'
+        Wait-Text $window 'TransferSourceName' '*example.test:7281*Connected*'
+        Select-ComboValue $window 'TransferDestination' 'Destination'
+        Invoke-Control $window 'Id' 'TransferDestinationConnect'
+        Wait-Text $window 'TransferDestinationStatus' '*destination.test:7281*Connected*'
+        for ($i = 0; $i -lt 100 -and -not $list.Current.IsEnabled; $i++) { Start-Sleep -Milliseconds 100 }
+        if (-not $list.Current.IsEnabled) { throw 'The restored source list did not become available.' }
+        for ($i = 0; $i -lt 100; $i++) {
+            $item = $list.FindFirst([Windows.Automation.TreeScope]::Descendants, $checkboxCondition)
+            if ($null -ne $item) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($null -eq $item) { throw 'The restored source step definition was not listed.' }
+        $item.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+        Wait-Text $window 'TransferSummary' '1 selected*'
+        Select-Navigation $window 'Id' 'TransferContentSection'
+        if ($null -ne (Find-Control $list 'Name' 'DeployR Windows content')) { throw 'Built-in content appeared in the source selection list.' }
+        $contentCondition = [Windows.Automation.AndCondition]::new(
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Content fixture'),
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::CheckBox))
+        for ($i = 0; $i -lt 100; $i++) {
+            $content = $list.FindFirst([Windows.Automation.TreeScope]::Descendants, $contentCondition)
+            if ($null -ne $content) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($null -eq $content) { throw 'The source content item was not listed.' }
+        $content.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+        Wait-Text $window 'TransferSummary' '2 selected*'
+        Select-Navigation $window 'Id' 'TransferStepsSection'
+        Wait-Text $window 'TransferSummary' '2 selected*'
+        Select-Navigation $window 'Id' 'TransferContentSection'
+        for ($i = 0; $i -lt 100; $i++) {
+            $content = $list.FindFirst([Windows.Automation.TreeScope]::Descendants, $contentCondition)
+            if ($null -ne $content) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($null -eq $content) { throw 'The selected content item disappeared after switching sections.' }
+        $content.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+        Wait-Text $window 'TransferSummary' '1 selected*'
+        Select-Navigation $window 'Id' 'TransferStepsSection'
+        Invoke-Control $window 'Id' 'TransferReview'
+        Invoke-DialogAction $window 'Review destination conflict' 'Skip'
+        Wait-Text $window 'TransferConfirmationText' '*1 available built-in reference(s) hidden*'
+        if ((Find-Control $window 'Id' 'TransferConfirmationText').Current.Name -like '*Use destination built-in:*') {
+            throw 'An available built-in reference was displayed while hidden.'
+        }
+        $hideBuiltIns = Find-Control $window 'Id' 'HideBuiltInReferences'
+        if ($hideBuiltIns.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::On) {
+            throw 'Built-in references were not hidden by default.'
+        }
+        Toggle-Checkbox $window 'HideBuiltInReferences'
+        Wait-Text $window 'TransferConfirmationText' '*Use destination built-in: ContentItem - DeployR Windows content*'
+        Toggle-Checkbox $window 'HideBuiltInReferences'
+        Wait-Text $window 'TransferConfirmationText' '*1 available built-in reference(s) hidden*'
+        if ((Find-Control $window 'Id' 'TransferConfirmationText').Current.Name -like '*Use destination built-in:*') {
+            throw 'The available built-in reference did not hide again.'
+        }
+        Invoke-DialogAction $window 'Confirm server transfer' 'Cancel'
+        if (Test-Path (Join-Path $root 'writes.log')) { throw 'The cancelled transfer wrote to the server.' }
+        'missing' | Set-Content (Join-Path $root 'destination-missing-builtin')
+        Invoke-Control $window 'Id' 'TransferReview'
+        Invoke-DialogAction $window 'Review destination conflict' 'Skip'
+        Wait-Text $window 'TransferConfirmationText' '*Unavailable built-in: ContentItem - DeployR Windows content*Dependent items will be blocked*'
+        Invoke-DialogAction $window 'Confirm server transfer' 'Cancel'
+        Remove-Item -LiteralPath (Join-Path $root 'destination-missing-builtin')
+        'readonly' | Set-Content (Join-Path $root 'destination-readonly')
+        Invoke-Control $window 'Id' 'TransferReview'
+        Invoke-DialogAction $window 'Review read-only item' 'Skip'
+        Invoke-DialogAction $window 'Confirm server transfer' 'Cancel'
+        Remove-Item -LiteralPath (Join-Path $root 'destination-readonly')
+        if (Test-Path (Join-Path $root 'writes.log')) { throw 'Read-only conflict reviews wrote to the server.' }
+        Invoke-Control $window 'Id' 'TransferReview'
+        Invoke-DialogAction $window 'Review destination conflict' 'Overwrite'
+        Invoke-DialogAction $window 'Confirm server transfer' 'Transfer'
+        for ($i = 0; $i -lt 100 -and -not (Test-Path (Join-Path $root 'writes.log')); $i++) {
+            Start-Sleep -Milliseconds 200
+        }
+        for ($i = 0; $i -lt 100 -and -not (Find-Control $window 'Id' 'TransferReview').Current.IsEnabled; $i++) {
+            Start-Sleep -Milliseconds 200
+        }
+        if (-not (Find-Control $window 'Id' 'TransferReview').Current.IsEnabled) { throw 'The confirmed transfer did not finish.' }
+        $activity = Find-Control $window 'Name' 'Activity & operation log'
+        $activity.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+        Wait-Text $window 'ActivityBox' "*Applied: StepDefinition/$definitionId*"
+        Wait-Text $window 'ActivityBox' '*Reused: ContentItem/00000000-0000-0000-0000-000000000002*'
+        Wait-Text $window 'TransferSourceName' '*example.test:7281*Connected*'
+        if (@(Get-Content (Join-Path $root 'writes.log')).Count -ne 1 -or
+            (Get-Content (Join-Path $root 'transferred-step.json') -Raw | ConvertFrom-Json).name -ne 'Source fixture') {
+            throw 'The confirmed conflict overwrite did not reach only the mock destination.'
+        }
+        $connections = @(Get-Content (Join-Path $root 'transfer-connect.log'))
+        if ($connections -notcontains 'https://example.test:7281' -or $connections -notcontains 'https://destination.test:7281') {
+            throw 'Both independent server connections were not authenticated.'
+        }
+        Close-Window $window
+        Write-Host 'PASS: independent source/destination sessions, individual conflict review, cancellation, and confirmed mock overwrite'
+        return
+    }
     if ($OfficeStatusOnly) {
         Test-OfficeStatus $window $root
         return
@@ -987,9 +1278,6 @@ public static class CompanionWindowIcon {
         foreach ($page in @(
             @{ Id = 'ScriptsNav'; Title = 'Scripts'; Description = '*reusable scripts*' }
             @{ Id = 'TaskSequencesNav'; Title = 'Task sequences'; Description = '*task sequences*' }
-            @{ Id = 'DatabaseBackupsNav'; Title = 'Database backups'; Description = '*database backups*' }
-            @{ Id = 'DatabaseRestoresNav'; Title = 'Database restores'; Description = '*Restore database backups*' }
-            @{ Id = 'ServerTransferNav'; Title = 'Server-to-server transfer'; Description = '*between DeployR servers*' }
             @{ Id = 'TroubleshootingNav'; Title = 'Troubleshooting'; Description = '*troubleshooting and health checks*' }
         )) {
             Select-Navigation $window 'Id' $page.Id
@@ -1000,7 +1288,27 @@ public static class CompanionWindowIcon {
                 Wait-Text $window 'ScriptsSourceNote' '*not fetched by Companion yet*'
                 if ($null -eq (Find-Control $window 'Id' 'ScriptsSourceLink')) { throw 'The scripts repository link is missing.' }
             }
+            if ($null -ne (Find-Control $window 'Id' 'DatabaseRestoresNav')) { throw 'The database restore navigation was not removed.' }
+            Select-Navigation $window 'Id' 'DatabaseBackupsNav'
+            Wait-Text $window 'PageTitle' 'Database backups'
+            Wait-Text $window 'BackupAvailability' '*only when Companion is running on the selected DeployR server*'
+            if ((Find-Control $window 'Id' 'BackupCreate').Current.IsEnabled) { throw 'Remote database backup was enabled.' }
+            Select-Navigation $window 'Id' 'FullBackupNav'
+            Wait-Text $window 'FullBackupAvailability' '*only on the selected local DeployR server*'
+            if ((Find-Control $window 'Id' 'FullBackupCreate').Current.IsEnabled) { throw 'Remote full backup was enabled.' }
         }
+        Select-Navigation $window 'Id' 'ServerTransferNav'
+        Wait-Text $window 'PageTitle' 'Server-to-server transfer'
+        Wait-Text $window 'TransferSourceName' 'Not connected*'
+        Wait-Text $window 'TransferDestinationStatus' 'Choose another server*'
+        Wait-Text $window 'TransferSummary' '*select source items*'
+        foreach ($id in @('TransferSourceRefresh', 'TransferDestinationConnect', 'TransferDestinationRefresh', 'TransferReview')) {
+            if ((Find-Control $window 'Id' $id).Current.IsEnabled) { throw "Disconnected transfer action '$id' was enabled." }
+        }
+        foreach ($id in @('TransferTasksSection', 'TransferContentSection', 'TransferStepsSection', 'TransferSourceList', 'TransferDestinationList')) {
+            if ($null -eq (Find-Control $window 'Id' $id)) { throw "Transfer control '$id' is missing." }
+        }
+        Save-TaskScreenshot $window 'server-transfer'
         Select-Navigation $window 'Id' 'DriverPacksNav'
         Wait-Text $window 'PageTitle' 'WinPE driver packs'
         Wait-Text $window 'PageSubtitle' '*HP, Dell, or Panasonic*'
@@ -1226,7 +1534,7 @@ public static class CompanionWindowIcon {
             'DeployRRedditLink', 'WinAdminsDiscordLink', 'Microsoft365EndpointsLink', 'DeployRDocumentationLink')) {
         if ($null -eq (Find-Control $window 'Id' $id)) { throw "Support link '$id' is missing." }
     }
-    Wait-Text $window 'ApplicationUploadAuthText' '*Bypass local authentication applies to requests on the DeployR server*'
+    Wait-Text $window 'ApplicationUploadAuthText' '*Application uploads use the authenticated DeployR connection*'
     Select-Navigation $window 'Id' 'OfficeNav'
     Wait-Text $window 'OfficeName' 'Microsoft Office 365'
     Wait-Text $window 'OfficeServerStatus' 'Connect to DeployR*'
@@ -1317,13 +1625,18 @@ public static class CompanionWindowIcon {
     Invoke-DialogAction $window 'Create/update applications?' 'Cancel'
     Invoke-Control $window 'Id' 'ApplicationsBuild'
     Invoke-DialogAction $window 'Create/update applications?' 'Cancel'
+    $applicationRoot = Join-Path $data 'Applications'
+    New-Item -ItemType Directory -Path $applicationRoot -Force | Out-Null
+    $blockedApplicationFolder = Join-Path $applicationRoot 'firefox'
+    Set-Content -LiteralPath $blockedApplicationFolder -Value 'Prevent installer downloads during this test.'
     Invoke-Control $window 'Id' 'ApplicationBuild_firefox'
     Invoke-DialogAction $window 'Create/update applications?' 'Download and upload'
-    Invoke-DialogAction $window 'StifleR Dashboard sign-in' 'Cancel'
+    Wait-Text $window 'ApplicationState_firefox' 'Failed -*'
+    Remove-Item -LiteralPath $blockedApplicationFolder -Force
     if ((Get-Content $settingsFile -Raw | ConvertFrom-Json).applications) {
         throw 'Application selections or options were persisted.'
     }
-    if (Test-Path (Join-Path $root 'writes.log')) { throw 'Cancelled application sign-in wrote to the server.' }
+    if (Test-Path (Join-Path $root 'writes.log')) { throw 'Cancelled application confirmation wrote to the server.' }
     $originalContent | Set-Content (Join-Path $root 'server-content-item.json')
     $originalVersions | Set-Content (Join-Path $root 'server-content-versions.json')
     Select-Navigation $window 'Id' 'OfficeNav'
@@ -1643,6 +1956,16 @@ public static class CompanionWindowIcon {
 catch {
     Write-Host "FAIL: $($_.Exception.Message)"
     Write-Host $_.ScriptStackTrace
+    if ($BackupOnly -and $null -ne $window) {
+        foreach ($id in @('ConnectionText', 'BackupAvailability', 'BackupDeployRInfo', 'ActivityBox')) {
+            $control = Find-Control $window 'Id' $id
+            if ($null -ne $control) {
+                $pattern = $null
+                $text = if ($control.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) { $pattern.Current.Value } else { $control.Current.Name }
+                Write-Host "${id}: $text"
+            }
+        }
+    }
     if ($null -ne $process -and $process.HasExited) { Write-Host "Native app exit code: $($process.ExitCode)" }
     if ($null -ne $window -and $null -ne $process -and -not $process.HasExited) {
         Write-Host 'Visible application automation controls:'

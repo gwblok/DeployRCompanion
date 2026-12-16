@@ -70,10 +70,12 @@ public sealed class ApplicationCard
         AutomationProperties.SetAutomationId(automationTags, $"ApplicationAutomationTags_{definition.Id}");
         AutomationProperties.SetAutomationId(newVersion, $"ApplicationNewVersion_{definition.Id}");
         AutomationProperties.SetAutomationId(Build, $"ApplicationBuild_{definition.Id}");
+        var installationHint = new TextBlock { Text = $"Example installation command (actual filename is determined at download): {ApplicationPackage.InstallCommand(definition, definition.Id is "firefox" or "thunderbird" or "7zip" or "jiffshot" or "paintdotnet" ? "installer-filename.msi" : "installer-filename.exe")}",
+            TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        AutomationProperties.SetAutomationId(installationHint, $"ApplicationInstallHint_{definition.Id}");
         var content = new StackPanel { Spacing = 12, Padding = new Thickness(12) };
         foreach (var control in new UIElement[] { architecture, language, itemTags, versionTags, automationTags, newVersion,
-            new TextBlock { Text = $"Installation command: {ApplicationPackage.InstallCommand(definition, definition.Id is "firefox" or "thunderbird" or "7zip" or "jiffshot" or "paintdotnet" ? "installer.msi" : "installer.exe")}",
-                TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
+            installationHint,
             new TextBlock { Text = "Current item tags and version 1 tags load from DeployR (latest uploaded version if version 1 is absent). On upload, each list replaces the user tags on its item or version. Viewing or editing these lists does not change existing server versions.",
                 TextWrapping = TextWrapping.Wrap }, Build })
             content.Children.Add(control);

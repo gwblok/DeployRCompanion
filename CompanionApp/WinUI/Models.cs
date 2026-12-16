@@ -19,6 +19,7 @@ public sealed class CompanionSettings
     public string DashboardUrl { get; set; } = "";
     public string DownloadPath { get; set; } = "";
     public string OfficePath { get; set; } = "";
+    public string BackupPath { get; set; } = "";
     public string ModulePath { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
         @"2Pint Software\DeployR\Client\PSModules\DeployR.Utility");

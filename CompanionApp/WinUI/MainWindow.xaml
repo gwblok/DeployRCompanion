@@ -97,16 +97,13 @@
                 </NavigationViewItem>
                 <NavigationViewItemSeparator />
                 <NavigationViewItemHeader Content="SERVER MAINTENANCE" />
-                <NavigationViewItem Content="Database backups" Tag="database-backup" AutomationProperties.AutomationId="DatabaseBackupsNav"
-                                    ToolTipService.ToolTip="Coming soon">
+                <NavigationViewItem Content="Database backups" Tag="database-backup" AutomationProperties.AutomationId="DatabaseBackupsNav">
                     <NavigationViewItem.Icon><SymbolIcon Symbol="Save" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="Database restores" Tag="database-restore" AutomationProperties.AutomationId="DatabaseRestoresNav"
-                                    ToolTipService.ToolTip="Coming soon">
-                    <NavigationViewItem.Icon><SymbolIcon Symbol="Undo" /></NavigationViewItem.Icon>
+                <NavigationViewItem Content="Full server backup" Tag="full-backup" AutomationProperties.AutomationId="FullBackupNav">
+                    <NavigationViewItem.Icon><SymbolIcon Symbol="Save" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="Server transfer" Tag="transfer" AutomationProperties.AutomationId="ServerTransferNav"
-                                    ToolTipService.ToolTip="Coming soon">
+                <NavigationViewItem Content="Server transfer" Tag="transfer" AutomationProperties.AutomationId="ServerTransferNav">
                     <NavigationViewItem.Icon><SymbolIcon Symbol="Switch" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItemSeparator />
@@ -693,6 +690,104 @@
                                     Click="Import_Click" IsEnabled="False" AutomationProperties.AutomationId="ImportButton" />
                         </Grid>
                     </Grid>
+                    <Grid x:Name="TransferPane" Visibility="Collapsed" RowSpacing="12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="Choose a section, select source items, then review the transfer and its dependencies."
+                                       TextWrapping="Wrap" />
+                            <StackPanel Orientation="Horizontal" Spacing="16">
+                                <RadioButton x:Name="TransferTasksSection" GroupName="TransferSections" Tag="TaskSequence" Content="Task sequences"
+                                             IsChecked="True" Checked="TransferSection_Changed" AutomationProperties.AutomationId="TransferTasksSection" />
+                                <RadioButton x:Name="TransferContentSection" GroupName="TransferSections" Tag="ContentItem" Content="Content items"
+                                             Checked="TransferSection_Changed" AutomationProperties.AutomationId="TransferContentSection" />
+                                <RadioButton x:Name="TransferStepsSection" GroupName="TransferSections" Tag="StepDefinition" Content="Step definitions"
+                                             Checked="TransferSection_Changed" AutomationProperties.AutomationId="TransferStepsSection" />
+                            </StackPanel>
+                        </StackPanel>
+                        <Grid Grid.Row="1" ColumnSpacing="16">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <Border CornerRadius="12" Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                <Grid RowSpacing="10">
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="SOURCE  |  CURRENT SERVER" Style="{ThemeResource CaptionTextBlockStyle}" />
+                                        <TextBlock x:Name="TransferSourceName" Text="Not connected" TextWrapping="Wrap"
+                                                   FontWeight="SemiBold" AutomationProperties.AutomationId="TransferSourceName" />
+                                    </StackPanel>
+                                    <Grid Grid.Row="1" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                        <ComboBox x:Name="TransferSource" DisplayMemberPath="Name" PlaceholderText="Select a server"
+                                                  HorizontalAlignment="Stretch" SelectionChanged="TransferSource_Changed"
+                                                  AutomationProperties.AutomationId="TransferSource" />
+                                        <Button x:Name="TransferSourceConnect" Grid.Column="1" Content="Connect" Click="TransferSourceConnect_Click"
+                                                AutomationProperties.AutomationId="TransferSourceConnect" />
+                                        <Button x:Name="TransferSourceRefresh" Grid.Column="2" Content="Refresh" Click="TransferSourceRefresh_Click"
+                                                AutomationProperties.AutomationId="TransferSourceRefresh" />
+                                    </Grid>
+                                    <TextBox x:Name="TransferSourceSearch" Grid.Row="2" PlaceholderText="Search source items"
+                                             TextChanged="TransferSearch_Changed" AutomationProperties.AutomationId="TransferSourceSearch" />
+                                    <ListView x:Name="TransferSourceList" Grid.Row="3" SelectionMode="None"
+                                              AutomationProperties.AutomationId="TransferSourceList">
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate>
+                                                <CheckBox Content="{Binding Name}" IsChecked="{Binding Selected, Mode=OneWay}" Tag="{Binding}"
+                                                          Click="TransferItem_Click" HorizontalAlignment="Stretch" />
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
+                                </Grid>
+                            </Border>
+                            <Border Grid.Column="1" CornerRadius="12" Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                <Grid RowSpacing="10">
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="DESTINATION  |  SERVER OR LOCAL FOLDER" Style="{ThemeResource CaptionTextBlockStyle}" />
+                                        <TextBlock x:Name="TransferDestinationStatus" Text="Choose another server." TextWrapping="Wrap"
+                                                   FontWeight="SemiBold" AutomationProperties.AutomationId="TransferDestinationStatus" />
+                                        <CheckBox x:Name="TransferToFolder" Content="Export to a local folder instead"
+                                                  Checked="TransferMode_Changed" Unchecked="TransferMode_Changed"
+                                                  AutomationProperties.AutomationId="TransferToFolder" />
+                                    </StackPanel>
+                                    <Grid x:Name="TransferServerTarget" Grid.Row="1" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                        <ComboBox x:Name="TransferDestination" DisplayMemberPath="Name" PlaceholderText="Select a server"
+                                                  HorizontalAlignment="Stretch" SelectionChanged="TransferDestination_Changed"
+                                                  AutomationProperties.AutomationId="TransferDestination" />
+                                        <Button x:Name="TransferDestinationConnect" Grid.Column="1" Content="Connect" Click="TransferDestinationConnect_Click"
+                                                AutomationProperties.AutomationId="TransferDestinationConnect" />
+                                        <Button x:Name="TransferDestinationRefresh" Grid.Column="2" Content="Refresh" Click="TransferDestinationRefresh_Click"
+                                                AutomationProperties.AutomationId="TransferDestinationRefresh" />
+                                    </Grid>
+                                    <Grid x:Name="TransferFolderTarget" Grid.Row="1" ColumnSpacing="8" Visibility="Collapsed">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                        <TextBox x:Name="TransferFolderPath" PlaceholderText="Choose an export folder on this computer"
+                                                 TextChanged="TransferFolderPath_Changed" AutomationProperties.AutomationId="TransferFolderPath" />
+                                        <Button Grid.Column="1" Content="Browse..." Click="TransferFolderBrowse_Click"
+                                                AutomationProperties.AutomationId="TransferFolderBrowse" />
+                                    </Grid>
+                                    <TextBox x:Name="TransferDestinationSearch" Grid.Row="2" PlaceholderText="Search destination items"
+                                             TextChanged="TransferSearch_Changed" AutomationProperties.AutomationId="TransferDestinationSearch" />
+                                    <ListView x:Name="TransferDestinationList" Grid.Row="3" SelectionMode="None"
+                                              AutomationProperties.AutomationId="TransferDestinationList">
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate><TextBlock Text="{Binding Name}" TextWrapping="Wrap" Margin="6,8" /></DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                        <Grid Grid.Row="2" ColumnSpacing="12">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <TextBlock x:Name="TransferSummary" Text="Connect both servers and select source items." TextWrapping="Wrap"
+                                       VerticalAlignment="Center" AutomationProperties.AutomationId="TransferSummary" />
+                            <Button x:Name="TransferReview" Grid.Column="1" Content="Review transfer..." Click="TransferReview_Click"
+                                    Style="{ThemeResource AccentButtonStyle}" AutomationProperties.AutomationId="TransferReview" />
+                        </Grid>
+                    </Grid>
                     <Grid x:Name="ServerPane" Visibility="Collapsed" RowSpacing="14">
                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                         <Grid ColumnSpacing="12">
@@ -1029,6 +1124,53 @@
                                     Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="OfficeBuildButton" />
                         </StackPanel>
                     </ScrollViewer>
+                    <ScrollViewer x:Name="FullBackupPane" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
+                                  AutomationProperties.AutomationId="FullBackupPane">
+                        <StackPanel Spacing="16" MaxWidth="900" HorizontalAlignment="Stretch">
+                            <TextBlock x:Name="FullBackupAvailability" TextWrapping="Wrap" AutomationProperties.AutomationId="FullBackupAvailability" />
+                            <TextBlock x:Name="FullBackupDatabase" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                       AutomationProperties.AutomationId="FullBackupDatabase" />
+                            <TextBlock x:Name="FullBackupSource" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                       AutomationProperties.AutomationId="FullBackupSource" />
+                            <TextBlock x:Name="FullBackupDestination" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                       AutomationProperties.AutomationId="FullBackupDestination" />
+                            <TextBlock Text="DeployRService stops for the backup and is restarted afterwards. Active deployments will be interrupted. Run as administrator and connect to this local server."
+                                       TextWrapping="Wrap" FontWeight="SemiBold" />
+                            <TextBlock Text="Robocopy updates one latest copy and retains files deleted from the source; it does not keep earlier versions. Built-in content is excluded. Configuration outside the content root, registry settings, and other product databases are not included. Test a restore separately."
+                                       TextWrapping="Wrap" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button x:Name="FullBackupRefresh" Content="Refresh detection" Click="BackupRefresh_Click" AutomationProperties.AutomationId="FullBackupRefresh" />
+                                <Button x:Name="FullBackupCreate" Content="Create or update backup" Click="FullBackupCreate_Click"
+                                        Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="FullBackupCreate" IsEnabled="False" />
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                    <ScrollViewer x:Name="BackupPane" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
+                                  AutomationProperties.AutomationId="BackupPane">
+                        <StackPanel Spacing="16" MaxWidth="900" HorizontalAlignment="Stretch">
+                            <TextBlock x:Name="BackupAvailability" TextWrapping="Wrap" AutomationProperties.AutomationId="BackupAvailability" />
+                            <TextBlock x:Name="BackupDeployRInfo" Text="Refresh to detect the DeployR database." TextWrapping="Wrap"
+                                       IsTextSelectionEnabled="True" AutomationProperties.AutomationId="BackupDeployRInfo" />
+                            <TextBlock x:Name="BackupLocationInfo" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                       AutomationProperties.AutomationId="BackupLocationInfo" />
+                            <CheckBox x:Name="BackupStifleR" Content="Include StifleR Server databases (service will stop and restart)"
+                                      AutomationProperties.AutomationId="BackupStifleR" IsEnabled="False" />
+                            <TextBlock x:Name="BackupStifleRInfo" TextWrapping="Wrap" />
+                            <CheckBox x:Name="BackupIpxe" Content="Include iPXE Anywhere Web Service SQL database"
+                                      AutomationProperties.AutomationId="BackupIpxe" IsEnabled="False" />
+                            <TextBlock x:Name="BackupIpxeInfo" TextWrapping="Wrap" />
+                            <ComboBox x:Name="BackupIpxeDatabase" Header="iPXE SQL database" MinWidth="280"
+                                      PlaceholderText="Select a database" AutomationProperties.AutomationId="BackupIpxeDatabase" IsEnabled="False" />
+                            <TextBlock Text="DeployR is always included. SQL backups require the SqlServer PowerShell module and permissions for the SQL Server service account. Only local SQL instances are supported. StifleR SQL History, configuration, and DeployR content files are not included."
+                                       TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button x:Name="BackupRefresh" Content="Refresh detection" Click="BackupRefresh_Click" AutomationProperties.AutomationId="BackupRefresh" />
+                                <Button x:Name="BackupCreate" Content="Create backup" Click="BackupCreate_Click" Style="{StaticResource AccentButtonStyle}"
+                                        AutomationProperties.AutomationId="BackupCreate" IsEnabled="False" />
+                                <Button x:Name="BackupOpen" Content="Open latest backup" Click="BackupOpen_Click" AutomationProperties.AutomationId="BackupOpen" IsEnabled="False" />
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
                     <ScrollViewer x:Name="SettingsPane" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
                                   AutomationProperties.AutomationId="SettingsScroll">
                         <StackPanel x:Name="SettingsFields" Spacing="20" MaxWidth="760" HorizontalAlignment="Stretch">
@@ -1055,6 +1197,14 @@
                                        TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             <TextBlock x:Name="StorageFallbackText" TextWrapping="Wrap" IsTextSelectionEnabled="True"
                                        AutomationProperties.AutomationId="StorageFallbackText" />
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <TextBox x:Name="BackupPathBox" Header="Database backup folder on this computer"
+                                         AutomationProperties.AutomationId="BackupPathBox" />
+                                <Button Grid.Column="1" Content="Browse..." VerticalAlignment="Bottom" Click="BrowseBackupPath_Click" />
+                            </Grid>
+                            <TextBlock Text="Defaults to DeployRCompanion\Backups in ProgramData. Save settings to keep a different location. SQL Server must be able to write to it."
+                                       TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             <TextBox x:Name="ModuleBox" Header="DeployR.Utility module path" TextChanged="ConnectionSetting_Changed"
                                      AutomationProperties.AutomationId="ModuleBox" />
                             <ComboBox x:Name="ThemeBox" Header="Appearance" SelectedIndex="0" SelectionChanged="Theme_Changed"
@@ -1129,7 +1279,7 @@
                                 <StackPanel Spacing="8">
                                     <TextBlock Text="Application upload authentication" FontWeight="SemiBold" />
                                     <TextBlock x:Name="ApplicationUploadAuthText"
-                                               Text="Bypass local authentication applies to requests on the DeployR server, not remote systems. Remote application uploads use the StifleR Dashboard API and prompt for Dashboard credentials; a 403 means the upload request was not authorized."
+                                               Text="Application uploads use the authenticated DeployR connection, locally or remotely. Remote administration must allow the client address, and the connection must have permission to create and update content. A successful connection does not verify upload permission. Office uploads still use Dashboard credentials."
                                                TextWrapping="Wrap" />
                                     <HyperlinkButton Content="Official 2Pint DeployR product documentation"
                                                      NavigateUri="https://documentation.2pintsoftware.com/deployr"
@@ -1195,7 +1345,7 @@
                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                                 <StackPanel Spacing="8">
                                     <TextBlock Text="Your DeployR and StifleR servers" FontWeight="SemiBold" />
-                                    <TextBlock Text="The DeployR server URL is used for connection checks, client downloads, inventory, and content operations. Office uploads and remote application uploads use the StifleR Dashboard URL. Application uploads on the DeployR server use the DeployR API. Allow the configured hostnames and ports in Settings."
+                                    <TextBlock Text="The DeployR server URL is used for connection checks, client downloads, inventory, and content operations, including application uploads. Office uploads use the StifleR Dashboard URL. Allow the configured hostnames and ports in Settings."
                                                TextWrapping="Wrap" />
                                 </StackPanel>
                             </Border>

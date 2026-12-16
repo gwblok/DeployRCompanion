@@ -163,17 +163,27 @@ public static class ApplicationPackage
     public static async Task<PreparedApplication> PrepareAsync(ApplicationDefinition app, ApplicationRelease release,
         string root, IProgress<string> progress, CancellationToken token, string powerShellPath = "pwsh.exe")
     {
+        using var http = CreateClient();
+        return await PrepareAsync(app, release, root, progress, token, powerShellPath, http);
+    }
+
+    internal static async Task<PreparedApplication> PrepareAsync(ApplicationDefinition app, ApplicationRelease release,
+        string root, IProgress<string> progress, CancellationToken token, string powerShellPath, HttpClient http)
+    {
         if (!Path.IsPathFullyQualified(root)) throw new InvalidDataException("Application working folder must be an absolute path.");
         var folder = Path.Combine(root, app.Id, $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
         Directory.CreateDirectory(folder);
         var extension = app.Id == "paintdotnet" ? ".zip" : app.Id is "firefox" or "thunderbird" or "7zip" or "jiffshot" ? ".msi" : ".exe";
-        var file = Path.Combine(folder, "installer" + extension);
         progress.Report($"Downloading {app.Name} {release.Version} to {folder}.");
-        using var http = CreateClient();
+        string file;
         using (var response = await GetAsync(http, app, release.Url, token))
-        await using (var source = await response.Content.ReadAsStreamAsync(token))
-        await using (var target = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            var downloadName = GetDownloadFileName(response, release.Url, extension);
+            file = Path.Combine(folder, downloadName);
+            await using var source = await response.Content.ReadAsStreamAsync(token);
+            await using var target = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None);
             await source.CopyToAsync(target, token);
+        }
         if (release.Sha256 is not null)
         {
             await using var stream = File.OpenRead(file);
@@ -186,9 +196,8 @@ public static class ApplicationPackage
             var installers = Directory.GetFiles(folder, "*.msi", SearchOption.AllDirectories);
             if (installers.Length != 1 || Path.GetDirectoryName(installers[0]) != folder)
                 throw new InvalidDataException("Paint.NET archive did not contain exactly one top-level MSI installer.");
-            File.Move(installers[0], Path.Combine(folder, "installer.msi"));
             File.Delete(file);
-            file = Path.Combine(folder, "installer.msi");
+            file = installers[0];
         }
         ValidateInstaller(file);
         if (release.Sha256 is null)
@@ -205,6 +214,26 @@ public static class ApplicationPackage
         var name = Path.GetFileName(file);
         var command = InstallCommand(app, name);
         return new PreparedApplication(folder, name, command);
+    }
+
+    private static string GetDownloadFileName(HttpResponseMessage response, Uri releaseUrl, string extension)
+    {
+        var disposition = response.Content.Headers.ContentDisposition;
+        var name = disposition?.FileNameStar ?? disposition?.FileName?.Trim('"');
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            var urls = new[] { releaseUrl, response.RequestMessage?.RequestUri };
+            name = urls.Where(url => url is not null)
+                .Select(url => Uri.UnescapeDataString(url!.Segments.LastOrDefault() ?? ""))
+                .FirstOrDefault(candidate => candidate.EndsWith(extension, StringComparison.OrdinalIgnoreCase));
+        }
+        if (string.IsNullOrWhiteSpace(name) || name is "." or ".." ||
+            name.EndsWith(' ') || name.EndsWith('.') ||
+            name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+            Regex.IsMatch(name, @"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(\.|$)", RegexOptions.IgnoreCase) ||
+            !name.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"The download did not provide a safe {extension} filename.");
+        return name;
     }
 
     public static string InstallCommand(ApplicationDefinition app, string file) =>
