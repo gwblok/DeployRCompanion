@@ -12,6 +12,8 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-16 - Test confirmed content deletion, stale versions, and rejected deletion.
+    2026-12-16 - Verify boot-image generation status uses DeployR's lastGeneratedStatus field.
     2026-12-10 - Initial worker integration tests.
     2026-12-10 - Test connection verification and version-named client setup.
     2026-12-11 - Verify authenticated state survives between worker requests.
@@ -128,6 +130,10 @@ function Get-DeployRMetadata {
         return (Get-Content -LiteralPath "$env:COMPANION_TEST_LOG.boot" -Raw | ConvertFrom-Json)
     }
     if ($Type -eq 'ContentItem') {
+        if (Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.deleted") {
+            if ($Id) { throw [Net.Http.HttpRequestException]::new('Fixture content not found.', $null, [Net.HttpStatusCode]::NotFound) }
+            return
+        }
         if (Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.scan-error") { throw 'Fixture inventory read failed.' }
         if ($Id -and $Id -ne 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab') { throw 'Incorrect content lookup.' }
         if (Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.existing") {
@@ -146,6 +152,14 @@ function Get-DeployRMetadata {
     if (Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.steps") {
         return (Get-Content -LiteralPath "$env:COMPANION_TEST_LOG.steps" -Raw | ConvertFrom-Json)
     }
+}
+function Remove-DeployRMetadata {
+    [CmdletBinding()] param([string]$Type, [object]$Object)
+    if (-not $script:authenticated -or $Type -ne 'ContentItem' -or
+        $Object.id -ne 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab') { throw 'Unexpected content deletion.' }
+    Add-Content $env:COMPANION_TEST_LOG "delete:$($Object.id)"
+    if (Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.delete-denied") { throw 'Fixture deletion forbidden.' }
+    'deleted' | Set-Content -LiteralPath "$env:COMPANION_TEST_LOG.deleted"
 }
 function Import-DeployRContentItem {
     [CmdletBinding()] param([string]$SourceFile, [switch]$Force)
@@ -248,7 +262,7 @@ function Invoke-DeployRRestMethod {
     function Assert-NoFixtureWrites {
         param([int]$Since)
         if (@(Get-Content $env:COMPANION_TEST_LOG | Select-Object -Skip $Since |
-            Where-Object { $_ -in @('content', 'step', 'content-update', 'step-update', 'upload') -or $_ -like 'edit:*' }).Count -gt 0) {
+            Where-Object { $_ -in @('content', 'step', 'content-update', 'step-update', 'upload') -or $_ -like 'edit:*' -or $_ -like 'delete:*' }).Count -gt 0) {
             throw 'The worker wrote to the server before all approvals and checks were complete.'
         }
     }
@@ -263,8 +277,8 @@ function Invoke-DeployRRestMethod {
     @(
         @{
             id = '00000003-0000-0000-0000-000000000001'; name = 'Windows PE x64'
-            architecture = 'X64'; platform = 'Windows'; status = 'Generated'
-            relativePath = 'Content/Boot/winpe_amd64.wim'; lastGenerationStatus = 'Generated'
+            architecture = 'X64'; platform = 'Windows'; status = 'Pending'
+            relativePath = 'Content/Boot/winpe_amd64.wim'; lastGeneratedStatus = 'Generating...'
             driversContentItem = "${contentId}:1"
             extraFilesContentItem = '11111111-2222-3333-4444-555555555555:2'
         }
@@ -369,6 +383,10 @@ function Invoke-DeployRRestMethod {
     $inventoryRequest.section = 'boot'
     $inventory = Invoke-FixtureOperation -Name 'inventory-boot' -Action Inventory -Request $inventoryRequest -Session $inventorySession
     if ($inventory.items.Count -ne 1 -or $inventory.items[0].references.Count -ne 5) { throw 'Boot inventory did not return one Windows x64 image and its five reference slots.' }
+    if ($inventory.items[0].details -notlike '*Status: Pending*' -or
+        $inventory.items[0].details -notlike '*Last generation status: Generating...*') {
+        throw 'Boot inventory did not report both the image state and the current generation status.'
+    }
     $driverReference = $inventory.items[0].references | Where-Object label -eq 'Drivers'
     $certificateReference = $inventory.items[0].references | Where-Object label -eq 'Certificate'
     $extraReference = $inventory.items[0].references | Where-Object label -eq 'Extra files'
@@ -393,6 +411,33 @@ function Invoke-DeployRRestMethod {
     if (-not $failedRead) { throw 'A failed inventory read was reported as success.' }
     Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.scan-error"
     Assert-NoFixtureWrites -Since $beforeInventory
+    $deleteRequest = @{
+        server = $request.server; modulePath = $module; contentId = $contentId; name = 'Shared'
+        versions = @(@{ versionNo = 1; status = 'Active' }, @{ versionNo = 2; status = 'Draft' }); confirmed = $false
+    }
+    foreach ($case in @('unconfirmed', 'stale')) {
+        if ($case -eq 'stale') { $deleteRequest.confirmed = $true; $deleteRequest.versions[1].status = 'Active' }
+        $failed = $false
+        try { $null = Invoke-FixtureOperation -Name "delete-$case" -Action DeleteContent -Request $deleteRequest -Session $inventorySession }
+        catch {
+            if ($_.Exception.Message -notlike '*Confirm the content-item deletion*' -and
+                $_.Exception.Message -notlike '*versions changed*') { throw }
+            $failed = $true
+        }
+        if (-not $failed) { throw "Deletion should reject $case requests." }
+    }
+    Assert-NoFixtureWrites -Since $beforeInventory
+    $deleteRequest.versions[1].status = 'Draft'
+    'denied' | Set-Content "$env:COMPANION_TEST_LOG.delete-denied"
+    $failed = $false
+    try { $null = Invoke-FixtureOperation -Name 'delete-denied' -Action DeleteContent -Request $deleteRequest -Session $inventorySession }
+    catch { if ($_.Exception.Message -notlike '*Fixture deletion forbidden*') { throw }; $failed = $true }
+    if (-not $failed -or (Test-Path "$env:COMPANION_TEST_LOG.deleted")) { throw 'Denied deletion was not reported.' }
+    Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.delete-denied"
+    $deleted = Invoke-FixtureOperation -Name 'delete-confirmed' -Action DeleteContent -Request $deleteRequest -Session $inventorySession
+    if ($deleted.id -ne $contentId -or -not (Test-Path "$env:COMPANION_TEST_LOG.deleted")) { throw 'Confirmed content deletion was not verified.' }
+    Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.deleted"
+    Write-Host 'PASS: content deletion requires confirmation, detects stale versions, and reports server failures'
     Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.existing", "$env:COMPANION_TEST_LOG.boot"
     Write-Host 'PASS: read-only custom steps/content/boot inventory, named versioned references, empty images, and session reuse'
 

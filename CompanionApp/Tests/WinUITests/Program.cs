@@ -180,6 +180,18 @@ try
     Check(ContentStorage.Resolve(Path.Combine(root, "missing-repo"), true, "Applications", fallback, storageLog.Add) == fallback &&
         ContentStorage.Resolve("", true, "Applications", fallback, storageLog.Add) == fallback,
         "An absent or unconfigured SourceRepo did not use ProgramData fallback.");
+    var scratchParent = Path.Combine(root, "data", "Temp");
+    var scratch = Path.Combine(scratchParent, $"WinPE-{Guid.NewGuid():N}");
+    var otherScratch = Path.Combine(scratchParent, $"WinPE-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(Path.Combine(scratch, "DriverPacks"));
+    Directory.CreateDirectory(otherScratch);
+    File.WriteAllText(Path.Combine(scratch, "DriverPacks", "driver.inf"), "fixture");
+    ContentStorage.DeleteWinPEScratch(Path.Combine(root, "data"), scratch);
+    Check(!Directory.Exists(scratch) && Directory.Exists(otherScratch), "Scratch cleanup deleted the wrong operation or failed to clean its own.");
+    var refusedScratch = false;
+    try { ContentStorage.DeleteWinPEScratch(Path.Combine(root, "data"), scratchParent); }
+    catch (InvalidDataException) { refusedScratch = true; }
+    Check(refusedScratch && Directory.Exists(otherScratch), "Scratch cleanup accepted a broad or unowned directory.");
     Console.WriteLine("PASS: server-local writable SourceRepo routing, probe cleanup, remote isolation, and explicit unavailable-folder fallback");
     var stifleRSource = Path.Combine(root, "cached-stifler.msi");
     File.WriteAllText(stifleRSource, "fixture StifleR client");

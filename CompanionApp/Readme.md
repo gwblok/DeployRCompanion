@@ -180,15 +180,19 @@ inventory before retrying.
 
 ### WinPE driver packs
 
-On the selected DeployR server, run Companion as administrator and connect to
-DeployR. The **WinPE driver packs** page prepares x64 HP, Dell, or Panasonic
-drivers from the respective official source. It creates folder-type DriverPack
-content; it does not modify or rebuild boot images.
+Run Companion as administrator and connect to the selected local or remote
+DeployR server. The **WinPE driver packs** page prepares x64 HP, Dell, or
+Panasonic drivers from the respective official source. It creates folder-type
+DriverPack content; it does not modify or rebuild boot images. Remote publishing
+requires the connected identity to have content write permission.
 
 1. Select the manufacturer and choose **Download and prepare drivers**. Companion
    discovers and extracts the current vendor package. HP packages use an
    HP-signed extraction executable; driver installation is not run. Preparation
-   does not change DeployR content.
+   does not change DeployR content. HP extraction exit code 1168 is accepted
+   after checking that the extracted tree contains an INF and no links; this
+   check does not independently verify every file. Other extraction errors
+   remain failures.
 2. Review the package version, source, and prepared folder, then choose
    **Review and publish**. The item is named `Driver Pack - {make} - WinPE`,
    with manufacturer `{make}` and model `WinPE`.
@@ -196,10 +200,14 @@ content; it does not modify or rebuild boot images.
    displayed latest version. Confirm the final summary. The uploaded version is
    set to **Active**, so it can be used immediately.
 
-Files are staged in `SourceRepo\Temp` and retained under
-`SourceRepo\DriverPacks\X64\WinPE\<make>`. If SourceRepo is unavailable,
-Companion reports its ProgramData fallback. Review activity logs for failures;
-failed preparation files are retained in the temporary folder shown in the log.
+When running on the selected server, files are staged in `SourceRepo\Temp` and
+retained under `SourceRepo\DriverPacks\X64\WinPE\<make>`. If SourceRepo is
+unavailable, Companion reports its ProgramData fallback. For a remote server,
+downloads, extracted drivers, and the WIM are staged locally under a unique
+`%ProgramData%\DeployRCompanion\Temp\WinPE-*` folder, not the server's SourceRepo.
+The folder is removed after a successful publish or when its prepared package is
+discarded; cleanup failures are reported. Interrupted operations may leave scratch
+files behind. Local preparation failures retain temporary files for inspection.
 An interrupted upload can leave incomplete metadata or content and completed
 server changes are not rolled back. Existing boot-image references to an
 overwritten version will use its replacement content.
@@ -715,6 +723,12 @@ It provides searchable lists of custom step definitions (excluding
 read-only built-in definitions), content items, and Windows x64 boot images.
 Selecting a content item loads its full metadata, including content-item tags
 and tags for each version. Untagged items and versions display **None**.
+Choose **Delete content item** to review the connected server, item, and versions
+before requesting permanent deletion. Companion does not check task sequences, boot
+images, or other references; check them first. DeployR decides whether deletion is allowed; Companion does not
+delete versions individually if the item deletion fails. Refresh and review again
+if the listed versions change before confirmation. Deletion requires server
+permissions and cannot be undone.
 Select a boot image to see its status, relative path, and certificate, drivers,
 StifleR client, Windows recovery environment, and extra-files content references,
 including assigned versions. Unassigned references show **Not set**; unresolved
@@ -724,6 +738,25 @@ Each page loads live data when opened;
 use **Refresh server** to reload changes made elsewhere. Disconnecting or changing
 connection settings clears these views and disables their navigation entries.
 Boot-image assignments remain read-only; these pages never regenerate images.
+The x64 boot-image details include a selectable PowerShell 7 command to connect
+to the selected server and manually queue a full regeneration of the selected
+image. It prompts for the passcode; omit `-Passcode` to use interactive sign-in.
+Running the command changes the server, and the image status should be monitored
+until generation completes.
+
+### PowerShell learning panel
+
+Choose **PowerShell** in the top bar to open the right-hand learning panel.
+Changing sections loads standalone examples for that area; actions also append
+relevant PowerShell equivalents as they run. Choose **Copy** to copy the displayed
+examples and recent action history. The panel is a read-only guide, not a terminal:
+copying or viewing commands does not execute them. Review placeholders, permissions,
+target servers, and destructive-operation warnings before running anything.
+
+Passcodes, tokens, and Dashboard credentials are never included. Some workflows
+combine PowerShell with local C# packaging or Dashboard-authenticated APIs; the panel
+labels these limits rather than claiming its example is the exact code Companion ran.
+Sections that are not implemented show that status instead of inventing an operation.
 
 ### Activate versions and bulk-edit content metadata
 

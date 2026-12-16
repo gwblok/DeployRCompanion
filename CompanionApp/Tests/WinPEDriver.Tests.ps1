@@ -13,6 +13,8 @@
     Author: Copilot
     Created: 2026-12-15
     Change History:
+    2026-12-16 - Cover HP extraction exit codes and driver-tree validation.
+    2026-12-16 - Exercise elevated remote worker preparation gating and publishing with local scratch files.
     2026-12-15 - Cover WinPE vendor discovery parsers and guarded publish decisions.
 #>
 
@@ -90,6 +92,7 @@ function global:Get-AuthenticodeSignature {
 function global:Get-DeployRMetadata {
     param([string]$Type, [string]$Id, [int]$Version, [string]$ErrorAction)
     $state = $global:WinPEDriverTestState
+    if ($Type -eq 'StepDefinition') { return }
     if ($Type -eq 'ContentItem') {
         if ($Id) {
             if ($null -eq $state.item -or [string]$state.item.id -ne $Id) { return }
@@ -292,6 +295,41 @@ try {
     $null = New-Item -ItemType Junction -Path $junction -Target $junctionTarget
     Assert-Throws { New-WinPEDriverPublishTemporaryDirectory -Folder (Join-Path $junction 'pack') } 'symbolic link, or junction'
 
+    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        $worker = Join-Path $scriptRoot 'CompanionWorker.ps1'
+        $workerRun = Join-Path $fixtureRoot 'remote-worker'
+        $null = New-Item -ItemType Directory -Path $workerRun
+        $remoteServer = 'https://remote.example.test:7281'
+        @{ server = $remoteServer; make = 'HP'; storageRoot = (Join-Path $fixtureRoot 'wrong-root') } |
+            ConvertTo-Json | Set-Content (Join-Path $workerRun 'request.json')
+        Assert-Throws { & $worker -Action WinPEDriverPrepare -WorkDirectory $workerRun -Session @{} } 'resolved local DriverPacks directory'
+        $mockModule = Join-Path $fixtureRoot 'MockDeployR.psm1'
+        '# Fixture session is already connected.' | Set-Content -LiteralPath $mockModule
+        $remoteSession = @{ server = $remoteServer; modulePath = $mockModule }
+        $remoteRoot = Join-Path $fixtureRoot "ProgramData\DeployRCompanion\Temp\WinPE-$([guid]::NewGuid().ToString('N'))"
+        $remoteFolder = Join-Path $remoteRoot "DriverPacks\X64\WinPE\HP\WinPE-fixture-$script:fingerprint"
+        $null = New-Item -ItemType Directory -Path $remoteFolder -Force
+        Copy-Item -LiteralPath (Join-Path $driverFolder 'net.inf'), (Join-Path $driverFolder 'net.sys') -Destination $remoteFolder
+        Set-TestState -Item $null
+        $remoteRequest = @{ server = $remoteServer; modulePath = $mockModule; make = 'HP'; folder = $remoteFolder
+            fingerprint = $script:fingerprint; version = '3.40'; sourceUrl = 'https://ftp.ext.hp.com/pub/softpaq/sp173001-173500/sp173204.exe'
+            existingId = ''; expectedVersion = 0; createNewVersion = $true }
+        $remoteRequest | ConvertTo-Json | Set-Content (Join-Path $workerRun 'request.json')
+        & $worker -Action WinPEDriverCheck -WorkDirectory $workerRun -Session $remoteSession -ConnectionPasscode 'fixture'
+        $remoteCheck = Get-Content (Join-Path $workerRun 'result.json') -Raw | ConvertFrom-Json
+        $remoteRequest.expectedStateToken = $remoteCheck.stateToken
+        $remoteRequest | ConvertTo-Json | Set-Content (Join-Path $workerRun 'request.json')
+        & $worker -Action WinPEDriverPublish -WorkDirectory $workerRun -Session $remoteSession -ConnectionPasscode 'fixture'
+        $remoteResult = Get-Content (Join-Path $workerRun 'result.json') -Raw | ConvertFrom-Json
+        Assert-Test ($remoteResult.status -eq 'Active' -and $remoteResult.version -eq 1 -and
+            $global:WinPEDriverTestState.writes -contains 'upload' -and
+            @(Get-ChildItem -LiteralPath (Join-Path $remoteRoot 'Temp') -Force).Count -eq 0) `
+            'Remote worker did not publish the locally staged WIM or clean its temporary capture.'
+        Write-Host 'PASS: remote worker uses local scratch and the authenticated DeployR publishing flow'
+    }
+    else { Write-Host 'SKIP: remote worker publishing requires an elevated test session' }
+
     Set-TestState -Item $null
     $check = Get-WinPEDriverPublishCheck -Make HP
     Assert-Test (-not $check.id -and $check.latestVersion -eq 0 -and $check.stateToken.Length -eq 64) 'Missing item state check did not return a stable state token.'
@@ -355,6 +393,34 @@ try {
     $global:WinPEDriverTestState.items = @($wrongType, $duplicate)
     Assert-Throws { Get-WinPEDriverPublishCheck -Make HP } 'Duplicate DeployR content items'
     Write-Host 'PASS: reject wrong item type and duplicate named items'
+
+    function Get-WinPEDriverVendorSource {
+        param([string]$Make, [string]$TemporaryDirectory)
+        return @{ make = $Make; version = 'V6.00'; sourceUrl = 'https://pc-dl.panasonic.co.jp/fixture.zip'
+            fileName = 'fixture.zip'; format = 'ZIP' }
+    }
+    function Invoke-WinPEDriverHttpGet {
+        param([string]$Uri, [string]$Make, [string]$DestinationPath)
+        Copy-Item -LiteralPath $safeZip -Destination $DestinationPath
+        return $Uri
+    }
+    function Write-Activity { param([string]$Message) }
+    $scratchRoot = Join-Path $fixtureRoot "ProgramData\DeployRCompanion\Temp\WinPE-$([guid]::NewGuid().ToString('N'))"
+    $storageRoot = Join-Path $scratchRoot 'DriverPacks'
+    $prepared = Save-WinPEDriverPack -Make Panasonic -StorageRoot $storageRoot
+    Assert-Test ($prepared.folder.StartsWith($storageRoot + '\', [StringComparison]::OrdinalIgnoreCase) -and
+        (Test-Path -LiteralPath (Join-Path $prepared.folder 'drivers\net.inf')) -and
+        @(Get-ChildItem -LiteralPath (Join-Path $scratchRoot 'Temp') -Force).Count -eq 0) `
+        'WinPE preparation did not keep its package and clean its staging files within the local scratch root.'
+    Write-Host 'PASS: remote preparation stages and extracts entirely inside its local scratch folder'
+
+    Complete-WinPEDriverHpExtraction -ExitCode 0 -DestinationPath $driverFolder
+    Complete-WinPEDriverHpExtraction -ExitCode 1168 -DestinationPath $driverFolder
+    Assert-Throws { Complete-WinPEDriverHpExtraction -ExitCode 5 -DestinationPath $driverFolder } 'exit code 5'
+    $emptyHpFolder = Join-Path $fixtureRoot 'empty-hp'
+    $null = New-Item -ItemType Directory -Path $emptyHpFolder
+    Assert-Throws { Complete-WinPEDriverHpExtraction -ExitCode 1168 -DestinationPath $emptyHpFolder } 'at least one INF'
+    Write-Host 'PASS: HP accepts 0 and 1168 only with a valid driver tree'
 }
 finally {
     foreach ($name in @('New-WindowsImage', 'Get-AuthenticodeSignature', 'Get-DeployRMetadata', 'New-DeployRContentItem', 'New-DeployRContentItemVersion', 'Invoke-DeployRRestMethod', 'Set-DeployRMetadata')) {

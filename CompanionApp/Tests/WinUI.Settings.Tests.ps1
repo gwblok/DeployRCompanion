@@ -30,12 +30,26 @@
     Verify visible automation-required version tags, selector changes, and server-tag refresh behavior.
 .PARAMETER OfficeStatusOnly
     Verify noticeable Office comparison banners and official release notes without publishing content.
+.PARAMETER WinPEOnly
+    Verify remote WinPE preparation controls and scratch-path guidance without downloading drivers.
+.PARAMETER BootCommandOnly
+    Verify the selected boot image's copyable regeneration command without changing server data.
+.PARAMETER ContentDeleteOnly
+    Verify content deletion confirmation and cancellation against a mock server.
+.PARAMETER PowerShellGuideOnly
+    Verify page examples, action history, copy, and credential redaction in the PowerShell drawer.
 .EXAMPLE
     pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1
 .NOTES
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-16 - Parse displayed PowerShell guide examples for syntax errors.
+    2026-12-16 - Verify the section-aware PowerShell learning panel and secret redaction.
+    2026-12-16 - Verify content-item deletion confirmation and cancellation.
+    2026-12-16 - Verify pending boot images show their actual generation status.
+    2026-12-16 - Verify the remote boot-image regeneration command and selection behavior.
+    2026-12-16 - Verify remote WinPE preparation gating and local scratch-path guidance.
     2026-12-15 - Verify application command previews identify filenames as examples.
     2026-12-15 - Verify remote application confirmation proceeds without Dashboard sign-in.
     2026-12-15 - Verify full backup discovery and local-folder exports without touching product services.
@@ -102,6 +116,10 @@ param(
     [switch]$TransferOnly,
     [switch]$ApplicationTagsOnly,
     [switch]$OfficeStatusOnly,
+    [switch]$WinPEOnly,
+    [switch]$BootCommandOnly,
+    [switch]$ContentDeleteOnly,
+    [switch]$PowerShellGuideOnly,
     [string]$ScreenshotDirectory
 )
 
@@ -189,6 +207,45 @@ function Wait-Text {
         Start-Sleep -Milliseconds 200
     }
     throw "Control '$Id' did not match '$Pattern'. Last text: $text"
+}
+
+function Assert-PowerShellGuideParses {
+    param($Window)
+    $control = Find-Control $Window 'Id' 'PowerShellGuideText'
+    $value = $null
+    if ($null -eq $control -or -not $control.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$value)) {
+        throw 'Could not read the PowerShell guide text for syntax validation.'
+    }
+    $tokens = $null
+    $errors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseInput($value.Current.Value, [ref]$tokens, [ref]$errors)
+    if ($errors.Count -gt 0) {
+        throw "PowerShell guide has a syntax error: $($errors[0].Message)"
+    }
+}
+
+function Assert-PowerShellCatalogActionsParse {
+    $assemblyPath = [IO.Path]::ChangeExtension($ExePath, '.dll')
+    $assembly = [Reflection.Assembly]::LoadFrom($assemblyPath)
+    $catalog = $assembly.GetType('DeployRCompanion.PowerShellGuideCatalog', $true)
+    $method = $catalog.GetMethod('ForAction', [Reflection.BindingFlags]'Static, NonPublic')
+    $cases = @(
+        @{ Action = 'ScheduledSave'; Request = @{ id = '0123456789abcdef0123456789abcdef'; name = 'Test job'; frequency = 'Weekly'; hour = 23; minute = 30; dayOfWeek = 'Wednesday' } },
+        @{ Action = 'ScheduledDelete'; Request = @{ id = '0123456789abcdef0123456789abcdef'; name = 'Test job' } },
+        @{ Action = 'ApplicationUpload'; Request = @{ name = 'Example app'; applicationVersion = '1.2.3'; versionTags = @('Example') } },
+        @{ Action = 'WinPEDriverPublish'; Request = @{ name = 'Example driver pack'; make = 'Example Vendor'; versionTags = @('WinPE') } },
+        @{ Action = 'DeleteContent'; Request = @{ contentId = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; name = 'Example content' } }
+    )
+    foreach ($case in $cases) {
+        $entry = $method.Invoke($null, [object[]]@($case.Action, $case.Request, 'https://example.test:7281', 'C:\DeployR\DeployR.Utility.psd1'))
+        $scriptText = $entry.GetType().GetProperty('Script').GetValue($entry)
+        $tokens = $null
+        $errors = $null
+        [void][System.Management.Automation.Language.Parser]::ParseInput($scriptText, [ref]$tokens, [ref]$errors)
+        if ($errors.Count -gt 0) {
+            throw "$($case.Action) generated invalid PowerShell: $($errors[0].Message)"
+        }
+    }
 }
 
 function Wait-HiddenControl {
@@ -699,6 +756,10 @@ function Get-DeployRMetadata {
         Get-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'server-steps.json') -Raw | ConvertFrom-Json
     }
     elseif ($Type -eq 'ContentItem') {
+        if (Test-Path (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'content-deleted')) {
+            if ($Id) { throw [Net.Http.HttpRequestException]::new('Fixture content not found.', $null, [Net.HttpStatusCode]::NotFound) }
+            return
+        }
         $item = Get-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'server-content-item.json') -Raw | ConvertFrom-Json
         if ($Id) {
             $item | Add-Member -NotePropertyName versions -NotePropertyValue @(
@@ -714,11 +775,26 @@ function Get-DeployRMetadata {
     elseif ($Type -eq 'BootImage') {
         [pscustomobject]@{
             id = '00000003-0000-0000-0000-000000000001'; name = 'Windows PE x64'
-            architecture = 'x64'; platform = 'Windows'; status = 'Generated'
-            relativePath = 'Content/Boot/winpe_amd64.wim'; lastGenerationStatus = 'Generated'
+            architecture = 'x64'; platform = 'Windows'; status = 'Pending'
+            relativePath = 'Content/Boot/winpe_amd64.wim'; lastGeneratedStatus = 'Generating...'
             driversContentItem = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab:1'
         }
+        if (Test-Path (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'second-boot')) {
+            [pscustomobject]@{
+                id = '00000003-0000-0000-0000-000000000002'; name = 'Windows PE x64 alternate'
+                architecture = 'x64'; platform = 'Windows'; status = 'Generated'
+                relativePath = 'Content/Boot/alternate.wim'; lastGeneratedStatus = 'Generated'
+            }
+        }
     }
+}
+function Remove-DeployRMetadata {
+    [CmdletBinding()] param($Type, $Object)
+    if (-not $script:authenticated -or $Type -ne 'ContentItem' -or $Object.id -ne 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab') {
+        throw 'Unexpected fixture content deletion.'
+    }
+    Add-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'writes.log') "delete:$($Object.id)"
+    'deleted' | Set-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'content-deleted')
 }
 function Invoke-WebRequest {
     [CmdletBinding()] param($Uri, $Headers, $OutFile, $TimeoutSec)
@@ -860,6 +936,119 @@ function Invoke-DeployRRestMethod {
 
     $window = Start-Window
     Wait-Text $window 'VersionText' '*Client:*Module: 9.8.7*'
+    if ($ContentDeleteOnly) {
+        Invoke-Control $window 'Id' 'ConnectButton'
+        Wait-Text $window 'ConnectionText' 'Connected to https://example.test:7281*'
+        Select-Navigation $window 'Id' 'ServerContentNav'
+        Wait-Text $window 'ServerCount' '1 of 1 server item(s)'
+        $serverList = Find-Control $window 'Id' 'ServerList'
+        $itemCondition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)
+        $serverList.FindFirst([Windows.Automation.TreeScope]::Descendants, $itemCondition).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Wait-Text $window 'ContentVersion_2' 'In_Development | Tags: None'
+        Invoke-Control $window 'Id' 'DeleteContentButton'
+        $confirmation = "Server: https://example.test:7281`nContent item: WinPE Driver Pack`nID: d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab`nVersions: v1 (Active), v2 (In_Development)`n`nRequest permanent deletion of this content item and all its versions? DeployR determines whether references permit deletion. Companion does not check task sequences, boot images, or other dependencies; check them first. This cannot be undone. Companion will not delete versions individually if DeployR rejects the item deletion."
+        for ($i = 0; $i -lt 100 -and $null -eq (Find-Control $window 'Name' $confirmation); $i++) { Start-Sleep -Milliseconds 100 }
+        if ($null -eq (Find-Control $window 'Name' $confirmation)) { throw 'The deletion confirmation did not show the server, item, versions, and warnings.' }
+        Invoke-DialogAction $window 'Delete content item?' 'Cancel'
+        if (Test-Path (Join-Path $root 'writes.log')) { throw 'Cancelling content deletion changed the server.' }
+        Invoke-Control $window 'Id' 'DeleteContentButton'
+        Invoke-DialogAction $window 'Delete content item?' 'Delete item'
+        Wait-Text $window 'ServerCount' 'No items found on the server for this section.'
+        if ((Get-Content (Join-Path $root 'writes.log')) -ne 'delete:d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab') {
+            throw 'The confirmed deletion did not target exactly the selected content item.'
+        }
+        Write-Host 'PASS: content deletion requires confirmation and cancellation makes no writes'
+        return
+    }
+    if ($PowerShellGuideOnly) {
+        Invoke-Control $window 'Id' 'PowerShellGuideToggle'
+        Assert-PowerShellCatalogActionsParse
+        Wait-Text $window 'PowerShellGuideText' '*Get-DeployRMetadata -Type ContentItem*'
+        Assert-PowerShellGuideParses $window
+        Invoke-Control $window 'Id' 'ConnectButton'
+        Wait-Text $window 'ConnectionText' 'Connected to https://example.test:7281*'
+        Wait-Text $window 'PowerShellGuideText' '*Read-Host*MaskInput*'
+        Assert-PowerShellGuideParses $window
+        if ((Find-Control $window 'Id' 'PowerShellGuideText').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -like '*fixture-ui-passcode*') {
+            throw 'The PowerShell guide exposed the mock passcode.'
+        }
+        Select-Navigation $window 'Id' 'ServerStepsNav'
+        Wait-Text $window 'PowerShellGuideText' '*Get-DeployRMetadata -Type StepDefinition*'
+        Assert-PowerShellGuideParses $window
+        Select-Navigation $window 'Id' 'ServerBootNav'
+        Wait-Text $window 'PowerShellGuideText' '*lastGeneratedStatus*'
+        Assert-PowerShellGuideParses $window
+        Select-Navigation $window 'Id' 'DatabaseBackupsNav'
+        Wait-Text $window 'PowerShellGuideText' '*DatabaseType = $settings.SqlConnectionBy*'
+        Assert-PowerShellGuideParses $window
+        Select-Navigation $window 'Id' 'FullBackupNav'
+        Wait-Text $window 'PowerShellGuideText' '*Full backups are local-server maintenance*'
+        Assert-PowerShellGuideParses $window
+        Select-Navigation $window 'Id' 'ServerTransferNav'
+        Wait-Text $window 'PowerShellGuideText' '*Export-DeployRContentItem*'
+        Select-Navigation $window 'Id' 'TroubleshootingNav'
+        Wait-Text $window 'PowerShellGuideText' '*Test-NetConnection*'
+        Select-Navigation $window 'Id' 'SupportNav'
+        Wait-Text $window 'PowerShellGuideText' '*Get-Command -Module DeployR.Utility*'
+        Select-Navigation $window 'Name' 'Settings'
+        Wait-Text $window 'PowerShellGuideText' '*HKLM:*DeployR*GeneralSettings*'
+        Select-Navigation $window 'Id' 'ScriptsNav'
+        Wait-Text $window 'PowerShellGuideText' '*Scripts are not currently imported*'
+        Select-Navigation $window 'Id' 'ServerContentNav'
+        Wait-Text $window 'ServerCount' '1 of 1 server item(s)'
+        Assert-PowerShellGuideParses $window
+        $serverList = Find-Control $window 'Id' 'ServerList'
+        $itemCondition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)
+        $serverList.FindFirst([Windows.Automation.TreeScope]::Descendants, $itemCondition).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Wait-Text $window 'PowerShellGuideText' "*Get-DeployRMetadata -Type ContentItem -Id 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'*"
+        Invoke-Control $window 'Id' 'PowerShellGuideCopy'
+        if ((Get-Clipboard -Raw) -like '*fixture-ui-passcode*') { throw 'Copying the guide exposed the mock passcode.' }
+        Invoke-Control $window 'Id' 'PowerShellGuideClose'
+        Wait-HiddenControl $window 'PowerShellGuidePanel'
+        Write-Host 'PASS: section-aware PowerShell examples, live command history, copy, and credential redaction'
+        return
+    }
+    if ($BootCommandOnly) {
+        'enabled' | Set-Content (Join-Path $root 'second-boot')
+        Invoke-Control $window 'Id' 'ConnectButton'
+        Wait-Text $window 'ConnectionText' 'Connected to https://example.test:7281*'
+        Select-Navigation $window 'Id' 'ServerBootNav'
+        Wait-Text $window 'BootRegenerateCommand' '*00000003-0000-0000-0000-000000000001/Generate?regenerate=true*'
+        Wait-Text $window 'ServerDetailText' '*Status: Pending*Last generation status: Generating...*'
+        $command = (Find-Control $window 'Id' 'BootRegenerateCommand').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current
+        if (-not $command.IsReadOnly -or $command.Value -notlike "*Import-Module -Name '$module'*" -or
+            $command.Value -notlike "*Connect-DeployR -Url 'https://example.test:7281'*" -or
+            $command.Value -notlike '*Read-Host*MaskInput*' -or
+            $command.Value -like '*fixture-ui-passcode*' -or $command.Value -notlike '*-Method POST*') {
+            throw 'The manual regeneration command did not contain safe connection and selected-image details.'
+        }
+        $serverList = Find-Control $window 'Id' 'ServerList'
+        $itemCondition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)
+        $rows = $serverList.FindAll([Windows.Automation.TreeScope]::Descendants, $itemCondition)
+        if ($rows.Count -ne 2) { throw 'Expected two fixture boot images.' }
+        $rows[1].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Wait-Text $window 'BootRegenerateCommand' '*00000003-0000-0000-0000-000000000002/Generate?regenerate=true*'
+        Select-Navigation $window 'Id' 'ServerContentNav'
+        Wait-HiddenControl $window 'BootRegenerateCommand'
+        if (Test-Path (Join-Path $root 'writes.log')) { throw 'Showing the command unexpectedly changed the server.' }
+        Write-Host 'PASS: manual regeneration command follows the selected image and does not expose the passcode or write to the server'
+        return
+    }
+    if ($WinPEOnly) {
+        Select-Navigation $window 'Id' 'DriverPacksNav'
+        Wait-Text $window 'WinPEAvailability' '*Remote preparation uses temporary files on this computer under*'
+        $elevated = ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole(
+            [Security.Principal.WindowsBuiltInRole]::Administrator)
+        if ((Find-Control $window 'Id' 'WinPEPrepare').Current.IsEnabled -ne $elevated) { throw 'Remote WinPE preparation elevation gate was incorrect.' }
+        if ((Find-Control $window 'Id' 'WinPEPublish').Current.IsEnabled) { throw 'Publishing was enabled before preparation.' }
+        Invoke-Control $window 'Id' 'ConnectButton'
+        Wait-Text $window 'ConnectionText' 'Connected to https://example.test:7281*'
+        Wait-Text $window 'WinPEAvailability' '*Remote preparation uses temporary files on this computer under*'
+        if ((Find-Control $window 'Id' 'WinPEPrepare').Current.IsEnabled -ne $elevated) { throw 'Remote preparation was not available after connecting.' }
+        if ((Find-Control $window 'Id' 'WinPEPublish').Current.IsEnabled) { throw 'Publishing was enabled without a prepared pack.' }
+        Write-Host 'PASS: remote WinPE preparation control, elevation and connection gates, and local scratch-path guidance'
+        return
+    }
     if ($BackupOnly) {
         Wait-Text $window 'ActivityBox' '*Fixture authentication rejected*'
         Select-Navigation $window 'Id' 'DatabaseBackupsNav'
@@ -1312,11 +1501,12 @@ public static class CompanionWindowIcon {
         Select-Navigation $window 'Id' 'DriverPacksNav'
         Wait-Text $window 'PageTitle' 'WinPE driver packs'
         Wait-Text $window 'PageSubtitle' '*HP, Dell, or Panasonic*'
-        Wait-Text $window 'WinPEAvailability' '*directly on the selected DeployR server*'
+        Wait-Text $window 'WinPEAvailability' '*Remote preparation uses temporary files on this computer under*'
         Wait-Text $window 'WinPESummary' 'No driver pack prepared.'
-        foreach ($id in @('WinPEPrepare', 'WinPEPublish')) {
-            if ((Find-Control $window 'Id' $id).Current.IsEnabled) { throw "Remote WinPE action '$id' was enabled." }
-        }
+        $elevated = ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole(
+            [Security.Principal.WindowsBuiltInRole]::Administrator)
+        if ((Find-Control $window 'Id' 'WinPEPrepare').Current.IsEnabled -ne $elevated) { throw 'Remote WinPE preparation elevation gate was incorrect.' }
+        if ((Find-Control $window 'Id' 'WinPEPublish').Current.IsEnabled) { throw 'WinPE publishing was enabled without a prepared pack or connection.' }
         foreach ($name in @('HP', 'Dell', 'Panasonic')) {
             Select-ComboValue $window 'WinPEMake' $name
             Wait-ComboSelection $window 'WinPEMake' $name

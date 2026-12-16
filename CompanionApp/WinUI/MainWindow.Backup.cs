@@ -66,6 +66,7 @@ public sealed partial class MainWindow
         ActivityBox.Text = "Detecting local databases and content location. SQL discovery can take some time...";
         ActivityDrawer.IsExpanded = true;
         using var session = new WorkerSession(Path.Combine(AppContext.BaseDirectory, "Worker", "CompanionWorker.ps1"), store.DataRoot);
+        RecordPowerShellAction("BackupStatus", new { server = settings.Server });
         var outcome = await session.RunAsync("BackupStatus", new { server = settings.Server }, "", true,
             new Progress<string>(text => ActivityBox.Text = text), token);
         if (!outcome.Completion.Success)
@@ -155,6 +156,11 @@ public sealed partial class MainWindow
             "The backup cannot be cancelled or closed while running. Partial files are retained if it fails. " +
             "Database backups do not include product configuration or content files.",
             "Create backup") != Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary) return;
+        RecordPowerShellAction("BackupCreate", new
+        {
+            server = settings.Server, root = settings.BackupPath, database = backupInventory.DeployrDetails,
+            includeStifler = stifler, includeIpxe = ipxe, ipxeDatabase
+        });
         backupRunning = true;
         CancelButton.Visibility = Visibility.Collapsed;
         ActivityDrawer.IsExpanded = true;

@@ -88,6 +88,7 @@ public sealed partial class MainWindow
         try
         {
             using var updates = new WorkerSession(Path.Combine(AppContext.BaseDirectory, "Worker", "CompanionWorker.ps1"), store.DataRoot);
+            RecordPowerShellAction("ProductStatus", new { server = settings.Server, includePreview = ProductPreview.IsChecked == true });
             var outcome = await updates.RunAsync("ProductStatus",
                 new { server = settings.Server, includePreview = ProductPreview.IsChecked == true },
                 "", true, new Progress<string>(text => ActivityBox.Text = text), token);
@@ -127,6 +128,12 @@ public sealed partial class MainWindow
             $"Packages are retained under {downloadPath}. Detailed activity and MSI logs are saved under {store.DataRoot}\\Runs.",
             "I have backups - upgrade") != ContentDialogResult.Primary) return;
         installingProducts = true;
+        RecordPowerShellAction("ProductUpgrade", new
+        {
+            server = settings.Server,
+            packages = selected.Select(row => new { row.Name, row.AvailableVersion, row.Channel }).ToArray(),
+            downloadPath
+        });
         CancelButton.Visibility = Visibility.Collapsed;
         ActivityDrawer.IsExpanded = true;
         try

@@ -22,6 +22,7 @@ public sealed partial class MainWindow : Window
     private readonly DeployRRegistryConnection? registryConnection;
     private List<CompanionDefinition> definitions = [];
     private List<ServerInventoryItem> serverItems = [];
+    private ServerInventoryItem? loadedContentItem;
     private string? serverSection;
     private List<ContentEditTarget> contentEditTargets = [];
     private CancellationTokenSource? operationCancellation;
@@ -69,6 +70,7 @@ public sealed partial class MainWindow : Window
         SettingsStore.SelectServerProfile(settings, settings.DefaultServerProfileId);
         worker = new WorkerSession(Path.Combine(AppContext.BaseDirectory, "Worker", "CompanionWorker.ps1"), store.DataRoot);
         InitializeComponent();
+        LoadPowerShellGuidePage("home");
         StifleRInstallCommand.Text = StifleRCommand;
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "DeployRCompanion.ico"));
         ExtendsContentIntoTitleBar = true;
@@ -160,6 +162,7 @@ public sealed partial class MainWindow : Window
             }
             ShowAutomationList();
         }
+        LoadPowerShellGuidePage(tag);
         (string Title, string Description)? placeholder = tag switch
         {
             "scripts" => ("Scripts", "Import reusable scripts into your DeployR environment."),
@@ -209,7 +212,7 @@ public sealed partial class MainWindow : Window
             : tag == "office" ? "Create an offline Microsoft 365 Apps application for DeployR."
             : tag == "applications" ? "Compare available installers and create or update your DeployR applications."
             : serverSection == "edit" ? "Review and update only the item and version rows you select."
-            : serverSection == "content" ? "Browse content, inspect tags, and activate individual versions."
+            : serverSection == "content" ? "Browse content, activate versions, and delete content items."
             : serverSection is not null
             ? "Live, read-only information from your connected DeployR server."
             : tag == "settings"
@@ -255,7 +258,8 @@ public sealed partial class MainWindow : Window
         var inventory = result.Deserialize<ServerInventory>(CompanionJson.Options)
             ?? throw new InvalidDataException("The server inventory is invalid.");
         if (inventory.Section != serverSection || inventory.Items is null ||
-            inventory.Items.Any(item => string.IsNullOrWhiteSpace(item.Id) || string.IsNullOrWhiteSpace(item.Name) || item.References is null))
+            inventory.Items.Any(item => string.IsNullOrWhiteSpace(item.Id) || string.IsNullOrWhiteSpace(item.Name) ||
+                item.References is null || (serverSection == "boot" && !Guid.TryParse(item.Id, out _))))
             throw new InvalidDataException("The server inventory has missing or invalid items.");
         serverItems = inventory.Items;
         FilterServerInventory();
@@ -275,6 +279,10 @@ public sealed partial class MainWindow : Window
         ServerDetailText.Text = "Read-only information from your connected DeployR server.";
         ServerReferences.ItemsSource = null;
         ContentVersions.ItemsSource = null;
+        loadedContentItem = null;
+        DeleteContentButton.Visibility = Visibility.Collapsed;
+        BootRegenerateCommand.Text = "";
+        BootRegenerateCommandPanel.Visibility = Visibility.Collapsed;
         ServerCount.Text = visible.Count == 0
             ? (serverItems.Count == 0 ? "No items found on the server for this section." : "No items match your search.")
             : $"{visible.Count} of {serverItems.Count} server item(s)";
@@ -284,6 +292,8 @@ public sealed partial class MainWindow : Window
 
     private async void ServerList_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
+        loadedContentItem = null;
+        DeleteContentButton.Visibility = Visibility.Collapsed;
         if (ServerList.SelectedItem is not ServerInventoryItem item) return;
         ShowServerItem(item);
         if (serverSection != "content" || !connected || busy) return;
@@ -297,9 +307,13 @@ public sealed partial class MainWindow : Window
             new { settings.Server, settings.ModulePath, section = "content", contentId = item.Id }, token);
         var inventory = result.Deserialize<ServerInventory>(CompanionJson.Options);
         if (inventory?.Section != "content" || inventory.Items is null || inventory.Items.Count != 1 ||
-            inventory.Items[0].Id != item.Id || inventory.Items[0].References is null)
+            inventory.Items[0].Id != item.Id || inventory.Items[0].References is null ||
+            inventory.Items[0].Versions is null || inventory.Items[0].Versions.Any(version =>
+                version.ContentId != item.Id || version.VersionNo is null or <= 0))
             throw new InvalidDataException("The server did not return the selected content item.");
-        ShowServerItem(inventory.Items[0]);
+        loadedContentItem = inventory.Items[0];
+        ShowServerItem(loadedContentItem);
+        DeleteContentButton.Visibility = Visibility.Visible;
     }
 
     private async void BootReference_Click(object sender, RoutedEventArgs args)
@@ -325,9 +339,42 @@ public sealed partial class MainWindow : Window
         ServerDetailText.Text = item.Details;
         ServerReferences.ItemsSource = item.References;
         ContentVersions.ItemsSource = item.Versions;
+        BootRegenerateCommandPanel.Visibility = serverSection == "boot" ? Visibility.Visible : Visibility.Collapsed;
+        BootRegenerateCommand.Text = serverSection == "boot"
+            ? $"Import-Module -Name '{settings.ModulePath.Replace("'", "''")}'\n" +
+              $"Connect-DeployR -Url '{settings.Server.Replace("'", "''")}' -Passcode (Read-Host 'DeployR passcode' -MaskInput)\n" +
+              $"Invoke-DeployRRestMethod -RelativeUri '/v1/BootImage/{Guid.Parse(item.Id):D}/Generate?regenerate=true' -Method POST"
+            : "";
     }
 
     private async void ServerRefresh_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(RefreshServerInventoryAsync);
+
+    private async void DeleteContent_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
+    {
+        var item = loadedContentItem;
+        if (!connected || serverSection != "content" || item is null ||
+            ServerList.SelectedItem is not ServerInventoryItem selected || selected.Id != item.Id ||
+            !Guid.TryParse(item.Id, out _))
+            throw new InvalidOperationException("Connect and select a fully loaded content item before deleting it.");
+        var versions = item.Versions.OrderBy(version => version.VersionNo).ToList();
+        var versionList = versions.Count == 0 ? "None" : string.Join(", ", versions.Select(version => $"v{version.VersionNo} ({version.Status})"));
+        var message = $"Server: {settings.Server}\nContent item: {item.Name}\nID: {item.Id}\nVersions: {versionList}\n\n" +
+            "Request permanent deletion of this content item and all its versions? DeployR determines whether references permit deletion. " +
+            "Companion does not check task sequences, boot images, or other dependencies; check them first. This cannot be undone. " +
+            "Companion will not delete versions individually if DeployR rejects the item deletion.";
+        if (await AskAsync("Delete content item?", message, "Delete item") != ContentDialogResult.Primary) return;
+        await RunOperationAsync("DeleteContent", new
+        {
+            settings.Server, settings.ModulePath, contentId = item.Id, name = item.Name,
+            versions = versions.Select(version => new { version.VersionNo, version.Status }).ToArray(),
+            confirmed = true
+        }, token);
+        loadedContentItem = null;
+        DeleteContentButton.Visibility = Visibility.Collapsed;
+        Notify("Content item deleted", $"DeployR no longer lists {item.Name}.", InfoBarSeverity.Success);
+        ActivityDrawer.IsExpanded = true;
+        await RefreshServerInventoryAsync(token);
+    });
 
     private async Task RefreshContentEditorAsync(CancellationToken token)
     {
@@ -904,6 +951,7 @@ public sealed partial class MainWindow : Window
     private async Task<JsonObject> RunOperationAsync(string action, object request, CancellationToken token, string passcode = "", DashboardCredentials? dashboardCredentials = null)
     {
         ActivityBox.Text = $"Starting {action}...";
+        RecordPowerShellAction(action, request);
         if (action is "TransferInventory" or "TransferPrepare")
             ActivityDrawer.IsExpanded = true;
         if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare")
@@ -984,6 +1032,7 @@ public sealed partial class MainWindow : Window
         ServerList.IsEnabled = !value;
         ServerSearchBox.IsEnabled = !value;
         ServerRefreshButton.IsEnabled = !value;
+        DeleteContentButton.IsEnabled = !value && connected;
         ContentVersions.IsEnabled = !value;
         ServerReferences.IsEnabled = !value;
         foreach (var control in new Control[] { ContentEditList, ContentEditSearch, ContentEditRefresh, ContentEditStatus, ContentEditTagMode, ContentEditTags })
@@ -1330,6 +1379,7 @@ public sealed partial class MainWindow : Window
             existingId.Length == 0 ? "Build and upload" : createNewVersion ? "Add version" : "Overwrite version 1");
         if (answer != ContentDialogResult.Primary) return;
         ActivityDrawer.IsExpanded = true;
+        RecordPowerShellStep("office-package");
         var folder = await OfficePackage.PrepareAsync(officePath, configuration,
             new Progress<string>(text => ActivityBox.Text = text), token);
         var result = await RunOperationAsync("OfficeUpload",
@@ -1493,6 +1543,7 @@ public sealed partial class MainWindow : Window
             try
             {
                 plan.Card.State.Text = "Downloading...";
+                RecordPowerShellStep("application-package");
                 var package = await ApplicationPackage.PrepareAsync(plan.Card.Definition, plan.Release, downloadPath,
                     new Progress<string>(text => ActivityBox.Text = text), token);
                 plan.Card.State.Text = "Uploading...";
@@ -1606,6 +1657,7 @@ public sealed partial class MainWindow : Window
             automationTimer?.Stop();
             worker.Dispose();
             transferWorker?.Dispose();
+            DiscardPreparedWinPE();
             allowClose = true;
             Close();
         }

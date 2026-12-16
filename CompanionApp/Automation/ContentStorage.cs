@@ -7,6 +7,24 @@ public static class ContentStorage
 {
     public sealed record PreparedStifleRContent(string Folder, string InstallerHash, string SettingsHash, string? PreviousFolder);
 
+    public static void DeleteWinPEScratch(string dataRoot, string scratchRoot)
+    {
+        var full = Path.GetFullPath(scratchRoot);
+        var parent = Path.GetFullPath(Path.Combine(dataRoot, "Temp"));
+        var name = Path.GetFileName(full);
+        if (!string.Equals(Path.GetDirectoryName(full), parent, StringComparison.OrdinalIgnoreCase) ||
+            !name.StartsWith("WinPE-", StringComparison.Ordinal) ||
+            !Guid.TryParseExact(name[6..], "N", out _))
+            throw new InvalidDataException("The temporary WinPE folder is not an owned operation folder.");
+        for (var directory = new DirectoryInfo(full); directory is not null; directory = directory.Parent)
+        {
+            if (directory.Exists && (directory.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException($"Temporary WinPE storage cannot use a symbolic link or junction: {directory.FullName}");
+        }
+        if (File.Exists(full)) throw new IOException($"Temporary WinPE storage is not a directory: {full}");
+        if (Directory.Exists(full)) Directory.Delete(full, recursive: true);
+    }
+
     public static async Task<PreparedStifleRContent> PrepareStifleRAsync(string source, string version, string expectedHash,
         string settings, string applicationsRoot, string tempRoot, bool replaceExisting, CancellationToken token)
     {

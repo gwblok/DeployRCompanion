@@ -127,7 +127,11 @@
                 <TextBlock Text="Built for DeployR" Margin="24,16" FontSize="12"
                            Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
             </NavigationView.PaneFooter>
-            <Grid Margin="24,8,24,16" RowSpacing="12">
+            <Grid x:Name="MainContentGrid" Margin="24,8,24,16" RowSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="0" />
+                </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
@@ -145,6 +149,8 @@
                                    AutomationProperties.AutomationId="PageSubtitle" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button x:Name="PowerShellGuideToggle" Content="PowerShell" Click="PowerShellGuideToggle_Click"
+                                AutomationProperties.AutomationId="PowerShellGuideToggle" />
                         <ComboBox x:Name="ServerProfilePicker" PlaceholderText="DeployR server" MinWidth="160" MaxWidth="260"
                                   DisplayMemberPath="Name" SelectionChanged="ServerProfile_Changed"
                                   AutomationProperties.AutomationId="ServerProfilePicker" />
@@ -820,6 +826,15 @@
                                         <TextBlock x:Name="ServerDetailId" FontFamily="Consolas" FontSize="12" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                                         <TextBlock x:Name="ServerDetailText" Text="Read-only information from your connected DeployR server."
                                                    TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="ServerDetailText" />
+                                        <Button x:Name="DeleteContentButton" Content="Delete content item..." Visibility="Collapsed"
+                                                Click="DeleteContent_Click" AutomationProperties.AutomationId="DeleteContentButton" />
+                                        <StackPanel x:Name="BootRegenerateCommandPanel" Visibility="Collapsed" Spacing="8">
+                                            <TextBlock Text="Manually regenerate this boot image" FontWeight="SemiBold" />
+                                            <TextBlock Text="Run in PowerShell 7 after reviewing the assigned content. This queues a full regeneration on the selected server. For interactive sign-in, omit the -Passcode parameter."
+                                                       TextWrapping="Wrap" />
+                                            <TextBox x:Name="BootRegenerateCommand" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+                                                     FontFamily="Consolas" AutomationProperties.AutomationId="BootRegenerateCommand" />
+                                        </StackPanel>
                                         <ItemsControl x:Name="ContentVersions">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
@@ -1376,6 +1391,33 @@
                                  AutomationProperties.AutomationId="ActivityBox" />
                     </ScrollViewer>
                 </Expander>
+                <Border x:Name="PowerShellGuidePanel" Grid.Column="1" Grid.RowSpan="5" Visibility="Collapsed"
+                        Margin="12,0,0,0" Padding="12" CornerRadius="10"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                        AutomationProperties.AutomationId="PowerShellGuidePanel">
+                    <Grid RowSpacing="8">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <TextBlock Text="PowerShell learning panel" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Content="Copy" Click="PowerShellGuideCopy_Click"
+                                    AutomationProperties.AutomationId="PowerShellGuideCopy" />
+                            <Button Grid.Column="2" Content="Close" Click="PowerShellGuideToggle_Click"
+                                    AutomationProperties.AutomationId="PowerShellGuideClose" />
+                        </Grid>
+                        <TextBlock Grid.Row="1" x:Name="PowerShellGuideStatus"
+                                   Text="Examples are read-only until copied and run. Credentials are never displayed."
+                                   TextWrapping="Wrap" FontSize="12"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   AutomationProperties.AutomationId="PowerShellGuideStatus" />
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+                            <TextBox x:Name="PowerShellGuideText" IsReadOnly="True" AcceptsReturn="True"
+                                     TextWrapping="NoWrap" FontFamily="Consolas" FontSize="12"
+                                     AutomationProperties.AutomationId="PowerShellGuideText" />
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
             </Grid>
         </NavigationView>
     </Grid>

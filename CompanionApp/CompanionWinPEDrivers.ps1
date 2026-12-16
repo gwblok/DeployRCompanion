@@ -7,8 +7,8 @@
     Discovers current HP, Dell, or Panasonic driver packs from vendor-owned HTTPS
     sources, validates and extracts them into unique staging locations, then moves
     the unchanged drivers into a version/fingerprint-named durable folder. Publish
-    helpers capture a precompressed WIM and write only to the selected local DeployR
-    server. Run through the elevated Windows Companion worker with the Windows image
+    helpers capture a precompressed WIM and write to the selected DeployR server.
+    Run through the elevated Windows Companion worker with the Windows image
     servicing cmdlet available. Preparation writes beneath storageRoot and its sibling
     Temp directory; publishing updates content metadata only and does not rebuild boot
     images. HP SoftPaqs are signature-checked and run with extraction-only switches.
@@ -19,6 +19,8 @@
     Author: Copilot
     Created: 2026-12-15
     Change History:
+    2026-12-16 - Accept HP extraction exit code 1168 after validating the extracted driver tree.
+    2026-12-16 - Support remote publishing using locally staged WinPE driver content.
     2026-12-15 - Add safe vendor discovery, local staging, and guarded DeployR publishing for WinPE driver packs.
 #>
 
@@ -490,6 +492,17 @@ public static class CompanionWinPEDriverProcessJob
 '@ -ErrorAction Stop | Out-Null
 }
 
+function Complete-WinPEDriverHpExtraction {
+    param([Parameter(Mandatory)][int]$ExitCode, [Parameter(Mandatory)][string]$DestinationPath)
+    if ($ExitCode -notin @(0, 1168)) {
+        throw "HP SoftPaq extraction-only operation failed with exit code $ExitCode."
+    }
+    Assert-WinPEDriverTree -Folder $DestinationPath | Out-Null
+    if ($ExitCode -eq 1168) {
+        Write-Activity 'HP SoftPaq returned exit code 1168; accepting it after validating the extracted driver tree.'
+    }
+}
+
 function Expand-WinPEDriverHpSoftPaq {
     param([Parameter(Mandatory)][string]$SoftPaqPath, [Parameter(Mandatory)][string]$DestinationPath)
     Test-WinPEDriverHpSignature -SoftPaqPath $SoftPaqPath
@@ -520,8 +533,7 @@ function Expand-WinPEDriverHpSoftPaq {
         $job.Dispose()
         $process.Dispose()
     }
-    if ($exitCode -ne 0) { throw "HP SoftPaq extraction-only operation failed with exit code $exitCode." }
-    Assert-WinPEDriverTree -Folder $DestinationPath | Out-Null
+    Complete-WinPEDriverHpExtraction -ExitCode $exitCode -DestinationPath $DestinationPath
 }
 
 function Assert-WinPEDriverTree {
@@ -684,7 +696,7 @@ function Save-WinPEDriverPack {
         return @{ make = $Make; version = [string]$source.version; folder = $folder; fingerprint = $fingerprint; sourceUrl = $finalUrl }
     }
     catch {
-        Write-Activity "WinPE preparation failed. Temporary files were retained at $operationTemp for review."
+        Write-Activity "WinPE preparation failed. Temporary files at $operationTemp may require cleanup."
         throw
     }
     finally {

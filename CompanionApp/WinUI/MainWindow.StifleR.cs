@@ -259,6 +259,7 @@ public sealed partial class MainWindow
             StifleRPreparedSummary.Text = "Preparation cancelled. The existing prepared files were not changed.";
             return;
         }
+        RecordPowerShellStep("stifler-package");
         var package = await ContentStorage.PrepareStifleRAsync(source, version, expectedHash, StifleRSettingsJson.Text,
             root, tempRoot, replace, token);
         stifleRPackage = new(settings.Server, package.Folder, version, package.InstallerHash, package.SettingsHash);

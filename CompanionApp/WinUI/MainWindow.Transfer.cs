@@ -221,6 +221,7 @@ public sealed partial class MainWindow
     private async Task<JsonObject> RunTransferDestinationAsync(string action, object request, CancellationToken token, string passcode = "")
     {
         var session = transferWorker ?? throw new InvalidOperationException("Connect the destination server first.");
+        RecordPowerShellAction(action, request);
         ActivityBox.Text = $"Starting destination {action}...";
         ActivityDrawer.IsExpanded = true;
         var outcome = await session.RunAsync(action, request, passcode, transferResetConnection,

@@ -366,6 +366,11 @@ public sealed partial class MainWindow
         if (await AskAsync(editingAutomationId is null ? "Create disabled task?" : "Save task changes?",
             $"Save '{job.Name}' for {job.ApplicationSummary}?\n\n{job.Schedule}. Keep completed runs for {job.RetentionDays} days.\n\n{job.VersionHandling}\n\nThis installs the headless runner under Program Files and creates/replaces a disabled SYSTEM task. Existing tasks are disabled on edit. No applications are uploaded until you verify, enable, and run the saved task.",
             editingAutomationId is null ? "Create task" : "Save changes") != ContentDialogResult.Primary) return;
+        RecordPowerShellAction("ScheduledSave", new
+        {
+            id = job.Id, name = job.Name, job.Frequency, job.Hour, job.Minute,
+            dayOfWeek = ((System.DayOfWeek)job.DayOfWeek).ToString()
+        });
         await Task.Run(async () =>
         {
             AutomationEnvironment.SecureDirectory(automationStore.Root, readableByUsers: true);
@@ -400,6 +405,7 @@ public sealed partial class MainWindow
     {
         RequireAutomationManagement();
         var job = SelectedAutomationJob();
+        RecordPowerShellAction("ScheduledVerify", new { id = job.Id, name = job.Name });
         var run = await Task.Run(() => new AutomationTaskScheduler().VerifyAsync(job, automationStore, token), token);
         await RefreshAutomationAsync(token);
         if (run.Outcome != "Succeeded")
@@ -407,34 +413,36 @@ public sealed partial class MainWindow
         Notify("SYSTEM access verified", "Read-only checks passed. You can enable the saved task. Upload write permission will be verified during the first actual update.", InfoBarSeverity.Success);
     });
 
-    private async Task ManageAutomationAsync(Action<AutomationTaskScheduler, AutomationJob> action, CancellationToken token)
+    private async Task ManageAutomationAsync(string powerShellAction, Action<AutomationTaskScheduler, AutomationJob> action, CancellationToken token)
     {
         RequireAutomationManagement();
         var job = SelectedAutomationJob();
+        RecordPowerShellAction(powerShellAction, new { id = job.Id, name = job.Name });
         await Task.Run(() => action(new AutomationTaskScheduler(), job), token);
         await RefreshAutomationAsync(token);
     }
 
     private async void AutomationEnable_Click(object sender, RoutedEventArgs args) =>
-        await ExecuteAsync(token => ManageAutomationAsync((scheduler, job) => scheduler.SetEnabled(job, true), token));
+        await ExecuteAsync(token => ManageAutomationAsync("ScheduledEnable", (scheduler, job) => scheduler.SetEnabled(job, true), token));
     private async void AutomationDisable_Click(object sender, RoutedEventArgs args) =>
-        await ExecuteAsync(token => ManageAutomationAsync((scheduler, job) => scheduler.SetEnabled(job, false), token));
+        await ExecuteAsync(token => ManageAutomationAsync("ScheduledDisable", (scheduler, job) => scheduler.SetEnabled(job, false), token));
     private async void AutomationRun_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
     {
         var job = SelectedAutomationJob();
         if (await AskAsync("Run saved task?", $"Run '{job.Name}' now? Newer installers will be downloaded and uploaded.\n\n{job.VersionHandling}\n\nThis uses the saved application choices and version handling.", "Run now") == ContentDialogResult.Primary)
-            await ManageAutomationAsync((scheduler, saved) => scheduler.Run(saved), token);
+            await ManageAutomationAsync("ScheduledRun", (scheduler, saved) => scheduler.Run(saved), token);
     });
     private async void AutomationStop_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
     {
         if (await AskAsync("Stop scheduled update?", "Completed updates remain. Stopping an upload can leave an incomplete version; review its run log and server content before retrying.", "Stop task") == ContentDialogResult.Primary)
-            await ManageAutomationAsync((scheduler, job) => scheduler.Stop(job), token);
+            await ManageAutomationAsync("ScheduledStop", (scheduler, job) => scheduler.Stop(job), token);
     });
     private async void AutomationDelete_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
     {
         RequireAutomationManagement();
         var job = SelectedAutomationJob();
         if (await AskAsync("Delete scheduled task?", $"Delete '{job.Name}' and its saved configuration? DeployR content and existing run logs are retained.", "Delete task") != ContentDialogResult.Primary) return;
+        RecordPowerShellAction("ScheduledDelete", new { id = job.Id, name = job.Name });
         await Task.Run(() =>
         {
             var scheduler = new AutomationTaskScheduler();

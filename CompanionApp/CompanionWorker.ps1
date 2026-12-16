@@ -12,10 +12,9 @@
     change tags/status on explicitly selected items/versions without uploading
     content or regenerating boot images; partial updates are reported per target.
     Office uploads use StifleR Dashboard credentials. Application uploads use
-    the DeployR session on the server or StifleR Dashboard credentials remotely.
-    Failed uploads can leave server metadata. WinPE driver-pack actions require an
-    elevated worker on the selected local DeployR server, use official vendor
-    sources, and publish content without rebuilding boot images.
+    the authenticated DeployR session. Failed uploads can leave server metadata.
+    WinPE driver-pack actions require an elevated worker, use official vendor
+    sources, and publish to the selected DeployR server without rebuilding boot images.
 .PARAMETER Action
     Operation to perform.
 .PARAMETER WorkDirectory
@@ -33,6 +32,9 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-16 - Delete a confirmed content item after validating its current version list.
+    2026-12-16 - Read the DeployR boot-image generation status from lastGeneratedStatus.
+    2026-12-16 - Allow elevated WinPE preparation and publishing to remote DeployR servers.
     2026-12-14 - Write plain language-code tags and accept legacy Language: tags when matching scheduled versions.
     2026-12-10 - Initial companion operations.
     2026-12-10 - Verify server connections and store downloaded clients in version-named folders.
@@ -73,7 +75,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Session')]
+    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Session')]
     [string]$Action,
 
     [Parameter(Mandatory)]
@@ -316,6 +318,9 @@ function Get-CompanionInventory {
                 Get-DeployRMetadata -Type ContentItem -ErrorAction Stop
             }
             foreach ($content in @($contentItems | Where-Object { $_ } | Sort-Object name)) {
+                if ($ContentId -and -not $content.PSObject.Properties['versions']) {
+                    throw 'The server did not include versions in the selected content item.'
+                }
                 $tags = @($content.tags | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
                 @{
                     id = [string]$content.id; name = [string]$content.name
@@ -371,7 +376,7 @@ function Get-CompanionInventory {
                         "Platform: $($image.platform)"
                         "Status: $($image.status)"
                         "Relative path: $($image.relativePath)"
-                        "Last generation status: $($image.lastGenerationStatus)"
+                        "Last generation status: $($image.lastGeneratedStatus)"
                     ) -join "`n`n"
                     references = $references
                 }
@@ -713,7 +718,7 @@ if ($Action -eq 'Session') {
         $errorMessage = $null
         $errorKind = $null
         try {
-            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate')) { throw 'Invalid session operation.' }
+            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate')) { throw 'Invalid session operation.' }
             if ($command.resetConnection) { $connection.Clear() }
             $dashboardCredential = $null
             if ($command.dashboardCredentials) {
@@ -814,7 +819,7 @@ try {
             . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
             . (Join-Path $PSScriptRoot 'CompanionWinPEDrivers.ps1')
             $server = Get-ServerUrl ([string]$request.server)
-            Assert-TwoPintLocalServer -Server $server -Administrator
+            if (-not (Test-TwoPintAdministrator)) { throw 'Run Companion as administrator to prepare WinPE driver packs.' }
             $make = [string]$request.make
             $storageRoot = [string]$request.storageRoot
             Write-Activity "Discovering the current official $make x64 WinPE driver pack."
@@ -826,7 +831,7 @@ try {
             . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
             . (Join-Path $PSScriptRoot 'CompanionWinPEDrivers.ps1')
             $server = Get-ServerUrl ([string]$request.server)
-            Assert-TwoPintLocalServer -Server $server -Administrator
+            if (-not (Test-TwoPintAdministrator)) { throw 'Run Companion as administrator to publish WinPE driver packs.' }
             $clientInfo = Get-CompanionClientInfo -ModulePath ([string]$request.modulePath)
             if (-not $PSBoundParameters.ContainsKey('ConnectionPasscode')) { $passcode = [Console]::In.ReadLine() }
             Connect-CompanionServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
@@ -835,7 +840,7 @@ try {
             if ($Action -eq 'WinPEDriverCheck') {
                 $result = Get-WinPEDriverPublishCheck -Make $make
                 $result | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $resultPath -Encoding utf8
-                Write-Activity "Checked $make WinPE driver-pack state on the selected local DeployR server. No server changes made."
+                Write-Activity "Checked $make WinPE driver-pack state on the selected DeployR server. No server changes made."
                 break
             }
             if ($request.createNewVersion -isnot [bool]) { throw 'Append or overwrite must be explicitly selected for an existing driver pack.' }
@@ -964,6 +969,35 @@ try {
             Get-CompanionInventory -Section ([string]$request.section) -ContentId ([string]$request.contentId) |
                 ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $resultPath -Encoding utf8
             Write-Activity 'Server inventory refreshed.'
+        }
+        'DeleteContent' {
+            if ($request.confirmed -isnot [bool] -or -not $request.confirmed) { throw 'Confirm the content-item deletion before continuing.' }
+            $id = [guid]::Empty
+            if (-not [guid]::TryParse([string]$request.contentId, [ref]$id) -or $id -eq [guid]::Empty) { throw 'Invalid content-item ID.' }
+            if ([string]::IsNullOrWhiteSpace([string]$request.name) -or $null -eq $request.versions) { throw 'The confirmed item and version list are required.' }
+            $server = Get-ServerUrl ([string]$request.server)
+            $clientInfo = Get-CompanionClientInfo -ModulePath ([string]$request.modulePath)
+            if (-not $PSBoundParameters.ContainsKey('ConnectionPasscode')) { $passcode = [Console]::In.ReadLine() }
+            Connect-CompanionServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
+            $passcode = $null
+            $item = Get-DeployRMetadata -Type ContentItem -Id $id.ToString() -ErrorAction Stop
+            if ($null -eq $item -or [string]$item.id -ne $id.ToString() -or
+                [string]$item.name -cne [string]$request.name -or -not $item.PSObject.Properties['versions']) {
+                throw 'The selected content item changed or could not be read. Refresh and review it again.'
+            }
+            $expected = @($request.versions | ForEach-Object { "$($_.versionNo):$($_.status)" } | Sort-Object)
+            $actual = @($item.versions | Where-Object { $_ } | ForEach-Object { "$($_.versionNo):$($_.status)" } | Sort-Object)
+            if (($expected -join "`n") -cne ($actual -join "`n")) {
+                throw 'The content-item versions changed since confirmation. Refresh and review them again. No deletion was requested.'
+            }
+            Write-Activity "Requesting deletion of content item $($item.name) [$id] and its versions."
+            Remove-DeployRMetadata -Type ContentItem -Object $item -ErrorAction Stop | Out-Null
+            Write-Activity 'DeployR accepted the deletion request; checking the item list.'
+            try { $remaining = @(Get-DeployRMetadata -Type ContentItem -ErrorAction Stop | Where-Object { [string]$_.id -eq $id.ToString() }) }
+            catch { throw "The deletion request was sent, but the result could not be verified. Refresh the server inventory before retrying. $($_.Exception.Message)" }
+            if ($remaining.Count) { throw 'DeployR accepted the deletion request, but the item is still listed. Refresh the server inventory before retrying.' }
+            @{ id = $id.ToString() } | ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
+            Write-Activity "Content item $id is no longer listed."
         }
         { $_ -in @('OfficeStatus', 'ApplicationStatus') } {
             $server = Get-ServerUrl ([string]$request.server)
