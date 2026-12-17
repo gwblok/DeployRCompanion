@@ -21,6 +21,7 @@
     confirms a preview. A staging run whose install plan or first installer fails is removed.
     StifleR precedes DeployR. Errors stop the sequence; reboot-required results stop
     remaining installs. No automatic reboot, missing-product install, or downgrade.
+    Successfully upgraded services are set to Automatic and checked for running status.
     The caller must obtain explicit confirmation and provide a writable staging folder.
 .EXAMPLE
     # Launched through the native Companion Product updates page, not directly.
@@ -29,6 +30,7 @@
     Author: Copilot
     Created: 2026-12-14
     Change History:
+    2026-12-17 - Start upgraded product services and restore their automatic startup setting.
     2026-12-17 - Accept UTF-8 byte-order marks in published checksum files.
     2026-12-17 - Skip unreadable local ZIPs, keep the installed version during cleanup, and remove a staging run when nothing from it was installed.
     2026-12-14 - Adapt release discovery and StifleR-first upgrades from Update-2PintSoftware.ps1.
@@ -43,16 +45,16 @@ function Get-TwoPintDefinitions {
         @{
             Id = 'StifleRServer'; Name = 'StifleR Server'; Feed = 'stifler'
             Components = @(
-                @{ Name = 'StifleR Server'; Pattern = '(?i)StifleR Server' }
+                @{ Name = 'StifleR Server'; Pattern = '(?i)StifleR Server'; ServiceName = 'StifleRServer' }
                 @{ Name = 'StifleR Dashboards'; Pattern = '(?i)StifleR Dashboards' }
-                @{ Name = 'StifleR WmiAgent'; Pattern = '(?i)StifleR WmiAgent' }
-                @{ Name = 'StifleR ActionHub'; Pattern = '(?i)StifleR ActionHub' }
-                @{ Name = 'StifleR Beacon'; Pattern = '(?i)StifleR Beacon' }
+                @{ Name = 'StifleR WmiAgent'; Pattern = '(?i)StifleR WmiAgent'; ServiceName = 'StifleRWmiAgent' }
+                @{ Name = 'StifleR ActionHub'; Pattern = '(?i)StifleR ActionHub'; ServiceName = 'StifleRActionHub' }
+                @{ Name = 'StifleR Beacon'; Pattern = '(?i)StifleR Beacon'; ServiceName = 'StifleRBeacon' }
             )
         }
         @{
             Id = 'DeployR'; Name = 'DeployR'; Feed = 'deployr'
-            Components = @(@{ Name = 'DeployR'; Pattern = '(?i)^(?:2Pint Software )?DeployR(?:\s+\d[\d.]*)?$' })
+            Components = @(@{ Name = 'DeployR'; Pattern = '(?i)^(?:2Pint Software )?DeployR(?:\s+\d[\d.]*)?$'; ServiceName = 'DeployRService' })
         }
     )
 }
@@ -278,7 +280,7 @@ function Get-TwoPintProductStatus {
                     }
                     $current = $matches | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1
                     if ($null -ne $current) {
-                        [pscustomobject]@{ Name = $component.Name; Version = $current.Version; Pattern = $component.Pattern }
+                        [pscustomobject]@{ Name = $component.Name; Version = $current.Version; Pattern = $component.Pattern; ServiceName = $component.ServiceName }
                     }
                 }
             )
@@ -411,7 +413,7 @@ function Get-TwoPintInstallPlan {
             throw "The $($Product.Name) MSI version $version does not match the confirmed version $($Product.AvailableVersion) ($($Product.Source))."
         }
         Assert-TwoPintInstaller $candidate.Path
-        [pscustomobject]@{ Path = $candidate.Path; Name = $component.Name; Pattern = $component.Pattern;
+        [pscustomobject]@{ Path = $candidate.Path; Name = $component.Name; Pattern = $component.Pattern; ServiceName = $component.ServiceName;
             Version = [string]$version; InstalledVersion = $component.Version }
     }
 }
@@ -509,6 +511,26 @@ function Invoke-TwoPintMsi {
     return $process.ExitCode
 }
 
+function Start-TwoPintUpgradedService {
+    param([string]$Name)
+    try {
+        $service = Get-Service -Name $Name -ErrorAction Stop
+        if ($service.StartType -ne 'Automatic') {
+            Write-Activity "Setting $Name startup type to Automatic."
+            Set-Service -Name $Name -StartupType Automatic -ErrorAction Stop
+        }
+        if ($service.Status -ne 'Running') {
+            Write-Activity "Starting $Name after upgrade."
+            Start-Service -Name $Name -ErrorAction Stop
+        }
+        (Get-Service -Name $Name -ErrorAction Stop).WaitForStatus('Running', [TimeSpan]::FromMinutes(5))
+        Write-Activity "$Name is running."
+    }
+    catch {
+        throw "The upgrade installed its MSI, but service $Name could not be configured or started. Check the service and start it manually. $($_.Exception.Message)"
+    }
+}
+
 function Invoke-TwoPintUpgrade {
     param($Request)
     Assert-TwoPintLocalServer ([string]$Request.server) -Administrator
@@ -534,6 +556,7 @@ function Invoke-TwoPintUpgrade {
             }
         }
         $completed = [Collections.Generic.List[string]]::new()
+        $upgradedServices = [Collections.Generic.List[string]]::new()
         foreach ($product in $status | Where-Object { $_.Id -in $selected.id }) {
             $folder = if ($product.Source -eq 'Local ZIP') { Save-TwoPintLocalPackage $product ([string]$Request.downloadPath) }
                 else { Save-TwoPintPackage $product ([string]$Request.downloadPath) }
@@ -567,6 +590,10 @@ function Invoke-TwoPintUpgrade {
                     }
                     if ($code -ne 0) { throw "$($step.Name) failed with installer exit code $code. Remaining upgrades were stopped. Log: $log" }
                     $installedFromRun = $true
+                    if ($step.ServiceName) {
+                        Start-TwoPintUpgradedService $step.ServiceName
+                        $upgradedServices.Add($step.ServiceName)
+                    }
                     # Compare four-part versions so a registry 3.1.2642 matches an MSI 3.1.2642.0, and ignore entries with no usable version.
                     $expectedVersion = ConvertTo-TwoPintVersion $step.Version
                     $updated = @(Get-TwoPintInstalledApps | Where-Object {
@@ -584,6 +611,8 @@ function Invoke-TwoPintUpgrade {
                 throw
             }
         }
+        # A later installer can stop a service that was already started by an earlier component.
+        foreach ($serviceName in $upgradedServices) { Start-TwoPintUpgradedService $serviceName }
         return @{ rebootRequired = $false; completed = @($completed); message = 'Selected installed components were upgraded and verified.'; logs = $WorkDirectory }
     }
     finally { $lease.Dispose() }

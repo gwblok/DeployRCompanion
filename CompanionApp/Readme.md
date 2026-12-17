@@ -389,9 +389,14 @@ does copy files; see [Upgrade from a ZIP file](#upgrade-from-a-zip-file).
    Bundle availability is compared with the StifleR **Server** version, not each
    independently versioned auxiliary component. Standalone auxiliary components
    are listed but do not enable a StifleR Server upgrade.
-5. Services may restart. Installation cannot be cancelled or closed through
+5. After a successful installer, Companion sets its product service to Automatic
+   and starts it if needed, then checks upgraded services again after all installs.
+   This applies to StifleR Server, WmiAgent, ActionHub, Beacon and DeployR; Dashboards
+   has no corresponding service. An absent service or startup failure stops the
+   sequence and is reported for manual attention. Installation cannot be cancelled or closed through
    Companion after confirmation. No automatic reboot is requested; exit codes
-   3010/1641 stop remaining installers and report a manual reboot requirement.
+   3010/1641 stop remaining installers and report a manual reboot requirement;
+   the service for that installer is not started before the reboot.
    Failures stop the sequence; completed upgrades are not rolled back.
 6. After every selected upgrade succeeds without a reboot requirement, Companion
    removes installer files older than the two newest versions of the upgraded

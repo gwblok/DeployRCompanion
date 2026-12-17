@@ -15,6 +15,7 @@
     Author: Copilot
     Created: 2026-12-14
     Change History:
+    2026-12-17 - Test post-upgrade service startup, failure handling and reboot behavior.
     2026-12-17 - Cover checksum byte-order marks and reject missing or duplicate checksum entries.
     2026-12-17 - Cover unreadable local ZIPs, failed-run staging removal and keeping the installed version during cleanup.
     2026-12-14 - Add isolated product-release and installer-orchestration coverage.
@@ -36,6 +37,8 @@ $fixture = @{
     BadSignature = $false; ExitCode = 0; VerifyInstall = $true; Packages = @{}
     ZipFolder = ''; OnlineFails = $false; Downloads = 0; MsiVersions = @{}; ThreePartRegistry = $false
     ChecksumBom = $false; ChecksumString = $false; ChecksumDuplicate = $false; ChecksumWrongFile = $false
+    Services = @{}; ServiceStarts = [Collections.Generic.List[string]]::new()
+    ServiceSettings = [Collections.Generic.List[string]]::new(); FailService = ''; StopEarlierService = $false
 }
 
 function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
@@ -64,6 +67,19 @@ function Reset-Installed {
     $fixture.ChecksumString = $false
     $fixture.ChecksumDuplicate = $false
     $fixture.ChecksumWrongFile = $false
+    $fixture.Services = @{}
+    foreach ($name in @('StifleRServer', 'StifleRWmiAgent', 'StifleRActionHub', 'StifleRBeacon', 'DeployRService')) {
+        $service = [pscustomobject]@{ Name = $name; Status = 'Stopped'; StartType = 'Manual' }
+        $service | Add-Member -MemberType ScriptMethod -Name WaitForStatus -Value {
+            param($Status, $Timeout)
+            if ($this.Status -ne $Status) { throw "$($this.Name) did not reach $Status." }
+        }
+        $fixture.Services[$name] = $service
+    }
+    $fixture.ServiceStarts.Clear()
+    $fixture.ServiceSettings.Clear()
+    $fixture.FailService = ''
+    $fixture.StopEarlierService = $false
     $fixture.MsiVersions = @{}
     $fixture.ZipFolder = ''
 }
@@ -71,6 +87,22 @@ function Get-TwoPintLocalServerUrl { $fixture.Server }
 function Test-TwoPintAdministrator { $fixture.Admin }
 function Get-TwoPintInstalledApps { $fixture.Installed }
 function Write-Activity([string]$Message) { Add-Content -LiteralPath (Join-Path $script:root 'activity.log') -Value $Message }
+function Get-Service {
+    param([string]$Name)
+    if (-not $fixture.Services.ContainsKey($Name)) { throw "Service $Name is missing." }
+    return $fixture.Services[$Name]
+}
+function Set-Service {
+    param([string]$Name, [string]$StartupType)
+    $fixture.ServiceSettings.Add($Name)
+    $fixture.Services[$Name].StartType = $StartupType
+}
+function Start-Service {
+    param([string]$Name)
+    $fixture.ServiceStarts.Add($Name)
+    if ($fixture.FailService -eq $Name) { throw "Service $Name failed to start." }
+    $fixture.Services[$Name].Status = 'Running'
+}
 function Invoke-RestMethod {
     param([string]$Uri, $TimeoutSec, $MaximumRedirection)
     Assert ($Uri.StartsWith('https://releases.2pintsoftware.com/') -and $MaximumRedirection -eq 0) 'Unsafe metadata request.'
@@ -109,6 +141,8 @@ function Get-TwoPintMsiInfo {
         'server.msi' { 'StifleR Server' }
         'dashboard.msi' { 'StifleR Dashboards' }
         'actionhub.msi' { 'StifleR ActionHub' }
+        'wmi.msi' { 'StifleR WmiAgent' }
+        'beacon.msi' { 'StifleR Beacon' }
         'deployr.msi' { 'DeployR' }
         default { throw "Unexpected fixture MSI: $Path" }
     }
@@ -125,6 +159,9 @@ function Invoke-TwoPintMsi {
     param([string]$Path, [string]$LogPath)
     $metadata = Get-TwoPintMsiInfo $Path
     $fixture.Calls.Add($metadata.ProductName)
+    if ($fixture.StopEarlierService -and $metadata.ProductName -eq 'DeployR') {
+        $fixture.Services['StifleRServer'].Status = 'Stopped'
+    }
     if ($fixture.ExitCode -eq 0 -and $fixture.VerifyInstall) {
         foreach ($app in $fixture.Installed | Where-Object { $_.Name -like "*$($metadata.ProductName)" }) {
             # Windows Installer registrations often drop a trailing .0 from the four-part MSI version.
@@ -199,7 +236,7 @@ try {
     foreach ($id in @('StifleRServer', 'DeployR')) {
         $payload = Join-Path $root "$id-payload"
         New-Item -ItemType Directory -Path $payload | Out-Null
-        $files = if ($id -eq 'DeployR') { @('deployr.msi') } else { @('server.msi', 'dashboard.msi', 'actionhub.msi') }
+        $files = if ($id -eq 'DeployR') { @('deployr.msi') } else { @('server.msi', 'dashboard.msi', 'actionhub.msi', 'wmi.msi', 'beacon.msi') }
         foreach ($file in $files) { [IO.File]::WriteAllText((Join-Path $payload $file), 'fixture only - not an MSI') }
         $zip = Join-Path $root "$id.zip"
         if ($id -eq 'StifleRServer') {
@@ -254,9 +291,34 @@ try {
     Assert-Throws { Invoke-TwoPintUpgrade $request } '*publisher signature*'
     Assert ($fixture.Calls.Count -eq 0) 'An untrusted MSI ran.'
     $fixture.BadSignature = $false
+    $fixture.StopEarlierService = $true
     $result = Invoke-TwoPintUpgrade $request
     Assert (-not $result.rebootRequired -and ($fixture.Calls -join ',') -eq 'StifleR Server,StifleR Dashboards,DeployR') 'Installed-only StifleR-first sequence was not preserved.'
+    Assert (($fixture.ServiceSettings -join ',') -eq 'StifleRServer,DeployRService' -and
+        ($fixture.ServiceStarts -join ',') -eq 'StifleRServer,DeployRService,StifleRServer' -and
+        $fixture.Services['StifleRServer'].Status -eq 'Running') 'Upgraded services were not set to automatic, started, and rechecked after later installers.'
     Assert (@(Get-TwoPintProductStatus $fixture.Server $false | Where-Object CanUpgrade).Count -eq 0) 'Successful installs were not verified.'
+    Reset-Installed
+    $fixture.Installed += @(
+        [pscustomobject]@{ Name = '2Pint Software StifleR WmiAgent'; Version = '1.0.1.0' }
+        [pscustomobject]@{ Name = '2Pint Software StifleR ActionHub'; Version = '1.0.1.0' }
+        [pscustomobject]@{ Name = '2Pint Software StifleR Beacon'; Version = '1.0.1.0' }
+    )
+    $fixture.Services['StifleRActionHub'].StartType = 'Automatic'
+    $fixture.Services['StifleRActionHub'].Status = 'Running'
+    $result = Invoke-TwoPintUpgrade (New-UpgradeRequest)
+    Assert (($fixture.ServiceStarts -join ',') -eq 'StifleRServer,StifleRWmiAgent,StifleRBeacon,DeployRService' -and
+        'StifleRActionHub' -notin $fixture.ServiceSettings) 'Optional components or an already-running automatic service were handled incorrectly.'
+    Reset-Installed
+    $request = New-UpgradeRequest
+    $fixture.FailService = 'StifleRServer'
+    Assert-Throws { Invoke-TwoPintUpgrade $request } '*service StifleRServer could not be configured or started*'
+    Assert ($fixture.Calls.Count -eq 1) 'A service startup failure did not stop subsequent installs.'
+    Reset-Installed
+    $request = New-UpgradeRequest
+    $fixture.Services.Remove('StifleRServer')
+    Assert-Throws { Invoke-TwoPintUpgrade $request } '*service StifleRServer could not be configured or started*'
+    Assert ($fixture.Calls.Count -eq 1) 'A missing service did not stop subsequent installs.'
     Reset-Installed
     $request = New-UpgradeRequest
     $fixture.ExitCode = 1603
@@ -266,7 +328,8 @@ try {
     $request = New-UpgradeRequest
     $fixture.ExitCode = 3010
     $result = Invoke-TwoPintUpgrade $request
-    Assert ($result.rebootRequired -and $fixture.Calls.Count -eq 1) 'Reboot-required result did not stop remaining installers.'
+    Assert ($result.rebootRequired -and $fixture.Calls.Count -eq 1 -and $fixture.ServiceStarts.Count -eq 0 -and
+        $fixture.ServiceSettings.Count -eq 0) 'Reboot-required result did not stop remaining installers and defer service startup.'
     Reset-Installed
     $request = New-UpgradeRequest
     $fixture.VerifyInstall = $false

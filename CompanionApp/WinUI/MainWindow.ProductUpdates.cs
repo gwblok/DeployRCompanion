@@ -184,7 +184,7 @@ public sealed partial class MainWindow
             "Companion cannot compare a ZIP you supply with a published checksum, so it records the ZIP's SHA-256 in the activity log, and each installer must carry a valid 2Pint Software signature and the expected version before it runs. Install only ZIPs you downloaded from 2Pint Software.\n\n";
         if (await AskAsync("Upgrade local 2Pint Software?",
             $"{summary}\n\nStifleR is processed before DeployR. Only installed components are upgraded. Preview releases are included only if you explicitly enabled them.\n\n{zipNotice}" +
-            "Stop deployments and other maintenance, and take verified database backups before continuing. Services may restart. This does not create backups or provide automatic rollback.\n\n" +
+            "Stop deployments and other maintenance, and take verified database backups before continuing. Upgraded product services are set to Automatic and started after installation. This does not create backups or provide automatic rollback.\n\n" +
             "The operation cannot be cancelled or closed after confirmation. No automatic reboot is requested; a reboot-required result stops remaining installers.\n\n" +
             $"Packages are retained under {downloadPath}. Detailed activity and MSI logs are saved under {store.DataRoot}\\Runs.\n\n" +
             $"After a fully successful upgrade, Companion removes installer files for the upgraded products that are older than their two newest versions from {ProductZipFolder} and {downloadPath}. Your Downloads folder is never touched.",
