@@ -34,6 +34,7 @@
     Created: 2026-12-15
     Change History:
     2026-12-15 - Add isolated server-to-server transfer operations.
+    2026-12-16 - Check the current item for built-in content and report accurately whether a failed item may have changed the destination.
     2026-12-15 - Validate pinned step versions and match installed compressed import layout.
     2026-12-15 - Exclude built-in content and verify destination dependencies without transferring them.
     2026-12-15 - Report inventory and export progress during transfers.
@@ -447,7 +448,7 @@ function New-TransferPlan {
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Export did not create metadata for $key." }
             Assert-TransferNoLinks $file
             $export = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
-            if ($item.type -in @('ContentItem', 'StepDefinition') -and ($item.readOnly -or $export.readOnly)) {
+            if ($next.type -in @('ContentItem', 'StepDefinition') -and ($detail.readOnly -eq $true -or $export.readOnly -eq $true)) {
                 throw "Built-in $key cannot be included as an exported transfer item."
             }
             if ((Get-TransferGuid ([string]$export.id) 'export') -ne $next.id) { throw "Export returned a different ID for $key." }
@@ -752,6 +753,7 @@ function Invoke-TransferApply {
             $results.Add(@{ key = $item.key; type = $item.type; id = $item.id; action = $action; status = 'Blocked'; error = "Required dependencies were skipped or failed: $names." })
             continue
         }
+        $writeStarted = $false
         try {
             # Recheck the item immediately before a write, not just at initial preflight.
             Assert-TransferItemStaged $Loaded $item
@@ -764,6 +766,7 @@ function Invoke-TransferApply {
                 }
             }
             if ($action -ne 'Reuse') {
+                $writeStarted = $true
                 Invoke-TransferImport $item (Join-Path $Loaded.operation $item.exportPath) $action
             }
             $usable[$item.key] = $true
@@ -771,7 +774,9 @@ function Invoke-TransferApply {
         }
         catch {
             $usable[$item.key] = $false
-            $results.Add(@{ key = $item.key; type = $item.type; id = $item.id; action = $action; status = 'Failed'; error = "The destination may be partially changed. Inspect $($item.key), rerun preflight, and retry. $($_.Exception.Message)" })
+            # Failures before the import starts (stale staging or destination state) leave the destination untouched.
+            $effect = if ($writeStarted) { 'The destination may be partially changed.' } else { 'Nothing was written to the destination for this item.' }
+            $results.Add(@{ key = $item.key; type = $item.type; id = $item.id; action = $action; status = 'Failed'; error = "$effect Inspect $($item.key), rerun preflight, and retry. $($_.Exception.Message)" })
         }
     }
     $complete = @($results | Where-Object { $_.status -notin @('Applied', 'Reused') }).Count -eq 0

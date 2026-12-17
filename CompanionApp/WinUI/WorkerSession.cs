@@ -84,11 +84,16 @@ public sealed class WorkerSession(string workerPath, string dataRoot, bool conta
             if (!process.Start()) throw new WorkerUnavailableException("Could not start the PowerShell worker.");
             processJob?.Add(process);
         }
-        catch (System.ComponentModel.Win32Exception exception)
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or WorkerUnavailableException)
         {
+            // Never leave a half-started process behind; the next call would otherwise hit HasExited on it.
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
             process.Dispose();
             process = null;
-            throw new WorkerUnavailableException($"PowerShell 7 (pwsh.exe) could not start. Install PowerShell 7 and check PATH. {exception.Message}");
+            if (exception is WorkerUnavailableException) throw;
+            throw new WorkerUnavailableException(exception is System.ComponentModel.Win32Exception
+                ? $"PowerShell 7 (pwsh.exe) could not start. Install PowerShell 7 and check PATH. {exception.Message}"
+                : $"The PowerShell worker could not be started. {exception.Message}");
         }
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();

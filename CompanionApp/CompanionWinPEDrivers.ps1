@@ -20,6 +20,7 @@
     Created: 2026-12-15
     Change History:
     2026-12-16 - Accept HP extraction exit code 1168 after validating the extracted driver tree.
+    2026-12-16 - Tolerate ZIP files listed before their folders, reject encoded path separators in Panasonic file names, and keep a locked temporary folder from failing a staged pack.
     2026-12-16 - Support remote publishing using locally staged WinPE driver content.
     2026-12-15 - Add safe vendor discovery, local staging, and guarded DeployR publishing for WinPE driver packs.
 #>
@@ -254,6 +255,8 @@ function Get-WinPEDriverPanasonicSourceFromHtml {
     else { $version = 'V' + $versionMatch.Groups['version'].Value }
     $null = Assert-WinPEDriverVendorUri -Uri $url -Make Panasonic
     $leaf = [uri]::UnescapeDataString([IO.Path]::GetFileName(([uri]$url).AbsolutePath))
+    # The name becomes a local file name, so reject anything (such as an escaped path separator) that is not a plain ZIP name.
+    if ($leaf -notmatch '^[A-Za-z0-9._-]+\.zip$') { throw "Panasonic published an unexpected WinPE ZIP file name '$leaf'." }
     return [pscustomobject]@{ make = 'Panasonic'; version = $version; sourceUrl = $url; fileName = $leaf; format = 'ZIP' }
 }
 
@@ -381,7 +384,8 @@ function Expand-WinPEDriverZip {
                 throw "ZIP entry escaped its extraction root: '$($item.entry.FullName)'."
             }
             if ($item.directory) {
-                $null = New-Item -ItemType Directory -Path $destination -ErrorAction Stop
+                # -Force: a file entry listed earlier may already have created this folder.
+                $null = New-Item -ItemType Directory -Path $destination -Force -ErrorAction Stop
                 continue
             }
             $null = New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force -ErrorAction Stop
@@ -701,7 +705,9 @@ function Save-WinPEDriverPack {
     }
     finally {
         if (-not $preserveTemp -and (Test-Path -LiteralPath $operationTemp)) {
-            Remove-Item -LiteralPath $operationTemp -Recurse -Force -ErrorAction Stop
+            # A locked download (for example, antivirus) must not turn a staged pack into a reported failure.
+            try { Remove-Item -LiteralPath $operationTemp -Recurse -Force -ErrorAction Stop }
+            catch { Write-Activity "The $Make pack was staged, but temporary files at $operationTemp could not be removed: $($_.Exception.Message)" }
         }
     }
 }

@@ -16,6 +16,7 @@
     Created: 2026-12-14
     Change History:
     2026-12-14 - Add cached/downloaded client discovery and validated settings-based content.
+    2026-12-16 - Sort installed StifleR Server versions safely when a registry version is unparseable.
 #>
 
 function Assert-StifleRClientSettings {
@@ -72,7 +73,7 @@ function Get-StifleRClientStatus {
     param($Request)
     Assert-TwoPintLocalServer ([string]$Request.server)
     $installed = @(Get-TwoPintInstalledApps | Where-Object { $_.Name -match '(?i)StifleR Server' })
-    $serverVersion = ($installed | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1).Version
+    $serverVersion = ($installed | Sort-Object { ConvertTo-TwoPintVersion $_.Version } -Descending | Select-Object -First 1).Version
     $cached = @(Get-StifleRClientCache @($Request.cacheRoots))
     $release = $null
     $releaseError = ''

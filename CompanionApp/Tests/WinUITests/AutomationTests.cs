@@ -164,6 +164,18 @@ internal static class AutomationTests
             store.LoadRuns(job.Id).First().Applications.Single(app => app.Outcome == "Updated").ContentStatus == "Active",
             "Run history lost the confirmed upload status when the job status changed.");
 
+        // An HTTP timeout surfaces as TaskCanceledException; it must fail one app, not cancel the run or skip the others.
+        job.VersionStatus = "Active";
+        await engine.RunAsync(job, true, "S-1-5-18", Backend, CancellationToken.None);
+        state.TimeoutVlc = true;
+        var timeoutCode = await engine.RunAsync(job, false, "S-1-5-18", Backend, CancellationToken.None);
+        state.TimeoutVlc = false;
+        var timeoutReport = store.LoadRuns(job.Id).First();
+        Check(timeoutCode == 1 && timeoutReport.Outcome == "Partial failure" && timeoutReport.Applications.Count == 3 &&
+            timeoutReport.Applications.Count(app => app.Outcome == "Failed") == 1 && timeoutReport.Applications.All(app => app.Outcome != "Cancelled"),
+            "A request timeout was treated as a user cancellation.");
+        job.VersionStatus = "In Development";
+
         var old = new AutomationRun { JobId = job.Id, Started = DateTimeOffset.UtcNow.AddDays(-40),
             Finished = DateTimeOffset.UtcNow.AddDays(-40), Outcome = "Succeeded" };
         var incomplete = new AutomationRun { JobId = job.Id, Started = DateTimeOffset.UtcNow.AddDays(-40) };
@@ -330,7 +342,7 @@ internal static class AutomationTests
     private sealed class FakeState
     {
         public int Checks, Downloads, Uploads;
-        public bool FailVlc, UnknownBuild, Updated;
+        public bool FailVlc, UnknownBuild, Updated, TimeoutVlc;
     }
 
     private sealed class FakeBackend(FakeState state, string status) : IAutomationBackend
@@ -345,6 +357,7 @@ internal static class AutomationTests
         public Task<ApplicationRelease> GetReleaseAsync(AutomationApplication app, CancellationToken token)
         {
             if (state.FailVlc && app.AppId == "vlc") throw new IOException("Fixture vendor unavailable.");
+            if (state.TimeoutVlc && app.AppId == "vlc") throw new TaskCanceledException("Fixture HTTP timeout.");
             return Task.FromResult(new ApplicationRelease("2.0", new Uri("https://example.test/installer")));
         }
         public Task<PreparedApplication> PrepareAsync(AutomationApplication app, ApplicationRelease release, string root, CancellationToken token)

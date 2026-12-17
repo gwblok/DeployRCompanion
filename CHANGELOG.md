@@ -11,6 +11,13 @@ Brief project updates; each category's changelog has more detail.
   online release. See [2Pint Software updates](./CompanionApp/Readme.md#2pint-software-updates).
 - Added cleanup of old installers that keeps the two newest versions of each product: a previewed
   **Clean up old installers...** action, plus an automatic cleanup after a fully successful upgrade.
+- Fixed a bug sweep across the app: installs are now verified when Windows registers a three-part
+  version for a four-part MSI; a request timeout fails only that item instead of cancelling a whole
+  scheduled run or screen refresh; a failed download extraction can no longer make cleanup delete a
+  good older version; a failed post-upgrade re-check no longer hides the upgrade result; Cancel no
+  longer discards a session after the operation finished; copied PowerShell examples escape
+  typographic quotes; and several unguarded version parses, ZIP and temp-folder edge cases were
+  hardened.
 - Archived the PowerShell/WPF edition in [CompanionApp/Archive/PowerShell-WPF](./CompanionApp/Archive/PowerShell-WPF/README.md).
   It is feature complete; new development goes into the native WinUI app.
 

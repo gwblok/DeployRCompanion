@@ -32,6 +32,7 @@
     2026-12-15 - Use operation-neutral local-server and administrator errors.
     2026-12-16 - Upgrade from product ZIPs in the ZIP folder, copy newer ZIPs from Downloads, and clean up installers older than the two newest versions.
     2026-12-16 - Compare release, ZIP, MSI and installed versions as four-part versions so 3.1.2642 equals 3.1.2642.0.
+    2026-12-16 - Verify installs against four-part versions, tolerate unparseable installed versions, and remove a failed online extraction so it never counts as a staged version.
 #>
 
 function Get-TwoPintDefinitions {
@@ -415,20 +416,31 @@ function Save-TwoPintPackage {
     param($Product, [string]$Root)
     $folder = Join-Path $Root "$($Product.Id)\$($Product.AvailableVersion)\$([guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Path $folder -Force | Out-Null
-    $zip = Join-Path $folder $Product.Release.FileName
-    Write-Activity "Downloading $($Product.Name) $($Product.AvailableVersion) to $zip"
-    $content = (Invoke-WebRequest -Uri $Product.Release.ChecksumsUrl -TimeoutSec 60 -MaximumRedirection 0).Content
-    $checksums = if ($content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($content) } else { [string]$content }
-    $hashes = @($checksums -split '\r?\n' | Where-Object {
-        $_ -match "^([a-fA-F0-9]{64})\s+\*?$([regex]::Escape($Product.Release.FileName))\s*$"
-    } | ForEach-Object { ($_ -split '\s+')[0] })
-    if ($hashes.Count -ne 1) { throw 'No unique SHA256 checksum exists for the selected release ZIP.' }
-    Invoke-WebRequest -Uri $Product.Release.DownloadUrl -OutFile "$zip.partial" -TimeoutSec 3600 -MaximumRedirection 0 | Out-Null
-    if ((Get-FileHash -LiteralPath "$zip.partial" -Algorithm SHA256).Hash -ne $hashes[0]) { throw 'Downloaded release ZIP failed SHA256 validation.' }
-    Move-Item -LiteralPath "$zip.partial" -Destination $zip
-    $extract = Join-Path $folder 'Extracted'
-    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $extract)
-    return Expand-TwoPintNestedZips $extract
+    try {
+        $zip = Join-Path $folder $Product.Release.FileName
+        Write-Activity "Downloading $($Product.Name) $($Product.AvailableVersion) to $zip"
+        $content = (Invoke-WebRequest -Uri $Product.Release.ChecksumsUrl -TimeoutSec 60 -MaximumRedirection 0).Content
+        $checksums = if ($content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($content) } else { [string]$content }
+        $hashes = @($checksums -split '\r?\n' | Where-Object {
+            $_ -match "^([a-fA-F0-9]{64})\s+\*?$([regex]::Escape($Product.Release.FileName))\s*$"
+        } | ForEach-Object { ($_ -split '\s+')[0] })
+        if ($hashes.Count -ne 1) { throw 'No unique SHA256 checksum exists for the selected release ZIP.' }
+        Invoke-WebRequest -Uri $Product.Release.DownloadUrl -OutFile "$zip.partial" -TimeoutSec 3600 -MaximumRedirection 0 | Out-Null
+        if ((Get-FileHash -LiteralPath "$zip.partial" -Algorithm SHA256).Hash -ne $hashes[0]) { throw 'Downloaded release ZIP failed SHA256 validation.' }
+        Move-Item -LiteralPath "$zip.partial" -Destination $zip
+        $extract = Join-Path $folder 'Extracted'
+        [IO.Compression.ZipFile]::ExtractToDirectory($zip, $extract)
+        return Expand-TwoPintNestedZips $extract
+    }
+    catch {
+        # A half-extracted run folder would otherwise look like a finished version to cleanup and the StifleR Client cache.
+        Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+        $versionFolder = Split-Path -Parent $folder
+        if (-not (Get-ChildItem -LiteralPath $versionFolder -Force -ErrorAction SilentlyContinue)) {
+            Remove-Item -LiteralPath $versionFolder -Force -ErrorAction SilentlyContinue
+        }
+        throw
+    }
 }
 
 function Expand-TwoPintNestedZips {
@@ -523,7 +535,7 @@ function Invoke-TwoPintUpgrade {
             foreach ($step in $plan) {
                 Assert-TwoPintLocalServer ([string]$Request.server) -Administrator
                 $current = Get-TwoPintInstalledApps | Where-Object { $_.Name -match $step.Pattern } |
-                    Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1
+                    Sort-Object { ConvertTo-TwoPintVersion $_.Version } -Descending | Select-Object -First 1
                 if ($null -eq $current -or $current.Version -ne $step.InstalledVersion) {
                     throw "The installation changed for $($step.Name). Refresh versions and review again."
                 }
@@ -544,7 +556,12 @@ function Invoke-TwoPintUpgrade {
                     return @{ rebootRequired = $true; completed = @($completed); message = "$($step.Name) requires a reboot. Remaining upgrades have not run. Reboot manually, then refresh versions."; logs = $WorkDirectory }
                 }
                 if ($code -ne 0) { throw "$($step.Name) failed with installer exit code $code. Remaining upgrades were stopped. Log: $log" }
-                $updated = @(Get-TwoPintInstalledApps | Where-Object { $_.Name -match $step.Pattern -and [version]$_.Version -ge [version]$step.Version })
+                # Compare four-part versions so a registry 3.1.2642 matches an MSI 3.1.2642.0, and ignore entries with no usable version.
+                $expectedVersion = ConvertTo-TwoPintVersion $step.Version
+                $updated = @(Get-TwoPintInstalledApps | Where-Object {
+                    $installedVersion = ConvertTo-TwoPintVersion $_.Version
+                    $_.Name -match $step.Pattern -and $null -ne $installedVersion -and $installedVersion -ge $expectedVersion
+                })
                 if (-not $updated.Count) { throw "Installer exited successfully but $($step.Name) $($step.Version) could not be verified in the registry. Log: $log" }
                 $completed.Add("$($step.Name) $($step.Version)")
             }

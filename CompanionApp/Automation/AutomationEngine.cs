@@ -79,14 +79,15 @@ public sealed class AutomationEngine(AutomationStore store)
                     }
                     Log(result.Summary);
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
                     result.Outcome = "Cancelled";
                     store.SaveRun(run);
                     throw;
                 }
-                catch (Exception exception) when (exception is not OperationCanceledException)
+                catch (Exception exception)
                 {
+                    // An HttpClient timeout is also an OperationCanceledException; it fails this app, not the whole run.
                     result.Outcome = "Failed";
                     result.Error = exception.Message;
                     Log(result.Summary);
@@ -99,10 +100,11 @@ public sealed class AutomationEngine(AutomationStore store)
         }
         catch (Exception exception)
         {
-            run.Outcome = exception is OperationCanceledException ? "Cancelled" : "Failed";
+            var cancelled = exception is OperationCanceledException && token.IsCancellationRequested;
+            run.Outcome = cancelled ? "Cancelled" : "Failed";
             run.Error = exception.Message;
             Log($"{run.Outcome}: {run.Error}");
-            return exception is OperationCanceledException ? 2 : 1;
+            return cancelled ? 2 : 1;
         }
         finally
         {

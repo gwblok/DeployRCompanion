@@ -228,11 +228,14 @@ public sealed partial class MainWindow
             var message = outcome.Result["message"]?.GetValue<string>()
                 ?? throw new InvalidDataException("The upgrade did not return a completion message.");
             var cleanup = reboot ? "" : await CleanUpAfterUpgradeAsync(updates, downloadPath, selected.Select(row => row.Id).ToHashSet());
+            var refreshWarning = "";
+            // The upgrade already succeeded; a failed re-check must not hide that result.
             try { await RefreshProductUpdatesAsync(CancellationToken.None); }
+            catch (Exception exception) { refreshWarning = $"\nThe version re-check failed: {exception.Message}"; }
             finally { productRunDirectory = outcome.RunDirectory; }
             Notify(reboot ? "Reboot required" : "Product upgrades completed",
-                $"{message}{(cleanup.Length == 0 ? "" : $"\n{cleanup}")}\nLogs: {outcome.RunDirectory}",
-                reboot ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
+                $"{message}{(cleanup.Length == 0 ? "" : $"\n{cleanup}")}{refreshWarning}\nLogs: {outcome.RunDirectory}",
+                reboot || refreshWarning.Length > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
         }
         finally
         {

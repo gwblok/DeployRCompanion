@@ -34,6 +34,7 @@
     Created: 2026-12-10
     Change History:
     2026-12-16 - Pass ZIP and Downloads folders to product checks and add the confirmed ProductCleanup action.
+    2026-12-16 - Ignore unparseable or oversized build numbers in Office/application versions and keep a locked temporary image from failing a verified upload.
     2026-12-16 - Delete a confirmed content item after validating its current version list.
     2026-12-16 - Read the DeployR boot-image generation status from lastGeneratedStatus.
     2026-12-16 - Allow elevated WinPE preparation and publishing to remote DeployR servers.
@@ -537,6 +538,15 @@ function Invoke-DashboardRequest {
     Invoke-RestMethod @parameters
 }
 
+function ConvertTo-CompanionVersion {
+    param([string]$Text)
+    # A description can hold a number larger than Int32 (for example a timestamp); skip it
+    # instead of letting the cast abort the whole status or upload request.
+    $parsed = $null
+    if ([version]::TryParse($Text, [ref]$parsed)) { return $parsed }
+    return $null
+}
+
 function Get-UploadedOfficeBuild {
     param([string]$BaseUrl, [string]$Id, [switch]$Application)
     $builds = @()
@@ -548,7 +558,8 @@ function Get-UploadedOfficeBuild {
             if ($version.contentSize -le 0) { continue }
             $pattern = if ($Application) { '\b\d+\.\d+(?:\.\d+){0,2}\b' } else { '\b\d+\.\d+\.\d+\.\d+\b' }
             foreach ($match in [regex]::Matches([string]$version.description, $pattern)) {
-                $build = [version]$match.Value
+                $build = ConvertTo-CompanionVersion $match.Value
+                if ($null -eq $build) { continue }
                 $builds += if ($Application) { [version]::new($build.Major, $build.Minor, [Math]::Max($build.Build, 0), [Math]::Max($build.Revision, 0)) } else { $build }
             }
         }
@@ -623,7 +634,8 @@ function Get-UploadedApplicationBuild {
             if ($Architecture -and $Architecture -notin @($version.tags)) { continue }
             if (-not (Test-ApplicationLanguageTag -Tags @($version.tags) -Language $Language)) { continue }
             foreach ($match in [regex]::Matches([string]$version.description, '\b\d+\.\d+(?:\.\d+){0,2}\b')) {
-                $value = [version]$match.Value
+                $value = ConvertTo-CompanionVersion $match.Value
+                if ($null -eq $value) { continue }
                 [version]::new($value.Major, $value.Minor, [Math]::Max($value.Build, 0), [Math]::Max($value.Revision, 0))
             }
         }
@@ -1031,7 +1043,8 @@ try {
                     foreach ($version in @($item.versions | Where-Object { $_.contentSize -gt 0 })) {
                         $pattern = if ($Action -eq 'OfficeStatus') { '\b\d+\.\d+\.\d+\.\d+\b' } else { '\b\d+\.\d+(?:\.\d+){0,2}\b' }
                         foreach ($match in [regex]::Matches([string]$version.description, $pattern)) {
-                            $value = [version]$match.Value
+                            $value = ConvertTo-CompanionVersion $match.Value
+                            if ($null -eq $value) { continue }
                             if ($Action -eq 'OfficeStatus') { $value }
                             else { [version]::new($value.Major, $value.Minor, [Math]::Max($value.Build, 0), [Math]::Max($value.Revision, 0)) }
                         }
@@ -1295,7 +1308,11 @@ try {
                 }
                 finally {
                     foreach ($lease in $clientLeases) { $lease.Dispose() }
-                    if (Test-Path -LiteralPath $imagePath) { Remove-Item -LiteralPath $imagePath -Force -ErrorAction Stop }
+                    # A locked temporary image (for example, antivirus) must not turn a verified upload into a failure or hide the real error.
+                    if (Test-Path -LiteralPath $imagePath) {
+                        try { Remove-Item -LiteralPath $imagePath -Force -ErrorAction Stop }
+                        catch { Write-Activity "Could not remove the temporary image $imagePath. Delete it manually. $($_.Exception.Message)" }
+                    }
                 }
             }
         }

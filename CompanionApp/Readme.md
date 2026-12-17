@@ -358,7 +358,8 @@ a build, or when you want a build that is newer than the published release.
      matching ZIP that is newer than the installed product into the ZIP folder.
      Companion reads Downloads but never changes or deletes anything there. A file
      that is still downloading, changed while it was copied, or is not a readable
-     ZIP is not copied and is tried again at the next check.
+     ZIP is not copied. Retry the import by selecting **Check versions** after the
+     download is complete and the file is stable and readable.
    - Save the ZIP directly in the ZIP folder,
      `%ProgramData%\DeployRCompanion\ProductZips`. **Open ZIP folder** on the Product
      updates page opens it. Companion creates the folder when it checks versions.

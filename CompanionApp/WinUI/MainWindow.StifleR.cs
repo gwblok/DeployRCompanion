@@ -166,7 +166,7 @@ public sealed partial class MainWindow
             var error = result["releaseError"]?.GetValue<string>();
             if (!string.IsNullOrEmpty(error)) errors.Add(error);
         }
-        catch (Exception exception) when (exception is IOException or InvalidOperationException or UnauthorizedAccessException or JsonException)
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or UnauthorizedAccessException or JsonException or InvalidDataException)
         {
             StifleROnlineVersion.Text = StifleRServerVersion.Text = "Check failed";
             errors.Add(exception.Message);
@@ -182,7 +182,7 @@ public sealed partial class MainWindow
                 StifleRItemVersion.Text = id.Length == 0 ? "Not created" : build.Length > 0 ? build : "Version unknown";
                 StifleRItemDetail.Text = StifleRContentName.Text.Trim() + (id.Length > 0 ? $" | Content version {match["latestVersion"]}" : "");
             }
-            catch (Exception exception) when (exception is IOException or InvalidOperationException or UnauthorizedAccessException or JsonException)
+            catch (Exception exception) when (exception is IOException or InvalidOperationException or UnauthorizedAccessException or JsonException or InvalidDataException)
             {
                 StifleRItemVersion.Text = "Check failed";
                 errors.Add(exception.Message);

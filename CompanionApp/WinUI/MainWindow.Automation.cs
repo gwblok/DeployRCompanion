@@ -394,8 +394,8 @@ public sealed partial class MainWindow
         await RefreshAutomationAsync(token);
         var rows = (IEnumerable<AutomationJobRow>)AutomationJobs.ItemsSource;
         loadingAutomation = true;
-        AutomationJobs.SelectedItem = rows.Single(row => row.Job.Id == job.Id);
-        loadingAutomation = false;
+        try { AutomationJobs.SelectedItem = rows.SingleOrDefault(row => row.Job.Id == job.Id); }
+        finally { loadingAutomation = false; }
         SetAutomationView(AutomationView.Details);
         await RefreshAutomationAsync(token);
         Notify("Task saved and disabled", "Verify SYSTEM access, then enable the task. App Settings were not saved or changed.", InfoBarSeverity.Success);

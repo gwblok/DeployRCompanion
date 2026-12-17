@@ -74,7 +74,8 @@ internal static class PowerShellGuideCatalog
 {
     internal sealed record Entry(string Title, string Script, string Note = "");
 
-    private static string Quote(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
+    // PowerShell treats the typographic single quotes as quote characters too, so each must be doubled inside a literal string.
+    internal static string Quote(string value) => "'" + System.Text.RegularExpressions.Regex.Replace(value, "['\u2018\u2019\u201A\u201B]", "$0$0") + "'";
 
     private static JsonObject ToJson(object request) =>
         JsonSerializer.SerializeToNode(request, request.GetType(), CompanionJson.Options) as JsonObject ?? [];

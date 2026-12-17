@@ -32,7 +32,7 @@ $fixture = @{
     Server = 'https://local.example.test:7281'; Admin = $true; ReleaseVersion = '1.0.2.0'
     Calls = [Collections.Generic.List[string]]::new(); Http = 0; BadHash = $false
     BadSignature = $false; ExitCode = 0; VerifyInstall = $true; Packages = @{}
-    ZipFolder = ''; OnlineFails = $false; Downloads = 0; MsiVersions = @{}
+    ZipFolder = ''; OnlineFails = $false; Downloads = 0; MsiVersions = @{}; ThreePartRegistry = $false
 }
 
 function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
@@ -56,6 +56,7 @@ function Reset-Installed {
     $fixture.ExitCode = 0
     $fixture.VerifyInstall = $true
     $fixture.OnlineFails = $false
+    $fixture.ThreePartRegistry = $false
     $fixture.MsiVersions = @{}
     $fixture.ZipFolder = ''
 }
@@ -113,7 +114,8 @@ function Invoke-TwoPintMsi {
     $fixture.Calls.Add($metadata.ProductName)
     if ($fixture.ExitCode -eq 0 -and $fixture.VerifyInstall) {
         foreach ($app in $fixture.Installed | Where-Object { $_.Name -like "*$($metadata.ProductName)" }) {
-            $app.Version = $metadata.ProductVersion
+            # Windows Installer registrations often drop a trailing .0 from the four-part MSI version.
+            $app.Version = if ($fixture.ThreePartRegistry) { $metadata.ProductVersion -replace '\.0$', '' } else { $metadata.ProductVersion }
         }
     }
     return $fixture.ExitCode
@@ -241,6 +243,12 @@ try {
     $fixture.VerifyInstall = $false
     Assert-Throws { Invoke-TwoPintUpgrade $request } '*could not be verified*'
     Assert ($fixture.Calls.Count -eq 1) 'Unverified install was treated as successful.'
+    Reset-Installed
+    $request = New-UpgradeRequest
+    $fixture.ThreePartRegistry = $true
+    $result = Invoke-TwoPintUpgrade $request
+    Assert (-not $result.rebootRequired -and $fixture.Calls.Count -eq 3) 'An install whose registry version drops the trailing .0 was not verified.'
+    Reset-Installed
     $fixture.Installed = @()
     Assert (@(Get-TwoPintProductStatus $fixture.Server $false | Where-Object CanUpgrade).Count -eq 0) 'Missing products were offered for installation.'
     $fixture.Installed = @([pscustomobject]@{ Name = 'StifleR Dashboards'; Version = '1.0.1.0' })

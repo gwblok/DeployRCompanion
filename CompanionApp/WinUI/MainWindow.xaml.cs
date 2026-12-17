@@ -341,8 +341,8 @@ public sealed partial class MainWindow : Window
         ContentVersions.ItemsSource = item.Versions;
         BootRegenerateCommandPanel.Visibility = serverSection == "boot" ? Visibility.Visible : Visibility.Collapsed;
         BootRegenerateCommand.Text = serverSection == "boot"
-            ? $"Import-Module -Name '{settings.ModulePath.Replace("'", "''")}'\n" +
-              $"Connect-DeployR -Url '{settings.Server.Replace("'", "''")}' -Passcode (Read-Host 'DeployR passcode' -MaskInput)\n" +
+            ? $"Import-Module -Name {PowerShellGuideCatalog.Quote(settings.ModulePath)}\n" +
+              $"Connect-DeployR -Url {PowerShellGuideCatalog.Quote(settings.Server)} -Passcode (Read-Host 'DeployR passcode' -MaskInput)\n" +
               $"Invoke-DeployRRestMethod -RelativeUri '/v1/BootImage/{Guid.Parse(item.Id):D}/Generate?regenerate=true' -Method POST"
             : "";
     }
@@ -1062,7 +1062,7 @@ public sealed partial class MainWindow : Window
         SetBusy(true);
         Feedback.IsOpen = false;
         try { await operation(cancellation.Token); }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
             SetConnection(null, "Not connected - operation cancelled");
             ActivityBox.Text += "\nOperation cancelled. Already imported items and applied metadata changes are not rolled back.";
@@ -1300,7 +1300,7 @@ public sealed partial class MainWindow : Window
                     ? $"Content item '{OfficeName.Text.Trim()}' does not exist on {settings.Server}."
                     : $"Content item '{OfficeName.Text.Trim()}' exists on {settings.Server}.\nLast updated: {updatedText}\nUploaded build: {(build.Length == 0 ? "Unknown (no build recorded on uploaded versions)" : build)}";
             }
-            catch (Exception exception) when (exception is not (OperationCanceledException or WorkerUnavailableException))
+            catch (Exception exception) when (!token.IsCancellationRequested && exception is not WorkerUnavailableException)
             {
                 OfficeServerStatus.Text = $"Server status unavailable: {exception.Message}";
                 errors.Add(exception.Message);
@@ -1315,7 +1315,7 @@ public sealed partial class MainWindow : Window
                 pinned = (string?)configuration.Root.Element("Add")!.Attribute("Version");
                 if (!string.IsNullOrWhiteSpace(pinned)) OfficeOnlineStatus.Text += $"\nConfigured XML build: {pinned}";
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (!token.IsCancellationRequested)
             {
                 OfficeOnlineStatus.Text = $"Online build unavailable: {exception.Message}";
                 errors.Add(exception.Message);
@@ -1329,7 +1329,7 @@ public sealed partial class MainWindow : Window
                 uploaded, online ?? throw new InvalidDataException("Missing online Office build."),
                 channel ?? throw new InvalidDataException("Missing Office channel."), pinned);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             ClearOfficeStatus();
             throw;
@@ -1452,7 +1452,7 @@ public sealed partial class MainWindow : Window
                 inventory = result["items"] as JsonArray ?? throw new InvalidDataException("Application status returned no items.");
                 if (inventory.Count != applicationCards.Count) throw new InvalidDataException("Application status returned an incomplete list.");
             }
-            catch (Exception exception) when (exception is not (OperationCanceledException or WorkerUnavailableException))
+            catch (Exception exception) when (!token.IsCancellationRequested && exception is not WorkerUnavailableException)
             {
                 foreach (var card in applicationCards) card.ServerStatus.Text = "DeployR: Lookup failed";
                 errors.Add(exception.Message);
@@ -1483,7 +1483,7 @@ public sealed partial class MainWindow : Window
                     : ApplicationPackage.ParseVersion(card.Release.Version) > ApplicationPackage.ParseVersion(installed)
                         ? "Update available" : "Up to date";
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (!token.IsCancellationRequested)
             {
                 card.OnlineStatus.Text = $"Online: Lookup failed - {exception.Message}";
                 card.State.Text = "Lookup failed";
@@ -1562,7 +1562,7 @@ public sealed partial class MainWindow : Window
                     ? "DeployR: Refresh versions for current metadata"
                     : $"DeployR: {plan.Release.Version} | Refresh versions for current metadata";
             }
-            catch (Exception exception) when (exception is not (OperationCanceledException or WorkerUnavailableException))
+            catch (Exception exception) when (!token.IsCancellationRequested && exception is not WorkerUnavailableException)
             {
                 plan.Card.State.Text = $"Failed - {exception.Message}";
                 failures.Add($"{plan.Card.Definition.Name}: {exception.Message}");
@@ -1624,6 +1624,8 @@ public sealed partial class MainWindow : Window
         try
         {
             if (await AskAsync("Cancel this operation?", "Already imported items and applied metadata changes will remain on the server. The authenticated worker session will be discarded.", "Cancel operation", "Keep working") != ContentDialogResult.Primary) return;
+            // The operation may have finished while the dialog was open; do not discard a session nothing is using.
+            if (!busy || installingProducts || backupRunning) return;
             operationCancellation?.Cancel();
             worker.Stop();
             ResetTransferDestination();
