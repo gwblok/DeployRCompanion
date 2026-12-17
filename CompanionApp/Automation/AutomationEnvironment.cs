@@ -17,6 +17,9 @@ public static class AutomationEnvironment
     public static string LegacyDataRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
         "DeployRCompanionAutomation");
     public static string InstallRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "DeployRCompanionAutomation");
+    public const string RunnerFileName = "DeployRCompanion.Runner.exe";
+    // Builds before 2026-12-17 named the runner DeployRMarket.Runner. Jobs saved then keep using that installed copy until saved again.
+    public const string LegacyRunnerFileName = "DeployRMarket.Runner.exe";
     public static string ModulePath => new CompanionSettings().ModulePath;
     public static string PowerShellPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"PowerShell\7\pwsh.exe");
     public static bool IsAdministrator => new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);

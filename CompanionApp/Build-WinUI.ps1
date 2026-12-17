@@ -39,6 +39,7 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-17 - Build the runner as DeployRCompanion.Runner and remove DeployRMarket.Runner files left by older builds.
     2026-12-17 - Support -Publish from the GitHub Actions release workflow (GH_TOKEN and job summary).
     2026-12-17 - Add -Publish to release the ZIP on GitHub, where the app checks for updates.
     2026-12-17 - Verify the client helper that the worker dot-sources is included in the runner payload.
@@ -119,9 +120,15 @@ if ($LASTEXITCODE -ne 0 -or -not ($sdks -match '^10\.')) { throw 'Install a .NET
 # Bundle the native and managed runtimes; keep the worker scripts alongside the EXE.
 & $DotNetPath publish (Join-Path $PSScriptRoot 'WinUI\DeployRCompanion.WinUI.csproj') -c Release -p:Platform=x64 "-p:Version=$buildVersion" -r win-x64 --self-contained true -o $OutputDirectory --nologo
 if ($LASTEXITCODE -ne 0) { throw 'The WinUI publish failed. Review the build output above.' }
-& $DotNetPath publish (Join-Path $PSScriptRoot 'AutomationRunner\DeployRMarket.Runner.csproj') -c Release "-p:Version=$buildVersion" -r win-x64 --self-contained true -o (Join-Path $OutputDirectory 'Runner') --nologo
+# Builds before 2026-12-17 named the runner DeployRMarket.Runner. Publishing does not clear the output folder,
+# so remove those files to keep them out of the release ZIP.
+$runnerOutput = Join-Path $OutputDirectory 'Runner'
+if (Test-Path -LiteralPath $runnerOutput -PathType Container) {
+    Get-ChildItem -LiteralPath $runnerOutput -Filter 'DeployRMarket.Runner.*' -File | Remove-Item -Force
+}
+& $DotNetPath publish (Join-Path $PSScriptRoot 'AutomationRunner\DeployRCompanion.Runner.csproj') -c Release "-p:Version=$buildVersion" -r win-x64 --self-contained true -o $runnerOutput --nologo
 if ($LASTEXITCODE -ne 0) { throw 'The automation runner publish failed. Review the build output above.' }
-foreach ($file in @('DeployRCompanion.exe', 'DeployRCompanion.pri', 'Worker\CompanionWorker.ps1', 'Worker\CompanionTransfer.ps1', 'Worker\CompanionBackup.ps1', 'Worker\CompanionClient.ps1', 'Worker\CompanionCommandTrace.ps1', 'Worker\CompanionProductUpdates.ps1', 'Worker\CompanionStifleRClient.ps1', 'Worker\CompanionWinPEDrivers.ps1', 'Migrate-CompanionData.ps1', 'Runner\DeployRMarket.Runner.exe', 'Runner\Worker\CompanionWorker.ps1', 'Runner\Worker\CompanionClient.ps1', 'Runner\Worker\CompanionCommandTrace.ps1', 'Runner\Worker\CompanionTransfer.ps1', 'Runner\Worker\CompanionBackup.ps1', 'Runner\Worker\CompanionProductUpdates.ps1', 'Runner\Worker\CompanionStifleRClient.ps1', 'Runner\Worker\CompanionWinPEDrivers.ps1')) {
+foreach ($file in @('DeployRCompanion.exe', 'DeployRCompanion.pri', 'Worker\CompanionWorker.ps1', 'Worker\CompanionTransfer.ps1', 'Worker\CompanionBackup.ps1', 'Worker\CompanionClient.ps1', 'Worker\CompanionCommandTrace.ps1', 'Worker\CompanionProductUpdates.ps1', 'Worker\CompanionStifleRClient.ps1', 'Worker\CompanionWinPEDrivers.ps1', 'Migrate-CompanionData.ps1', 'Runner\DeployRCompanion.Runner.exe', 'Runner\Worker\CompanionWorker.ps1', 'Runner\Worker\CompanionClient.ps1', 'Runner\Worker\CompanionCommandTrace.ps1', 'Runner\Worker\CompanionTransfer.ps1', 'Runner\Worker\CompanionBackup.ps1', 'Runner\Worker\CompanionProductUpdates.ps1', 'Runner\Worker\CompanionStifleRClient.ps1', 'Runner\Worker\CompanionWinPEDrivers.ps1')) {
     if (-not (Test-Path -LiteralPath (Join-Path $OutputDirectory $file) -PathType Leaf)) { throw "Publish is missing '$file'." }
 }
 

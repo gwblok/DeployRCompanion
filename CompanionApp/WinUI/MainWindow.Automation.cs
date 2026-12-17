@@ -197,7 +197,7 @@ public sealed partial class MainWindow
                 if (!tasks.Any(task => task.Id == taskId && task.Running)) run.Outcome = "Interrupted (no completion recorded)";
             }
             // Saved tasks keep the runner copy installed when they were saved; compare it with the runner in this build.
-            var bundledRunner = CompanionUpdate.ReadFileVersion(Path.Combine(AppContext.BaseDirectory, "Runner", "DeployRMarket.Runner.exe"));
+            var bundledRunner = CompanionUpdate.ReadFileVersion(Path.Combine(AppContext.BaseDirectory, "Runner", AutomationEnvironment.RunnerFileName));
             var runnerWarnings = new Dictionary<string, string?>(StringComparer.Ordinal);
             foreach (var job in jobs) runnerWarnings[job.Id] = CompanionUpdate.RunnerWarning(CompanionUpdate.ReadFileVersion(job.RunnerPath), bundledRunner);
             return (jobs, tasks, runs, warnings, runnerWarnings);

@@ -57,10 +57,22 @@ internal static class AutomationTests
         var job = new AutomationJob
         {
             Name = "Nightly apps", Server = "https://example.test:7281",
-            RunnerPath = @"C:\Program Files\DeployRMarket\fixture\DeployRMarket.Runner.exe",
+            RunnerPath = @"C:\Program Files\DeployRCompanionAutomation\fixture\DeployRCompanion.Runner.exe",
             Applications = new[] { "vlc", "jiffshot", "7zip" }.Select(id =>
                 new AutomationApplication { AppId = id, ContentId = Guid.NewGuid().ToString() }).ToList()
         };
+        // Jobs saved before the runner rename keep loading; any other executable is still refused.
+        var currentRunner = job.RunnerPath;
+        job.RunnerPath = Path.Combine(Path.GetDirectoryName(currentRunner)!, AutomationEnvironment.LegacyRunnerFileName);
+        store.SaveJob(job);
+        Check(store.LoadJob(job.Id).RunnerPath == job.RunnerPath, "A job saved with the previous runner name no longer loads.");
+        job.RunnerPath = Path.Combine(Path.GetDirectoryName(currentRunner)!, "other.exe");
+        var otherRunner = false;
+        try { store.SaveJob(job); }
+        catch (InvalidDataException) { otherRunner = true; }
+        Check(otherRunner, "A job accepted an executable other than the automation runner.");
+        job.RunnerPath = currentRunner;
+        Console.WriteLine("PASS: jobs saved with the previous DeployRMarket runner name still load, and other executables are refused");
         store.SaveJob(job);
         var saved = File.ReadAllText(store.JobPath(job.Id));
         var legacyConfiguration = System.Text.Json.Nodes.JsonNode.Parse(saved)!.AsObject();

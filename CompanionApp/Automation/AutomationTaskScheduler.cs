@@ -329,10 +329,14 @@ public sealed class AutomationTaskScheduler
     public string InstallRunner(string source)
     {
         if (List().Any(task => task.Running)) throw new InvalidOperationException("Wait for running DeployR Companion tasks to finish before installing or saving a job.");
-        if (!File.Exists(Path.Combine(source, "DeployRMarket.Runner.exe")))
+        if (!File.Exists(Path.Combine(source, AutomationEnvironment.RunnerFileName)))
             throw new FileNotFoundException("The portable Runner folder is missing. Extract the complete release.");
         AutomationStore.EnsureNoLinks(source, recursive: true);
-        var files = Directory.GetFiles(source, "*", SearchOption.AllDirectories).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        // Extracting an update over an older build leaves its DeployRMarket.Runner files behind; they are not part of this runner.
+        var legacyPrefix = Path.GetFileNameWithoutExtension(AutomationEnvironment.LegacyRunnerFileName) + ".";
+        var files = Directory.GetFiles(source, "*", SearchOption.AllDirectories)
+            .Where(file => !Path.GetFileName(file).StartsWith(legacyPrefix, StringComparison.OrdinalIgnoreCase))
+            .Order(StringComparer.OrdinalIgnoreCase).ToArray();
         using var fingerprint = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (var file in files)
         {
@@ -366,7 +370,7 @@ public sealed class AutomationTaskScheduler
             if (!SHA256.HashData(original).SequenceEqual(SHA256.HashData(copy)))
                 throw new IOException("The installed automation runner does not match the portable release.");
         }
-        var executable = Path.Combine(destination, "DeployRMarket.Runner.exe");
+        var executable = Path.Combine(destination, AutomationEnvironment.RunnerFileName);
         AutomationEnvironment.RequireTrustedPath(executable);
         return executable;
     }

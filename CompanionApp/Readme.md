@@ -550,8 +550,13 @@ also renames its Windows task. The old task is disabled before its replacement i
 and removed only after registration succeeds; running jobs cannot be moved.
 The empty legacy folder is removed after its last task is moved. Saved job IDs,
 settings, and Companion run reports are retained; Windows Task Scheduler history
-is not transferred. The runner's internal executable name remains unchanged for
-compatibility with existing installations.
+is not transferred. The automation runner is now `DeployRCompanion.Runner.exe`.
+Tasks saved by builds before 2026-12-17 keep running the installed
+`DeployRMarket.Runner.exe` until you edit and save them, which installs the
+renamed runner; then verify SYSTEM again. **Scheduled Tasks** lists them under
+**Automation runner needs updating**. After extracting an update over an older
+folder, the `Runner\DeployRMarket.Runner.*` files left behind are not used and can
+be deleted.
 
 If an older build shows `(36,8):Count` when selecting **Verify SYSTEM**, its
 verification task definition contains a retry interval without a valid retry

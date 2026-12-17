@@ -4,7 +4,7 @@ using DeployRCompanion;
 try
 {
     if (args.Length != 2 || args[0] is not ("--run" or "--verify"))
-        throw new ArgumentException("Usage: DeployRMarket.Runner.exe --run|--verify <job-id>");
+        throw new ArgumentException($"Usage: {AutomationEnvironment.RunnerFileName} --run|--verify <job-id>");
     AutomationEnvironment.RequireAdministrator();
     AutomationEnvironment.RequireTrustedPath(Environment.ProcessPath!);
     if (!WindowsIdentity.GetCurrent().IsSystem)

@@ -79,7 +79,8 @@ public sealed class AutomationJob
         if (!Uri.TryCreate(Server, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
             uri.UserInfo.Length > 0 || uri.AbsolutePath != "/" || uri.Query.Length > 0 || uri.Fragment.Length > 0)
             throw new InvalidDataException("The local DeployR server must have an HTTPS root URL.");
-        if (requireRunner && (!Path.IsPathFullyQualified(RunnerPath) || Path.GetFileName(RunnerPath) != "DeployRMarket.Runner.exe"))
+        if (requireRunner && (!Path.IsPathFullyQualified(RunnerPath) ||
+            Path.GetFileName(RunnerPath) is not (AutomationEnvironment.RunnerFileName or AutomationEnvironment.LegacyRunnerFileName)))
             throw new InvalidDataException("The installed automation runner is missing.");
         if (Frequency is not ("Daily" or "Weekly") || DayOfWeek is < 0 or > 6 ||
             Hour is < 0 or > 23 || Minute is < 0 or > 59 || RetentionDays is < 1 or > 365)

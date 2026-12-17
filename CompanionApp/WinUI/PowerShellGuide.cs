@@ -128,7 +128,7 @@ internal static class PowerShellGuideCatalog
                 "Get-ScheduledTask -TaskPath '\\DeployR Companion\\' | ForEach-Object {\n" +
                 "    $info = Get-ScheduledTaskInfo -TaskName $_.TaskName -TaskPath $_.TaskPath\n" +
                 "    [pscustomobject]@{ TaskName = $_.TaskName; State = $_.State; NextRun = $info.NextRunTime }\n" +
-                "}\n# Companion registers tasks as SYSTEM and uses DeployRMarket.Runner.exe --run <job-id>.",
+                "}\n# Companion registers tasks as SYSTEM and uses DeployRCompanion.Runner.exe --run <job-id>.",
             "scripts" =>
                 "# Scripts are not currently imported by Companion.\n" +
                 "# Browse the DeployR Companion Scripts repository and run a reviewed script separately.",
@@ -321,7 +321,7 @@ internal static class PowerShellGuideCatalog
             "ProductUpgrade" => "This is an installer invocation example, not the verified Companion upgrade workflow. Confirm package signature and vendor-specific switches first.",
             "ProductCleanup" => "Companion keeps the two newest versions of each 2Pint product and, after you confirm, removes older ZIPs and extracted installers from the ZIP folder and the current package folder. Your Downloads folder is never touched. This listing is a read-only approximation.",
             "DashboardApplicationUpload" => "Companion uses the authenticated Dashboard API for this workflow. The equivalent is intentionally not fabricated; this panel does not expose credentials or tokens.",
-            "ScheduledSave" => "Standalone example only. Replace the runner path with the verified installed DeployRMarket.Runner.exe path and review the job ID and schedule. Companion also validates and saves the task configuration.",
+            "ScheduledSave" => "Standalone example only. Replace the runner path with the verified installed DeployRCompanion.Runner.exe path and review the job ID and schedule. Companion also validates and saves the task configuration.",
             "ScheduledDelete" => "This removes the Windows scheduled task. Companion additionally removes its saved job configuration; run logs and DeployR content are retained.",
             "ScheduledVerify" => "Companion uses a temporary SYSTEM task and waits for the completion report; this read-only listing is not a full verification equivalent.",
             "StifleRClientStatus" => "This combines local software inventory, cached release data, and DeployR status; the comment is not a runnable equivalent.",

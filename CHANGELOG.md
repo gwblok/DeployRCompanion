@@ -4,6 +4,12 @@ Brief project updates; each category's changelog has more detail.
 
 ## 2026-12-17
 
+- **The scheduled-task runner is renamed to `DeployRCompanion.Runner.exe`.** It was the last
+  component still using the old DeployRMarket name. Existing tasks keep running the installed
+  `DeployRMarket.Runner.exe` until you edit and save them; **Scheduled Tasks** lists them under
+  **Automation runner needs updating**. Remaining `DeployRMarket` references only find and migrate
+  data and tasks from older installs. See
+  [Scheduled application updates](./CompanionApp/Readme.md#scheduled-application-updates).
 - **The native app shows its version and tells you when a newer release is on GitHub.**
   - The title bar always shows the running version (for example `v1.0.2612.1710`); its tooltip shows
     the build time and commit.
