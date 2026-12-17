@@ -15,6 +15,7 @@
     Author: Copilot
     Created: 2026-12-14
     Change History:
+    2026-12-17 - Cover checksum byte-order marks and reject missing or duplicate checksum entries.
     2026-12-17 - Cover unreadable local ZIPs, failed-run staging removal and keeping the installed version during cleanup.
     2026-12-14 - Add isolated product-release and installer-orchestration coverage.
     2026-12-16 - Add local ZIP upgrade, Downloads import, and installer cleanup coverage.
@@ -34,6 +35,7 @@ $fixture = @{
     Calls = [Collections.Generic.List[string]]::new(); Http = 0; BadHash = $false
     BadSignature = $false; ExitCode = 0; VerifyInstall = $true; Packages = @{}
     ZipFolder = ''; OnlineFails = $false; Downloads = 0; MsiVersions = @{}; ThreePartRegistry = $false
+    ChecksumBom = $false; ChecksumString = $false; ChecksumDuplicate = $false; ChecksumWrongFile = $false
 }
 
 function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
@@ -58,6 +60,10 @@ function Reset-Installed {
     $fixture.VerifyInstall = $true
     $fixture.OnlineFails = $false
     $fixture.ThreePartRegistry = $false
+    $fixture.ChecksumBom = $false
+    $fixture.ChecksumString = $false
+    $fixture.ChecksumDuplicate = $false
+    $fixture.ChecksumWrongFile = $false
     $fixture.MsiVersions = @{}
     $fixture.ZipFolder = ''
 }
@@ -89,7 +95,13 @@ function Invoke-WebRequest {
     if ($OutFile) { Copy-Item -LiteralPath $path -Destination $OutFile; return }
     $hash = if ($fixture.BadHash) { '0' * 64 } else { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
     $prefix = if ($id -eq 'DeployR') { 'DeployR' } else { 'StifleR' }
-    return @{ Content = [Text.Encoding]::UTF8.GetBytes("$hash  $prefix-1.0.2.0.zip") }
+    $name = if ($fixture.ChecksumWrongFile) { 'other.zip' } else { "$prefix-1.0.2.0.zip" }
+    $checksum = "$hash  $name"
+    if ($fixture.ChecksumDuplicate) { $checksum = "$checksum`n$checksum" }
+    if ($fixture.ChecksumBom) { $checksum = [char]0xFEFF + $checksum }
+    $content = $checksum
+    if (-not $fixture.ChecksumString) { $content = [Text.Encoding]::UTF8.GetBytes($checksum) }
+    return @{ Content = $content }
 }
 function Get-TwoPintMsiInfo {
     param([string]$Path)
@@ -217,6 +229,22 @@ try {
     $request.expected[0].version = '9.9.9.9'
     Assert-Throws { Invoke-TwoPintUpgrade $request } '*changed*'
     Assert ($fixture.Calls.Count -eq 0) 'A stale plan ran an installer.'
+    $product = @(Get-TwoPintProductStatus $fixture.Server $false)[0]
+    $checksumRoot = Join-Path $root 'checksum-tests'
+    $fixture.ChecksumBom = $true
+    foreach ($asString in @($false, $true)) {
+        $fixture.ChecksumString = $asString
+        $extracted = Save-TwoPintPackage $product $checksumRoot
+        Assert (Test-Path -LiteralPath $extracted -PathType Container) 'A valid checksum with a UTF-8 BOM was rejected.'
+    }
+    $fixture.ChecksumString = $false
+    $fixture.ChecksumDuplicate = $true
+    Assert-Throws { Save-TwoPintPackage $product $checksumRoot } '*No unique SHA256 checksum*'
+    $fixture.ChecksumDuplicate = $false
+    $fixture.ChecksumWrongFile = $true
+    Assert-Throws { Save-TwoPintPackage $product $checksumRoot } '*No unique SHA256 checksum*'
+    $fixture.ChecksumWrongFile = $false
+    $fixture.ChecksumBom = $false
     $request = New-UpgradeRequest
     $fixture.BadHash = $true
     Assert-Throws { Invoke-TwoPintUpgrade $request } '*SHA256 validation*'

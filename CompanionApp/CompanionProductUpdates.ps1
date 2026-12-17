@@ -29,6 +29,7 @@
     Author: Copilot
     Created: 2026-12-14
     Change History:
+    2026-12-17 - Accept UTF-8 byte-order marks in published checksum files.
     2026-12-17 - Skip unreadable local ZIPs, keep the installed version during cleanup, and remove a staging run when nothing from it was installed.
     2026-12-14 - Adapt release discovery and StifleR-first upgrades from Update-2PintSoftware.ps1.
     2026-12-15 - Use operation-neutral local-server and administrator errors.
@@ -424,6 +425,7 @@ function Save-TwoPintPackage {
         Write-Activity "Downloading $($Product.Name) $($Product.AvailableVersion) to $zip"
         $content = (Invoke-WebRequest -Uri $Product.Release.ChecksumsUrl -TimeoutSec 60 -MaximumRedirection 0).Content
         $checksums = if ($content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($content) } else { [string]$content }
+        $checksums = $checksums.TrimStart([char]0xFEFF)
         $hashes = @($checksums -split '\r?\n' | Where-Object {
             $_ -match "^([a-fA-F0-9]{64})\s+\*?$([regex]::Escape($Product.Release.FileName))\s*$"
         } | ForEach-Object { ($_ -split '\s+')[0] })
