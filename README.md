@@ -5,8 +5,10 @@ and manage content on your DeployR server. The community exports are free to use
 
 ## What's available
 
-- [DeployR Companion app](./CompanionApp/Readme.md) - native WinUI and PowerShell/WPF
-  editions, with application downloads, Office profiles, and server content tools.
+- [DeployR Companion app](./CompanionApp/Readme.md) - native WinUI app with application
+  downloads, Office profiles, server content tools, and 2Pint Software product upgrades
+  from release feeds or local ZIP files. The original PowerShell/WPF
+  edition is feature complete and [archived](./CompanionApp/Archive/PowerShell-WPF/README.md).
 
 - [Custom step definitions](./StepDefinitions/README.md) - browse the available steps
   and learn how to import them and their referenced content into DeployR.

@@ -30,6 +30,7 @@ public sealed partial class MainWindow
         var products = ProductUpdatesList.ItemsSource as List<ProductUpdateRow>;
         HomeUpdatesDetails.ItemsSource = local ? products : null;
         var available = products?.Count(product => product.CanUpgrade) ?? 0;
+        var fromZip = products?.Count(product => product.CanUpgrade && product.Source == "Local ZIP") ?? 0;
         HomeUpdatesSummary.Text = !local
             ? "Available only when Companion is running directly on the selected DeployR server. Remote update checks are not supported."
             : productCheckIncomplete
@@ -37,7 +38,7 @@ public sealed partial class MainWindow
                 : products is null
                     ? "Versions have not been checked."
                     : available > 0
-                        ? $"{available} product update(s) available. Review installed and available versions before upgrading."
+                        ? $"{available} product update(s) available{(fromZip > 0 ? $" ({fromZip} from a local ZIP)" : "")}. Review installed and available versions before upgrading."
                         : "No updates available for installed products.";
         HomeUpdatesCheckedAt.Text = local ? ProductCheckedAt.Text : "Connect locally on the server to compare installed and online versions.";
         var attention = new List<string>();
@@ -50,6 +51,9 @@ public sealed partial class MainWindow
         {
             if (productCheckIncomplete) attention.Add("The product version check did not complete. Review the error and activity log.");
             else if (available > 0) attention.Add($"{available} installed product(s) have updates available. Select Review updates.");
+            // A ZIP is still offered when the online check fails, but a newer online release could be missed.
+            foreach (var product in products?.Where(product => product.Error.Length == 0 && product.OnlineError.Length > 0) ?? [])
+                attention.Add($"{product.Name}: the online release check failed, so a newer online release may exist. The update shown comes from a local ZIP.");
             if (homeAutomationAttention is not null) attention.Add(homeAutomationAttention);
         }
         HomeAttention.Text = attention.Count == 0 ? "No outstanding alerts from the last checks." : string.Join(Environment.NewLine, attention.Select(message => $"- {message}"));

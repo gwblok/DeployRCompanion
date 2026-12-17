@@ -150,6 +150,8 @@ internal static class PowerShellGuideCatalog
                 "Get-Service -Name 'DeployRService' -ErrorAction SilentlyContinue",
             "product-updates" =>
                 "Get-Service | Where-Object DisplayName -Like '*2Pint*' | Select-Object Name, Status, StartType\n" +
+                "# Companion offers 2Pint product ZIPs saved in this folder as upgrades, and copies newer ZIPs from your Downloads folder into it.\n" +
+                "Get-ChildItem -LiteralPath (Join-Path $env:ProgramData 'DeployRCompanion\\ProductZips') -Filter '*.zip' -ErrorAction SilentlyContinue | Select-Object Name, Length, LastWriteTime\n" +
                 "# Review vendor release notes and verify backups before installing server updates.",
             "support" =>
                 "Get-Module -ListAvailable DeployR.Utility | Select-Object Name, Version, Path\n" +
@@ -255,15 +257,22 @@ internal static class PowerShellGuideCatalog
             "TransferExport" =>
                 "Export-DeployRContentItem -Id '<content-item-guid>' -DestinationFolder 'C:\\DeployRExport' -Compressed",
             "ProductStatus" =>
-                "Get-Service | Where-Object DisplayName -Like '*2Pint*' | Select-Object Name, Status, StartType",
+                "Get-Service | Where-Object DisplayName -Like '*2Pint*' | Select-Object Name, Status, StartType\n" +
+                "# Companion also offers 2Pint product ZIPs from this folder and copies newer ZIPs from your Downloads folder into it.\n" +
+                $"Get-ChildItem -LiteralPath {Quote(GetString(request, "zipFolder", "<Companion-ZIP-folder>"))} -Filter '*.zip' -ErrorAction SilentlyContinue | Select-Object Name, Length, LastWriteTime",
             "ProductUpgrade" =>
                 "# Companion downloads and verifies vendor packages before launching their installers.\n" +
+                "# For a product ZIP, extract it to a reviewed folder first: Expand-Archive -LiteralPath '<product>.zip' -DestinationPath '<reviewed-folder>'\n" +
                 "# Review release notes and take verified backups before running an installer.\n" +
                 "$installer = '<verified-vendor-installer.msi>'\n" +
                 "$signature = Get-AuthenticodeSignature -FilePath $installer\n" +
                 "if ($signature.Status -ne 'Valid') { throw 'Installer signature is not valid.' }\n" +
                 "$confirm = Read-Host 'Type INSTALL after reviewing the package and backups'\n" +
                 "if ($confirm -ceq 'INSTALL') { Start-Process -FilePath $installer -ArgumentList '/qn /norestart' -Wait -PassThru }",
+            "ProductCleanup" =>
+                "# Lists what Companion would consider; this example removes nothing.\n" +
+                $"Get-ChildItem -LiteralPath {Quote(GetString(request, "zipFolder", "<Companion-ZIP-folder>"))} -Filter '*.zip' -ErrorAction SilentlyContinue | Select-Object Name, Length, LastWriteTime\n" +
+                $"Get-ChildItem -LiteralPath {Quote(GetString(request, "downloadPath", "<Companion-package-folder>"))} -Directory -Recurse -Depth 1 -ErrorAction SilentlyContinue | Select-Object FullName",
             "ScheduledSave" => ScheduledSaveCommand(request),
             "ScheduledEnable" => ScheduledTaskCommand("Enable-ScheduledTask", request),
             "ScheduledDisable" => ScheduledTaskCommand("Disable-ScheduledTask", request),
@@ -301,6 +310,7 @@ internal static class PowerShellGuideCatalog
             "StifleRClientUpload" => "The MSI/settings package is prepared locally first. Review names, install switches, status, and tags before running.",
             "WinPEDriverPublish" => "Driver discovery/extraction is vendor-specific. This example starts from an already prepared driver folder.",
             "ProductUpgrade" => "This is an installer invocation example, not the verified Companion upgrade workflow. Confirm package signature and vendor-specific switches first.",
+            "ProductCleanup" => "Companion keeps the two newest versions of each 2Pint product and, after you confirm, removes older ZIPs and extracted installers from the ZIP folder and the current package folder. Your Downloads folder is never touched. This listing is a read-only approximation.",
             "DashboardApplicationUpload" => "Companion uses the authenticated Dashboard API for this workflow. The equivalent is intentionally not fabricated; this panel does not expose credentials or tokens.",
             "ScheduledSave" => "Standalone example only. Replace the runner path with the verified installed DeployRMarket.Runner.exe path and review the job ID and schedule. Companion also validates and saves the task configuration.",
             "ScheduledDelete" => "This removes the Windows scheduled task. Companion additionally removes its saved job configuration; run logs and DeployR content are retained.",
@@ -310,7 +320,7 @@ internal static class PowerShellGuideCatalog
             "TransferPrepare" or "TransferExport" => "This illustrates exporting one content item; Companion also resolves dependencies and requires review before transfer.",
             _ => ""
         };
-        var needsDeployR = action is not ("ProductStatus" or "ProductUpgrade" or "BackupStatus" or "BackupCreate" or "FullBackupCreate" or
+        var needsDeployR = action is not ("ProductStatus" or "ProductUpgrade" or "ProductCleanup" or "BackupStatus" or "BackupCreate" or "FullBackupCreate" or
             "StifleRClientPrepare" or "WinPEDriverPrepare" or "ServiceStatus" or "OfficeCheck" or "OfficeUpload" or
             "DashboardApplicationUpload" or "ScheduledSave" or "ScheduledEnable" or "ScheduledDisable" or "ScheduledRun" or "ScheduledStop" or "ScheduledDelete" or "ScheduledVerify" or
             "ClientInfo" or "Refresh" or "SetupClient");

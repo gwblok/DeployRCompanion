@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -13,6 +15,14 @@ public sealed partial class MainWindow
         public string Version { get; set; } = "";
     }
 
+    public sealed class ProductLocalZip
+    {
+        public string FileName { get; set; } = "";
+        public string Path { get; set; } = "";
+        public long Length { get; set; }
+        public string Fingerprint { get; set; } = "";
+    }
+
     public sealed class ProductUpdateRow
     {
         public string Id { get; set; } = "";
@@ -24,15 +34,55 @@ public sealed partial class MainWindow
         public bool CanUpgrade { get; set; }
         public string Status { get; set; } = "";
         public string Error { get; set; } = "";
+        // "Online release" or "Local ZIP": where AvailableVersion would be installed from.
+        public string Source { get; set; } = "";
+        public string OnlineVersion { get; set; } = "";
+        public string OnlineError { get; set; } = "";
+        public string ZipNote { get; set; } = "";
+        public ProductLocalZip? LocalZip { get; set; }
         public List<InstalledProductComponent> Components { get; set; } = [];
         public string Versions => $"Installed: {InstalledVersion} | Available: {(AvailableVersion.Length == 0 ? "Check failed" : AvailableVersion)} | Channel: {Channel}";
-        public string Details => string.Join(Environment.NewLine, Components.Select(component => $"{component.Name}: {component.Version}")) +
-            (Error.Length == 0 ? "" : $"{Environment.NewLine}ERROR: {Error}");
+        public string Details => string.Join(Environment.NewLine, new[]
+        {
+            string.Join(Environment.NewLine, Components.Select(component => $"{component.Name}: {component.Version}")),
+            LocalZip is null ? "" : $"Local ZIP: {LocalZip.Path}",
+            Source == "Local ZIP" && OnlineVersion.Length > 0 ? $"Latest online release: {OnlineVersion}" : "",
+            Error.Length == 0 && OnlineError.Length > 0 ? $"Online check failed: {OnlineError}" : "",
+            ZipNote,
+            Error.Length == 0 ? "" : $"ERROR: {Error}"
+        }.Where(line => line.Length > 0));
     }
+
+    public sealed class ProductCleanupItem
+    {
+        public string Kind { get; set; } = "";
+        public string ProductId { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Version { get; set; } = "";
+        public string Path { get; set; } = "";
+        public long Bytes { get; set; }
+    }
+
+    public sealed class ProductCleanupKept
+    {
+        public string Name { get; set; } = "";
+        public List<string> Versions { get; set; } = [];
+    }
+
+    private sealed record ProductCleanupPlan(List<ProductCleanupItem> Items, List<ProductCleanupKept> Kept, long TotalBytes, string Message);
+    private sealed record ProductCleanupResult(string Message, int Failed);
 
     private bool installingProducts;
     private bool productCheckIncomplete;
     private string? productRunDirectory;
+    private string? downloadsFolder;
+
+    // Newer 2Pint product ZIPs are collected here; Companion also copies matching ZIPs in from the Downloads folder.
+    private string ProductZipFolder => Path.Combine(store.DataRoot, "ProductZips");
+    private string DownloadsFolder => downloadsFolder ??= KnownFolders.Downloads();
+
+    private WorkerSession CreateProductWorker() =>
+        new(Path.Combine(AppContext.BaseDirectory, "Worker", "CompanionWorker.ps1"), store.DataRoot);
 
     private Task<string> ResolveStorageAsync(string category, CancellationToken token)
     {
@@ -59,10 +109,16 @@ public sealed partial class MainWindow
             ? "Product updates are available only when Companion is running directly on the selected DeployR server. Remote updates are not supported."
             : AutomationEnvironment.IsAdministrator
                 ? "Local DeployR server detected. Review installed and available versions before upgrading. Services may restart; a maintenance window and verified database backups are required."
-                : "Local DeployR server detected. Version checks are read-only. Run Companion as administrator to install upgrades.";
+                : "Local DeployR server detected. Version checks install nothing, but they copy newer 2Pint product ZIPs from your Downloads folder into the ZIP folder. Run Companion as administrator to install upgrades or clean up old installers.";
+        ProductZipFolderText.Text =
+            $"Save 2Pint Software product ZIPs, such as DeployR-1.4.2651.3279.zip, in this folder to upgrade without downloading them again:\n{ProductZipFolder}\n" +
+            $"Each version check also copies newer ZIPs from your Downloads folder ({DownloadsFolder}) into it; the Downloads copy is never changed or deleted. " +
+            "Save only ZIPs you downloaded from 2Pint Software.";
         ProductRefresh.IsEnabled = local && !busy;
         ProductPreview.IsEnabled = local && !busy;
         ProductUpdatesList.IsEnabled = local && !busy;
+        ProductOpenZipFolder.IsEnabled = local && !busy;
+        ProductCleanup.IsEnabled = local && !busy && AutomationEnvironment.IsAdministrator;
         var selected = ProductUpdatesList.SelectedItems.Cast<ProductUpdateRow>().ToArray();
         ProductUpgrade.IsEnabled = local && !busy && AutomationEnvironment.IsAdministrator &&
             selected.Length > 0 && selected.All(product => product.CanUpgrade);
@@ -87,11 +143,12 @@ public sealed partial class MainWindow
         HomeUpdatesSummary.Text = "Checking installed and online versions...";
         try
         {
-            using var updates = new WorkerSession(Path.Combine(AppContext.BaseDirectory, "Worker", "CompanionWorker.ps1"), store.DataRoot);
-            RecordPowerShellAction("ProductStatus", new { server = settings.Server, includePreview = ProductPreview.IsChecked == true });
-            var outcome = await updates.RunAsync("ProductStatus",
-                new { server = settings.Server, includePreview = ProductPreview.IsChecked == true },
-                "", true, new Progress<string>(text => ActivityBox.Text = text), token);
+            using var updates = CreateProductWorker();
+            // Created up front so there is always a folder to drop ZIPs into; the worker copies Downloads matches into it.
+            Directory.CreateDirectory(ProductZipFolder);
+            var request = new { server = settings.Server, includePreview = ProductPreview.IsChecked == true, zipFolder = ProductZipFolder, downloadsFolder = DownloadsFolder };
+            RecordPowerShellAction("ProductStatus", request);
+            var outcome = await updates.RunAsync("ProductStatus", request, "", true, new Progress<string>(text => ActivityBox.Text = text), token);
             productRunDirectory = outcome.RunDirectory;
             if (!outcome.Completion.Success)
                 throw new InvalidOperationException($"{outcome.Completion.ErrorMessage}\nLogs: {outcome.RunDirectory}");
@@ -121,11 +178,16 @@ public sealed partial class MainWindow
         var downloadPath = await ResolveStorageAsync("2Pint Software Updates", token);
         var summary = string.Join(Environment.NewLine, selected.OrderBy(row => row.Id == "DeployR").Select(row =>
             $"{row.Name}: {row.InstalledVersion} -> {row.AvailableVersion} ({row.Channel})"));
+        var zipRows = selected.Where(row => row.LocalZip is not null).ToArray();
+        var zipNotice = zipRows.Length == 0 ? "" :
+            $"Local ZIP: {string.Join("; ", zipRows.Select(row => $"{row.LocalZip!.FileName} ({FormatBytes(row.LocalZip.Length)})"))}. " +
+            "Companion cannot compare a ZIP you supply with a published checksum, so it records the ZIP's SHA-256 in the activity log, and each installer must carry a valid 2Pint Software signature and the expected version before it runs. Install only ZIPs you downloaded from 2Pint Software.\n\n";
         if (await AskAsync("Upgrade local 2Pint Software?",
-            $"{summary}\n\nStifleR is processed before DeployR. Only installed components are upgraded. Preview releases are included only if you explicitly enabled them.\n\n" +
+            $"{summary}\n\nStifleR is processed before DeployR. Only installed components are upgraded. Preview releases are included only if you explicitly enabled them.\n\n{zipNotice}" +
             "Stop deployments and other maintenance, and take verified database backups before continuing. Services may restart. This does not create backups or provide automatic rollback.\n\n" +
             "The operation cannot be cancelled or closed after confirmation. No automatic reboot is requested; a reboot-required result stops remaining installers.\n\n" +
-            $"Packages are retained under {downloadPath}. Detailed activity and MSI logs are saved under {store.DataRoot}\\Runs.",
+            $"Packages are retained under {downloadPath}. Detailed activity and MSI logs are saved under {store.DataRoot}\\Runs.\n\n" +
+            $"After a fully successful upgrade, Companion removes installer files for the upgraded products that are older than their two newest versions from {ProductZipFolder} and {downloadPath}. Your Downloads folder is never touched.",
             "I have backups - upgrade") != ContentDialogResult.Primary) return;
         installingProducts = true;
         RecordPowerShellAction("ProductUpgrade", new
@@ -145,12 +207,18 @@ public sealed partial class MainWindow
             worker.Stop();
             SetConnection(null, "Disconnected for product maintenance - reconnect after upgrading");
             ClearProductUpdates();
-            using var updates = new WorkerSession(Path.Combine(AppContext.BaseDirectory, "Worker", "CompanionWorker.ps1"), store.DataRoot);
+            using var updates = CreateProductWorker();
             var outcome = await updates.RunAsync("ProductUpgrade", new
             {
                 server = settings.Server, includePreview = ProductPreview.IsChecked == true, downloadPath,
-                lockPath = Path.Combine(store.DataRoot, "product-updates.lock"),
-                expected = selected.Select(row => new { id = row.Id, version = row.AvailableVersion, row.Channel, row.InstalledState }).ToArray()
+                zipFolder = ProductZipFolder,
+                lockPath = ProductLockPath,
+                // The worker re-reads the ZIP folder and only proceeds if the source and fingerprint still match what was reviewed here.
+                expected = selected.Select(row => new
+                {
+                    id = row.Id, version = row.AvailableVersion, row.Channel, row.InstalledState,
+                    source = row.Source, zipFingerprint = row.LocalZip?.Fingerprint ?? ""
+                }).ToArray()
             }, "", true, new Progress<string>(text => ActivityBox.Text = text), CancellationToken.None);
             productRunDirectory = outcome.RunDirectory;
             if (!outcome.Completion.Success)
@@ -159,9 +227,11 @@ public sealed partial class MainWindow
                 ?? throw new InvalidDataException("The upgrade did not return its reboot status.");
             var message = outcome.Result["message"]?.GetValue<string>()
                 ?? throw new InvalidDataException("The upgrade did not return a completion message.");
+            var cleanup = reboot ? "" : await CleanUpAfterUpgradeAsync(updates, downloadPath, selected.Select(row => row.Id).ToHashSet());
             try { await RefreshProductUpdatesAsync(CancellationToken.None); }
             finally { productRunDirectory = outcome.RunDirectory; }
-            Notify(reboot ? "Reboot required" : "Product upgrades completed", $"{message}\nLogs: {outcome.RunDirectory}",
+            Notify(reboot ? "Reboot required" : "Product upgrades completed",
+                $"{message}{(cleanup.Length == 0 ? "" : $"\n{cleanup}")}\nLogs: {outcome.RunDirectory}",
                 reboot ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
         }
         finally
@@ -179,4 +249,110 @@ public sealed partial class MainWindow
         Process.Start(new ProcessStartInfo(productRunDirectory) { UseShellExecute = true });
         return Task.CompletedTask;
     });
+
+    private async void ProductOpenZipFolder_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(_ =>
+    {
+        Directory.CreateDirectory(ProductZipFolder);
+        Process.Start(new ProcessStartInfo(ProductZipFolder) { UseShellExecute = true });
+        return Task.CompletedTask;
+    });
+
+    private async void ProductCleanup_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
+    {
+        CaptureSettings();
+        if (!UsingLocalServer || !AutomationEnvironment.IsAdministrator)
+            throw new UnauthorizedAccessException("Cleaning up installers requires administrator rights on the selected DeployR server itself.");
+        var downloadPath = await ResolveStorageAsync("2Pint Software Updates", token);
+        using var cleanup = CreateProductWorker();
+        var plan = await PreviewProductCleanupAsync(cleanup, downloadPath, token);
+        if (plan.Items.Count == 0)
+        {
+            Notify("Nothing to clean up", plan.Message, InfoBarSeverity.Informational);
+            return;
+        }
+        if (await AskAsync("Remove old installers?", DescribeProductCleanup(plan), $"Remove {plan.Items.Count} item(s)") != ContentDialogResult.Primary) return;
+        var result = await ApplyProductCleanupAsync(cleanup, downloadPath, plan.Items, token);
+        Notify(result.Failed > 0 ? "Cleanup finished with problems" : "Old installers removed",
+            $"{result.Message}\nLogs: {productRunDirectory}", result.Failed > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
+    });
+
+    private string ProductLockPath => Path.Combine(store.DataRoot, "product-updates.lock");
+
+    private async Task<ProductCleanupPlan> PreviewProductCleanupAsync(WorkerSession session, string downloadPath, CancellationToken token)
+    {
+        var request = new { server = settings.Server, zipFolder = ProductZipFolder, downloadPath, mode = "Preview" };
+        RecordPowerShellAction("ProductCleanup", request);
+        var outcome = await session.RunAsync("ProductCleanup", request, "", true, new Progress<string>(text => ActivityBox.Text = text), token);
+        productRunDirectory = outcome.RunDirectory;
+        if (!outcome.Completion.Success)
+            throw new InvalidOperationException($"{outcome.Completion.ErrorMessage}\nLogs: {outcome.RunDirectory}");
+        var result = outcome.Result!;
+        return new ProductCleanupPlan(
+            result["items"]?.Deserialize<List<ProductCleanupItem>>(CompanionJson.Options)
+                ?? throw new InvalidDataException("Cleanup did not return its list of old installers."),
+            result["kept"]?.Deserialize<List<ProductCleanupKept>>(CompanionJson.Options) ?? [],
+            result["totalBytes"]?.GetValue<long>() ?? 0,
+            result["message"]?.GetValue<string>() ?? "");
+    }
+
+    private async Task<ProductCleanupResult> ApplyProductCleanupAsync(WorkerSession session, string downloadPath,
+        IEnumerable<ProductCleanupItem> items, CancellationToken token)
+    {
+        // Only the paths that were shown are sent; the worker rebuilds its own plan and skips anything no longer eligible.
+        var request = new
+        {
+            server = settings.Server, zipFolder = ProductZipFolder, downloadPath, mode = "Apply", lockPath = ProductLockPath,
+            confirmedPaths = items.Select(item => item.Path).ToArray()
+        };
+        RecordPowerShellAction("ProductCleanup", request);
+        var outcome = await session.RunAsync("ProductCleanup", request, "", true, new Progress<string>(text => ActivityBox.Text = text), token);
+        productRunDirectory = outcome.RunDirectory;
+        if (!outcome.Completion.Success)
+            throw new InvalidOperationException($"{outcome.Completion.ErrorMessage}\nLogs: {outcome.RunDirectory}");
+        var result = outcome.Result!;
+        return new ProductCleanupResult(
+            result["message"]?.GetValue<string>() ?? throw new InvalidDataException("Cleanup did not return a completion message."),
+            (result["failed"] as JsonArray)?.Count ?? 0);
+    }
+
+    private async Task<string> CleanUpAfterUpgradeAsync(WorkerSession session, string downloadPath, ISet<string> upgradedProducts)
+    {
+        try
+        {
+            var plan = await PreviewProductCleanupAsync(session, downloadPath, CancellationToken.None);
+            var items = plan.Items.Where(item => upgradedProducts.Contains(item.ProductId)).ToList();
+            if (items.Count == 0) return "";
+            var result = await ApplyProductCleanupAsync(session, downloadPath, items, CancellationToken.None);
+            return $"Old installers: {result.Message}";
+        }
+        // The upgrade itself already succeeded, so a cleanup problem is reported without failing it.
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or InvalidDataException or JsonException or UnauthorizedAccessException)
+        {
+            return $"Old installers were not cleaned up: {exception.Message}";
+        }
+    }
+
+    private string DescribeProductCleanup(ProductCleanupPlan plan)
+    {
+        var text = new StringBuilder();
+        text.AppendLine($"Companion keeps the two newest versions of each 2Pint Software product and removes older installer files. {plan.Items.Count} item(s), {FormatBytes(plan.TotalBytes)}, will be removed:");
+        foreach (var product in plan.Items.GroupBy(item => item.Name).OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            text.AppendLine().AppendLine(product.Key);
+            foreach (var item in product.OrderByDescending(item => Version.TryParse(item.Version, out var version) ? version : new Version(0, 0)))
+                text.AppendLine($"  {item.Version}: {(item.Kind == "ZIP" ? "ZIP file" : "extracted installer files")}, {FormatBytes(item.Bytes)}").AppendLine($"  {item.Path}");
+        }
+        if (plan.Kept.Count > 0)
+            text.AppendLine().AppendLine("Kept: " + string.Join("; ", plan.Kept.Select(kept => $"{kept.Name} {string.Join(", ", kept.Versions)}")));
+        text.AppendLine().Append($"Your Downloads folder is never touched. Nothing is removed until you confirm. Cleanup covers {ProductZipFolder} and the current package folder only.");
+        return text.ToString();
+    }
+
+    private static string FormatBytes(long bytes) => bytes switch
+    {
+        >= 1L << 30 => $"{bytes / (double)(1L << 30):0.0} GB",
+        >= 1L << 20 => $"{bytes / (double)(1L << 20):0.#} MB",
+        >= 1L << 10 => $"{bytes / (double)(1L << 10):0.#} KB",
+        _ => $"{bytes} bytes"
+    };
 }

@@ -44,6 +44,7 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-16 - Parse the product ZIP and cleanup PowerShell guide examples and verify the ZIP folder guidance and remote-disabled ZIP actions.
     2026-12-16 - Parse displayed PowerShell guide examples for syntax errors.
     2026-12-16 - Verify the section-aware PowerShell learning panel and secret redaction.
     2026-12-16 - Verify content-item deletion confirmation and cancellation.
@@ -234,7 +235,10 @@ function Assert-PowerShellCatalogActionsParse {
         @{ Action = 'ScheduledDelete'; Request = @{ id = '0123456789abcdef0123456789abcdef'; name = 'Test job' } },
         @{ Action = 'ApplicationUpload'; Request = @{ name = 'Example app'; applicationVersion = '1.2.3'; versionTags = @('Example') } },
         @{ Action = 'WinPEDriverPublish'; Request = @{ name = 'Example driver pack'; make = 'Example Vendor'; versionTags = @('WinPE') } },
-        @{ Action = 'DeleteContent'; Request = @{ contentId = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; name = 'Example content' } }
+        @{ Action = 'DeleteContent'; Request = @{ contentId = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; name = 'Example content' } },
+        @{ Action = 'ProductStatus'; Request = @{ server = 'https://example.test:7281'; zipFolder = "C:\Users\O'Brien\DeployRCompanion\ProductZips" } },
+        @{ Action = 'ProductUpgrade'; Request = @{ server = 'https://example.test:7281' } },
+        @{ Action = 'ProductCleanup'; Request = @{ mode = 'Preview'; zipFolder = "C:\Users\O'Brien\DeployRCompanion\ProductZips"; downloadPath = "C:\Users\O'Brien\DeployRCompanion\Packages" } }
     )
     foreach ($case in $cases) {
         $entry = $method.Invoke($null, [object[]]@($case.Action, $case.Request, 'https://example.test:7281', 'C:\DeployR\DeployR.Utility.psd1'))
@@ -1517,9 +1521,10 @@ public static class CompanionWindowIcon {
         Select-Navigation $window 'Id' 'ProductUpdatesNav'
         Wait-Text $window 'PageTitle' '2Pint Software updates'
         Wait-Text $window 'ProductAvailability' '*only when Companion is running directly on the selected DeployR server*'
-        foreach ($id in @('ProductRefresh', 'ProductPreview', 'ProductUpgrade')) {
+        foreach ($id in @('ProductRefresh', 'ProductPreview', 'ProductUpgrade', 'ProductOpenZipFolder', 'ProductCleanup')) {
             if ((Find-Control $window 'Id' $id).Current.IsEnabled) { throw "Remote product action '$id' was enabled." }
         }
+        Wait-Text $window 'ProductZipFolderText' '*ProductZips*Downloads folder*'
         if ((Find-Control $window 'Id' 'ProductPreview').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne
             [Windows.Automation.ToggleState]::Off) { throw 'Preview releases must default off.' }
         Invoke-Control $window 'Id' 'ConnectButton'

@@ -207,7 +207,7 @@
                                         <Button x:Name="HomeReviewUpdates" Content="Review updates" Tag="product-updates"
                                                 Click="HomeNavigate_Click" AutomationProperties.AutomationId="HomeReviewUpdates" />
                                     </StackPanel>
-                                    <TextBlock Text="Checks are read-only. Downloads and installations require your confirmation on the Product updates page."
+                                    <TextBlock Text="Checking versions does not change any server, but it can copy newer 2Pint Software ZIPs from your Downloads folder into Companion's ZIP folder. Downloads and installations require your confirmation on the Product updates page."
                                                TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
                             </Border>
@@ -416,9 +416,10 @@
                         </StackPanel>
                     </Grid>
                     </UserControl>
-                    <Grid x:Name="ProductUpdatesPane" Visibility="Collapsed" RowSpacing="12">
+                    <ScrollViewer x:Name="ProductUpdatesPane" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <Grid RowSpacing="12" Padding="0,0,8,8">
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <TextBlock x:Name="ProductAvailability" TextWrapping="Wrap" AutomationProperties.AutomationId="ProductAvailability" />
                         <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="12">
@@ -429,6 +430,7 @@
                         </StackPanel>
                         <TextBlock x:Name="ProductCheckedAt" Grid.Row="2" Text="Versions have not been checked." TextWrapping="Wrap" AutomationProperties.AutomationId="ProductCheckedAt" />
                         <ListView x:Name="ProductUpdatesList" Grid.Row="3" SelectionMode="Multiple" IsMultiSelectCheckBoxEnabled="True"
+                                  ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Hidden"
                                   SelectionChanged="ProductSelection_Changed" AutomationProperties.AutomationId="ProductUpdatesList">
                             <ListView.ItemTemplate>
                                 <DataTemplate>
@@ -441,7 +443,22 @@
                                 </DataTemplate>
                             </ListView.ItemTemplate>
                         </ListView>
+                        <Border Grid.Row="4" CornerRadius="10" Padding="16" BorderThickness="1"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Upgrade from a ZIP file" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                                <TextBlock x:Name="ProductZipFolderText" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                           AutomationProperties.AutomationId="ProductZipFolderText" />
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <Button x:Name="ProductOpenZipFolder" Content="Open ZIP folder" Click="ProductOpenZipFolder_Click"
+                                            AutomationProperties.AutomationId="ProductOpenZipFolder" />
+                                    <Button x:Name="ProductCleanup" Content="Clean up old installers..." Click="ProductCleanup_Click"
+                                            AutomationProperties.AutomationId="ProductCleanup" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
                     </Grid>
+                    </ScrollViewer>
                     <UserControl x:Name="AutomationPane" Visibility="Collapsed">
                       <Grid RowSpacing="12">
                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>

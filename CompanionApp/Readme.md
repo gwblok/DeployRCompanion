@@ -1,9 +1,11 @@
 # DeployR Companion App
 
 Create applications, manage content, and import community step definitions into
-a local or remote DeployR server from Windows. Two editions share the same
-PowerShell 7 worker and settings: a native WinUI 3 application and the original
-PowerShell/WPF application. Both run without an app installer.
+a local or remote DeployR server from Windows. The native WinUI 3 application is
+the supported edition and receives all new development. The original PowerShell/WPF
+application is feature complete and archived in
+[`Archive\PowerShell-WPF`](./Archive/PowerShell-WPF/README.md). Both editions share
+the same PowerShell 7 worker and settings, and both run without an app installer.
 
 ## Rebranding and existing data
 
@@ -64,7 +66,9 @@ DeployR server. Remote profiles show an explicit availability explanation, not a
 misleading zero-update count. Returning Home reuses checked versions; **Refresh
 overview** checks them again and reloads automation reports. **Review updates**
 opens the existing product-update workflow. Checks do not download installers,
-install software, create tasks, or change saved job configurations.
+install software, create tasks, or change saved job configurations. They do copy
+newer 2Pint Software product ZIPs from your Downloads folder into Companion's ZIP
+folder; see [Upgrade from a ZIP file](#upgrade-from-a-zip-file).
 
 Navigation uses fixed, non-collapsible section headings:
 
@@ -75,7 +79,7 @@ Navigation uses fixed, non-collapsible section headings:
 | Automation | Scheduled Tasks | Scripts |
 | Server Maintenance | Database backups, Full server backup, Server transfer and local export | None |
 | Diagnostics | None | Troubleshooting |
-| 2Pint Software | Local installed/release versions and confirmed product upgrades | None |
+| 2Pint Software | Local installed/release versions, confirmed product upgrades from release feeds or ZIP files, and cleanup of old installers | None |
 
 Planned pages are selectable without a server connection and display **Coming soon**,
 with no feature actions enabled. They do not perform backups, restores, or
@@ -292,22 +296,30 @@ Remote publishing is not supported on this page.
 **2Pint Software > Product updates** is operational only when running directly on
 the **selected local DeployR server**, identified by its machine registry URL and
 local installation. Remote profiles show an explanation with update actions disabled.
-Opening the local page checks the official
+When Companion starts on the local server, and whenever you select **Check versions**
+or refresh Home, it checks the official
 [DeployR release feed](https://releases.2pintsoftware.com/deployr/release.json) and
-[StifleR release feed](https://releases.2pintsoftware.com/stifler/release.json).
+[StifleR release feed](https://releases.2pintsoftware.com/stifler/release.json),
+scans Companion's ZIP folder for product ZIPs, and copies newer ZIPs from your
+Downloads folder into it. A check installs nothing and changes no server, but it
+does copy files; see [Upgrade from a ZIP file](#upgrade-from-a-zip-file).
 
 1. Review installed versions, the available release/bundle versions and channels,
    and locally installed StifleR component versions. Failed checks are explicit.
    Stable releases are selected by default; **Include preview releases** is an
-   explicit, session-only opt-in.
+   explicit, session-only opt-in. Each product's details show where its upgrade
+   would come from: an **Online release** or a **Local ZIP**.
 2. Run Companion **as administrator**, stop deployments/other maintenance, and
    take verified database backups. Select products with available upgrades and
    choose **Review and upgrade selected**. Review the maintenance warning and
    staging location before confirming.
-3. Packages download into `2Pint Software Updates\<product>\<version>\<run>` under
-   the effective storage root described below, then extract there. The worker
+3. An online release downloads into `2Pint Software Updates\<product>\<version>\<run>`
+   under the effective storage root described below, then extracts there. The worker
    verifies the official ZIP SHA-256, MSI metadata and 2Pint publisher signatures.
-   Missing/ambiguous installers and changed versions stop the operation.
+   A local ZIP extracts into the same layout without a download and gets the same
+   MSI metadata and publisher checks, but no ZIP checksum comparison (Companion has no
+   published checksum for a file you supply). Missing/ambiguous installers and changed
+   versions stop the operation.
 4. StifleR is processed before DeployR. Only installed StifleR Server, Dashboards,
    WmiAgent, ActionHub and Beacon components are considered. Missing components
    are not installed; components with equal/newer MSI versions are skipped.
@@ -318,7 +330,11 @@ Opening the local page checks the official
    Companion after confirmation. No automatic reboot is requested; exit codes
    3010/1641 stop remaining installers and report a manual reboot requirement.
    Failures stop the sequence; completed upgrades are not rolled back.
-6. Review **Open update logs** for activity, requests/results and MSI logs under
+6. After every selected upgrade succeeds without a reboot requirement, Companion
+   removes installer files older than the two newest versions of the upgraded
+   products, without another prompt. The upgrade confirmation says so. See
+   [Clean up old installers](#clean-up-old-installers).
+7. Review **Open update logs** for activity, requests/results and MSI logs under
    `%ProgramData%\DeployRCompanion\Runs`. Reconnect after maintenance to reload the
    DeployR client/module. Reboot manually if required, then refresh and review any
    remaining upgrades.
@@ -326,6 +342,106 @@ Opening the local page checks the official
 No automatic database backup, rollback, missing-product installation or EXE-only
 bundle installation is provided. Existing Companion scheduled jobs must be idle;
 an existing automation execution lock prevents overlaps with this upgrade operation.
+
+#### Upgrade from a ZIP file
+
+Use this when the server cannot reach the release feed, when you already downloaded
+a build, or when you want a build that is newer than the published release.
+
+1. Download the product ZIP from 2Pint Software and keep its name, for example
+   `DeployR-1.4.2651.3279.zip`. Companion recognizes `DeployR-<version>.zip`,
+   `StifleR-<version>.zip` and `StifleRServer-<version>.zip`, with an optional
+   browser suffix such as ` (1)`. The version in the file name is how Companion
+   finds the right ZIP before opening it; other names are ignored.
+2. Do one of the following:
+   - Leave the ZIP in your **Downloads** folder. Each version check copies the newest
+     matching ZIP that is newer than the installed product into the ZIP folder.
+     Companion reads Downloads but never changes or deletes anything there. A file
+     that is still downloading, changed while it was copied, or is not a readable
+     ZIP is not copied and is tried again at the next check.
+   - Save the ZIP directly in the ZIP folder,
+     `%ProgramData%\DeployRCompanion\ProductZips`. **Open ZIP folder** on the Product
+     updates page opens it. Companion creates the folder when it checks versions.
+3. Select **Check versions**, or restart Companion on the server. A product with a
+   usable ZIP shows **Update available from local ZIP**, its source, the ZIP path, and
+   the latest online release for comparison. If a copy from Downloads was skipped or
+   failed, the product's details say why.
+4. Select the product, choose **Review and upgrade selected**, and confirm. The
+   dialog lists the ZIP name and size. The upgrade then follows the same steps as
+   an online release.
+
+How Companion chooses between a ZIP and the online release:
+
+- A ZIP is only an upgrade for an installed DeployR or StifleR Server, and only when
+  its version is newer than the installed one. It is never a downgrade or reinstall.
+- The higher version wins. When the ZIP and the online release have the same version,
+  the ZIP is used because nothing has to be downloaded.
+- If the online check fails, a usable ZIP is still offered and the status says the
+  online check failed.
+- If the same version is already in the ZIP folder with a different size than the
+  Downloads copy, Companion keeps the ZIP folder copy and says so. Delete it if you
+  want the Downloads copy imported.
+
+What Companion verifies before it installs from a ZIP:
+
+- The ZIP is the same file you reviewed. Its name, size and last-modified time
+  are checked again when the upgrade starts, and a changed or replaced ZIP stops it.
+- The ZIP's SHA-256 is written to the activity log. Companion does not compare it with
+  a published value for a ZIP you supply, so compare it yourself with the checksum 2Pint
+  published for that build if you need that assurance.
+- Every installer must have a valid Authenticode signature from 2Pint Software and
+  the 2Pint Software manufacturer. The version of the product being upgraded must
+  match the version Companion offered. These checks run again immediately before each
+  installer starts.
+
+**Trust note.** The ZIP folder is a drop folder, so Companion does not restrict who
+can write to it, and anyone who can save a file there can offer an upgrade that an
+administrator may then approve. The signature and version checks reject modified or
+unsigned installers and anything that is not newer than what is installed, but treat
+write access to the folder like permission to propose an upgrade, and install only
+ZIPs you downloaded from 2Pint Software. If you need it restricted, change the
+folder's permissions in Windows.
+
+#### Clean up old installers
+
+Downloaded and extracted installers accumulate. Companion keeps the **two newest
+versions** of each product, DeployR and StifleR Server, and removes older ones.
+
+- **Manual.** On a local server, run Companion as administrator and select **Clean up
+  old installers...**. Companion shows what it would remove, with versions, sizes and
+  paths, and what it keeps. Nothing is removed until you confirm. If there is nothing to
+  remove, it says so.
+- **Automatic.** After a fully successful upgrade, with no reboot required, Companion
+  removes old installers of the products that were just upgraded, without another
+  prompt. A cleanup problem is reported but does not fail the upgrade.
+- **What counts.** A version counts only when it is a readable ZIP in the ZIP folder or
+  a finished extraction under `2Pint Software Updates\<product>\<version>` in the
+  effective storage root. An empty, truncated or failed download cannot push a real
+  installer out of the two newest. Everything below the second-newest version is
+  removed, in either location.
+- **What it never touches.** Your Downloads folder, installed software, update logs
+  under `Runs`, and files in other locations such as a legacy `Downloads\StifleR`
+  folder.
+- The StifleR Client application page also reads the extracted packages in the
+  same storage folder as a cache, so cleanup trims that cache. The newest cached
+  versions stay.
+- Cleanup shares the upgrade's lock, so it cannot run while an upgrade is staging or
+  installing. It rebuilds its list when you confirm and removes only items that are
+  still eligible and were shown to you.
+
+Limitations for ZIP upgrades and cleanup:
+
+- Companion runs the same MSI upgrade as for an online release. Some manual upgrade
+  scripts, such as `Update-2PintStifleRFromZip.ps1` in 2PintLabs, also close Event Viewer, the
+  Config Editor and the Log Viewer, start services afterward, update 2PXE from its own
+  archive, and regenerate the boot image after a DeployR upgrade. Companion does none of
+  these, so do them yourself where your environment needs them.
+- Only DeployR and StifleR Server bundles are supported. A ZIP cannot install a
+  product that is not already installed.
+- The version checks and cleanup run only on the local DeployR server, and the upgrade
+  and cleanup require administrator rights.
+- The archived PowerShell/WPF edition has no product-update page, so it cannot upgrade
+  from a ZIP.
 
 ### Scheduled application updates
 
@@ -809,8 +925,11 @@ is recommended; validation was performed on Windows 11 x64.
 Dependency licenses and notices are included under `ThirdPartyNotices`; retain
 them when redistributing the release.
 
-The original `Start-CompanionApp.cmd` still launches the WPF edition. Avoid editing
-settings in both editions simultaneously: they share one settings file.
+The archived PowerShell/WPF edition's launcher is
+`Archive\PowerShell-WPF\Start-CompanionApp.cmd`. Do not run both editions at the same
+time, and back up `settings.json` before opening the archived edition: it saves when
+its window closes and drops settings it does not know about, such as server profiles.
+See the [archive README](./Archive/PowerShell-WPF/README.md).
 
 ### Build the native edition
 
@@ -864,10 +983,15 @@ endpoint. It can be hundreds of megabytes. The app extracts it without running t
 bootstrap or starting a task sequence. HTTPS certificate validation is required;
 the app does not independently verify the client package signature.
 
-## Get started with the PowerShell/WPF edition
+## Get started with the archived PowerShell/WPF edition
+
+This edition is feature complete and archived; new features are added only to the
+WinUI app. Back up `%ProgramData%\DeployRCompanion\settings.json` before using it with
+data you also use in the WinUI app (see the
+[archive README](./Archive/PowerShell-WPF/README.md) for why).
 
 1. Copy the entire `CompanionApp` folder to the Windows computer and run
-   `Start-CompanionApp.cmd`. If downloading the client, run the launcher as
+   `Archive\PowerShell-WPF\Start-CompanionApp.cmd`. If downloading the client, run the launcher as
    administrator. The app does not install PowerShell.
 2. Open **Settings** and enter the server URL, for example
    `https://deployr.example.com:7281`. Choose the download folder and theme.
@@ -999,11 +1123,14 @@ The confirmation dialogs show the effective download location.
 | Office | `<SourceRepo>\Office` | `%ProgramData%\DeployRCompanion\Office` |
 | Imported step content | `<SourceRepo>\Content` | `%ProgramData%\DeployRCompanion\Downloads` |
 | Product upgrades | `<SourceRepo>\2Pint Software Updates` | `%ProgramData%\DeployRCompanion\2Pint Software Updates` |
+| Product ZIP drop folder | `%ProgramData%\DeployRCompanion\ProductZips` (always, SourceRepo does not move it) | `%ProgramData%\DeployRCompanion\ProductZips` |
 | WinPE driver packs | `<SourceRepo>\DriverPacks\X64\WinPE` | `%ProgramData%\DeployRCompanion\DriverPacks\X64\WinPE` |
 
 Settings, credentials, the catalog, client downloads and operation logs stay in
-ProgramData. Existing files are not moved or deleted. Legacy custom-folder values
-remain in the shared settings for the PowerShell/WPF edition, which retains its
+ProgramData. The product ZIP drop folder and the `product-updates.lock` file that
+serializes product upgrades and cleanup also stay in ProgramData. Existing files are
+not moved or deleted. Legacy custom-folder values
+remain in the shared settings for the archived PowerShell/WPF edition, which retains its
 original storage behavior; the native edition does not use those overrides.
 Scheduled application jobs capture the local server's SourceRepo when saved.
 Re-save and verify existing jobs to update their runner/storage configuration.
@@ -1066,13 +1193,18 @@ administrators and users: the app loads executable code from the client director
 
 ## Tests
 
-Run the isolated worker and settings tests from the `CompanionApp` folder:
+Run the isolated worker, product-update, and native UI tests from the `CompanionApp` folder:
 
 ```powershell
 pwsh -NoProfile -File .\Tests\CompanionWorker.Tests.ps1
-pwsh -NoProfile -File .\Tests\Settings.Tests.ps1
 pwsh -NoProfile -File .\Tests\ProductUpdates.Tests.ps1
 pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1
+```
+
+The archived PowerShell/WPF edition keeps its own UI test:
+
+```powershell
+pwsh -NoProfile -File .\Archive\PowerShell-WPF\Tests\Settings.Tests.ps1
 ```
 
 For focused connection-field and server-profile checks, run
@@ -1089,6 +1221,12 @@ gates, overlap prevention, retention, and daily/weekly SYSTEM task definitions;
 worker tests cover GUID binding and safe unattended upload behavior.
 Product update tests use fixture ZIPs and mocked release feeds, signatures,
 installed inventories and installer execution. They do not upgrade this computer.
+They cover local ZIP selection (including offline use and ZIP-versus-online
+precedence), the copy from Downloads, the checks that stop a changed or mismatched
+ZIP, mixed online and ZIP upgrades, the keep-two-newest cleanup, and the worker
+dispatch of those operations. The native UI test also checks that the Product updates
+page explains the ZIP folder and Downloads scan and keeps its actions disabled for
+remote servers.
 
 For the native settings and worker-bridge tests, use a .NET 10 SDK:
 
@@ -1104,7 +1242,7 @@ If using the user-local SDK rather than PATH:
 
 The worker tests use mock GitHub responses and a mock DeployR module; they do not
 import anything into a server. Mocked client setup tests require administrator
-rights and are skipped otherwise. The settings test opens app windows on an
+rights and are skipped otherwise. The archived WPF settings test opens app windows on an
 interactive Windows desktop and uses an isolated temporary data directory. It
 also verifies connection status, module/client versions, conflict dialogs,
 overwrite preference persistence, and encrypted passcode save/restore/removal
@@ -1118,6 +1256,17 @@ in both directions, actual worker process reuse, cancellation, and recovery.
 
 - If client extraction fails, start the app as administrator and confirm enough
   disk space is available. The operation log is under `Runs` in the data folder.
+- If a ZIP is not offered on **Product updates**, check that its name is
+  `DeployR-<version>.zip`, `StifleR-<version>.zip` or `StifleRServer-<version>.zip`,
+  that the product is already installed, that the ZIP's version is newer than the
+  installed one, and that the download finished and the file opens as a ZIP. Then
+  select **Check versions**. The product's details explain a skipped Downloads copy.
+- If a ZIP upgrade stops before installing, the ZIP changed after you reviewed it, an
+  installer's version does not match the ZIP name, or an installer is unsigned or not
+  from 2Pint Software. Download the ZIP again from 2Pint Software, select **Check
+  versions**, and review the upgrade again. Details are in the update logs.
+- If **Clean up old installers...** reports nothing to remove, each product already
+  has no more than two versions in the ZIP folder and the package folder.
 - If connection or download fails, verify the server URL, certificate trust,
   permissions, and GitHub access. The public GitHub API may rate-limit requests.
 - If an import returns **403 Forbidden** after a successful connection check,

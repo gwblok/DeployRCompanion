@@ -9,8 +9,14 @@
     operation logs, client downloads, and the default content downloads are stored
     under ProgramData\DeployRCompanion. Requires Windows and PowerShell 7. Automatic
     client extraction requires administrator rights. Imports can update items.
+    This archived PowerShell/WPF edition is feature complete; new development
+    happens in the WinUI app. It loads CompanionClient.ps1 and CompanionWorker.ps1
+    from the CompanionApp folder (two levels above this script), so keep it at
+    CompanionApp\Archive\PowerShell-WPF. It shares settings.json with the WinUI app
+    and rewrites that file with only the settings it knows about when it saves.
 .EXAMPLE
-    pwsh -NoProfile -STA -File .\CompanionApp.ps1
+    pwsh -NoProfile -STA -File .\Archive\PowerShell-WPF\CompanionApp.ps1
+    Run from the CompanionApp folder.
 .NOTES
     Author: Copilot
     Created: 2026-12-10
@@ -27,6 +33,7 @@
     2026-12-13 - Preserve the WinUI Office variants and selected profile.
     2026-12-13 - Preserve WinUI application selections and independent item/version tags.
     2026-12-13 - Rebrand the app, worker, GitHub sources, and shared data folder as DeployR Companion.
+    2026-12-16 - Archive under Archive\PowerShell-WPF and load the shared scripts from the CompanionApp folder.
 #>
 
 [CmdletBinding()]
@@ -35,12 +42,20 @@ param()
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName System.Windows.Forms
-. (Join-Path $PSScriptRoot 'CompanionClient.ps1')
+
+# The shared worker scripts stay in the CompanionApp folder; fail clearly if this folder was copied elsewhere.
+$companionRoot = Split-Path (Split-Path $PSScriptRoot)
+foreach ($sharedScript in 'CompanionClient.ps1', 'CompanionWorker.ps1') {
+    if (-not (Test-Path -LiteralPath (Join-Path $companionRoot $sharedScript) -PathType Leaf)) {
+        throw "The shared script '$sharedScript' was not found in '$companionRoot'. Keep this app at CompanionApp\Archive\PowerShell-WPF."
+    }
+}
+. (Join-Path $companionRoot 'CompanionClient.ps1')
 
 $dataRoot = Join-Path $env:ProgramData 'DeployRCompanion'
 $settingsPath = Join-Path $dataRoot 'settings.json'
 $catalogPath = Join-Path $dataRoot 'StepDefinitions.json'
-$workerPath = Join-Path $PSScriptRoot 'CompanionWorker.ps1'
+$workerPath = Join-Path $companionRoot 'CompanionWorker.ps1'
 $defaultModule = Join-Path $env:ProgramFiles '2Pint Software\DeployR\Client\PSModules\DeployR.Utility'
 New-Item -ItemType Directory -Path $dataRoot -Force | Out-Null
 $settings = [ordered]@{

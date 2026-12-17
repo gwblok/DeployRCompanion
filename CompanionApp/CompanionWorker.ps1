@@ -4,7 +4,8 @@
 .SYNOPSIS
     Performs catalog, client setup, imports, and content metadata edits for DeployR Companion.
 .DESCRIPTION
-    This helper is launched by CompanionApp.ps1. Client setup downloads and extracts
+    This helper is launched by the WinUI app and by the archived PowerShell/WPF
+    edition (Archive\PowerShell-WPF\CompanionApp.ps1). Client setup downloads and extracts
     the server's x64 client WIM and requires administrator rights. Imports connect
     to the configured server and can replace existing items after confirmation in
     the app. Session mode retains authentication in a background process. Passcodes
@@ -32,6 +33,7 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-16 - Pass ZIP and Downloads folders to product checks and add the confirmed ProductCleanup action.
     2026-12-16 - Delete a confirmed content item after validating its current version list.
     2026-12-16 - Read the DeployR boot-image generation status from lastGeneratedStatus.
     2026-12-16 - Allow elevated WinPE preparation and publishing to remote DeployR servers.
@@ -75,7 +77,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Session')]
+    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Session')]
     [string]$Action,
 
     [Parameter(Mandatory)]
@@ -718,7 +720,7 @@ if ($Action -eq 'Session') {
         $errorMessage = $null
         $errorKind = $null
         try {
-            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate')) { throw 'Invalid session operation.' }
+            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate')) { throw 'Invalid session operation.' }
             if ($command.resetConnection) { $connection.Clear() }
             $dashboardCredential = $null
             if ($command.dashboardCredentials) {
@@ -876,12 +878,16 @@ try {
         }
         'ProductStatus' {
             . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
-            @{ products = @(Get-TwoPintProductStatus ([string]$request.server) ([bool]$request.includePreview)) } |
+            @{ products = @(Get-TwoPintProductStatus ([string]$request.server) ([bool]$request.includePreview) ([string]$request.zipFolder) ([string]$request.downloadsFolder)) } |
                 ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $resultPath -Encoding utf8
         }
         'ProductUpgrade' {
             . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
             Invoke-TwoPintUpgrade $request | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $resultPath -Encoding utf8
+        }
+        'ProductCleanup' {
+            . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
+            Invoke-TwoPintCleanup $request | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $resultPath -Encoding utf8
         }
         'Refresh' {
             Write-Activity 'Downloading companion catalog.'

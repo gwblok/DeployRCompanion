@@ -8,7 +8,8 @@
     settings persistence and the response to an invalid download folder.
     Requires an interactive Windows desktop and PowerShell 7.
 .EXAMPLE
-    pwsh -NoProfile -File .\Tests\Settings.Tests.ps1
+    pwsh -NoProfile -File .\Archive\PowerShell-WPF\Tests\Settings.Tests.ps1
+    Run from the CompanionApp folder.
 .NOTES
     Author: Copilot
     Created: 2026-12-10
@@ -24,6 +25,7 @@
     2026-12-13 - Verify Office variants and selected profile survive WPF settings saves.
     2026-12-13 - Verify separate application item/version tags survive WPF settings saves.
     2026-12-13 - Verify the Companion window, data folder, and renamed worker protocol.
+    2026-12-16 - Archive with the PowerShell/WPF edition and load the shared client script from the CompanionApp folder.
 #>
 
 [CmdletBinding()]
@@ -33,6 +35,8 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 
 $appPath = Join-Path (Split-Path $PSScriptRoot) 'CompanionApp.ps1'
+# The shared worker scripts stay in the CompanionApp folder, three levels above this test.
+$companionRoot = Split-Path (Split-Path (Split-Path $PSScriptRoot))
 $root = Join-Path ([IO.Path]::GetTempPath()) "DeployRCompanionSettingsTests-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $root -ErrorAction Stop | Out-Null
 $originalProgramData = $env:ProgramData
@@ -220,7 +224,7 @@ function Set-DeployRMetadata {
     } | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $root 'DeployRCompanion\StepDefinitions.json')
     $clientRoot = Split-Path (Split-Path $modulePath)
     Copy-Item -LiteralPath (Join-Path $PSHOME 'pwsh.exe') -Destination (Join-Path $clientRoot 'TwoPint.DeployR.ClientEngine.dll')
-    . (Join-Path (Split-Path $PSScriptRoot) 'CompanionClient.ps1')
+    . (Join-Path $companionRoot 'CompanionClient.ps1')
     $expectedClient = Get-CompanionClientInfo -ModulePath $modulePath
 
     # Change every persisted field without using the Save settings button.
