@@ -1102,8 +1102,33 @@ An `-OutputDirectory` override must not overlap `WinUI\releases`.
 Source Link is disabled because its current GitHub provider rejects this
 repository's SHA-256 Git object IDs. This does not affect application behavior.
 
-To build a release ZIP and publish it as a GitHub release, which running copies of
-Companion detect on their next launch:
+To publish a release without installing anything locally, run the
+**Release DeployR Companion** workflow in
+[.github/workflows/release.yml](../.github/workflows/release.yml) on github.com.
+It builds on a GitHub-hosted Windows runner and creates the GitHub release that
+running copies of Companion detect on their next launch:
+
+1. Add a new top section to `CHANGELOG.md`; it becomes the release notes.
+2. Commit and push your changes to `main`. The workflow file itself must be on
+   `main` before GitHub shows it.
+3. On github.com, open the repository's **Actions** tab, select
+   **Release DeployR Companion**, and choose **Run workflow** with the `main`
+   branch selected.
+4. When the run finishes, its summary links to the new release and shows the
+   ZIP's SHA-256 hash.
+
+The workflow installs the .NET 10 SDK in its own folder, runs the C# tests, and
+then runs `Build-WinUI.ps1 -Publish`. It uses the workflow's built-in
+`GITHUB_TOKEN`, so no personal token or secret is needed. A failing test stops
+the run before anything is published. It runs only from `main`, one run at a
+time. Because the version is stamped from the build machine's clock, the runner
+is switched from UTC to Central Standard Time, so its versions sort correctly
+with releases built locally in that time zone. A run in the same hour as an
+existing release fails before building. If creating the release fails with a
+permissions error, check **Settings** > **Actions** > **General** in the
+repository and make sure Actions are allowed to run.
+
+To build and publish from your own machine instead:
 
 ```powershell
 .\Build-WinUI.ps1 -Publish

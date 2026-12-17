@@ -27,7 +27,8 @@
     notes are the newest CHANGELOG.md section. Requires the GitHub CLI (gh) signed in
     with permission to create releases, no uncommitted changes, and the current
     commit pushed to GitHub. These are checked before building. Cannot be combined
-    with SkipRelease.
+    with SkipRelease. When GH_TOKEN is set, as in the GitHub Actions release
+    workflow, gh uses that token and the sign-in check is skipped.
 .EXAMPLE
     .\Build-WinUI.ps1
 .EXAMPLE
@@ -38,6 +39,7 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-17 - Support -Publish from the GitHub Actions release workflow (GH_TOKEN and job summary).
     2026-12-17 - Add -Publish to release the ZIP on GitHub, where the app checks for updates.
     2026-12-17 - Verify the client helper that the worker dot-sources is included in the runner payload.
     2026-12-15 - Verify the database backup helper is included in portable worker payloads.
@@ -88,8 +90,11 @@ if ($Publish) {
     # Check everything GitHub needs before the long build, so a failed check leaves no unpublished release ZIP.
     $gh = Get-Command gh.exe -ErrorAction SilentlyContinue
     if (-not $gh) { throw 'Publish needs the GitHub CLI. Install it with "winget install --id GitHub.cli", then run "gh auth login".' }
-    & $gh.Source auth status --hostname github.com *> $null
-    if ($LASTEXITCODE -ne 0) { throw 'The GitHub CLI is not signed in to github.com. Run "gh auth login".' }
+    # The release workflow passes its token in GH_TOKEN, which gh uses directly without a sign-in.
+    if (-not $env:GH_TOKEN) {
+        & $gh.Source auth status --hostname github.com *> $null
+        if ($LASTEXITCODE -ne 0) { throw 'The GitHub CLI is not signed in to github.com. Run "gh auth login".' }
+    }
     $repositoryRoot = Split-Path $PSScriptRoot
     $changes = git -C $repositoryRoot status --porcelain
     if ($LASTEXITCODE -ne 0) { throw 'Could not read the Git status of the repository.' }
@@ -190,5 +195,10 @@ try {
 finally {
     Remove-Item -LiteralPath $notesFile -Force -ErrorAction SilentlyContinue
 }
-Write-Host "SHA-256: $((Get-FileHash -LiteralPath $releaseZip -Algorithm SHA256).Hash)"
-Write-Host "Published: https://github.com/$repository/releases/tag/v$buildVersion"
+$releaseHash = (Get-FileHash -LiteralPath $releaseZip -Algorithm SHA256).Hash
+$releaseUrl = "https://github.com/$repository/releases/tag/v$buildVersion"
+Write-Host "SHA-256: $releaseHash"
+Write-Host "Published: $releaseUrl"
+if ($env:GITHUB_STEP_SUMMARY) {
+    Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "Published [DeployR Companion $buildVersion]($releaseUrl)`n`nZIP SHA-256: ``$releaseHash``"
+}

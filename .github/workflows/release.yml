@@ -1,0 +1,60 @@
+# Builds the portable DeployR Companion on a GitHub-hosted Windows runner and
+# publishes it as a GitHub release. Running copies of Companion detect the new
+# release on their next launch. Start it from the repository's Actions tab:
+# Release DeployR Companion > Run workflow. No local GitHub CLI is needed.
+name: Release DeployR Companion
+
+on:
+  workflow_dispatch:
+
+# Creating the release and its tag needs write access to repository contents.
+permissions:
+  contents: write
+
+# Run one release at a time, so two runs never race for the same hourly version.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # Only publish from main, so the latest release always matches the default branch.
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DOTNET_NOLOGO: 'true'
+      DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+    steps:
+      # checkout 6.0.3 and later can clone repositories with SHA-256 object IDs, like this one.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      # The version is stamped from the local clock (1.0.YYMM.DDHH). Runners use UTC,
+      # so switch to the time zone of local builds to keep versions in order.
+      - name: Use Central time for the version
+        run: |
+          tzutil /s "Central Standard Time"
+          Get-TimeZone | Select-Object -ExpandProperty Id
+
+      # Install .NET 10 into its own folder. The runner also has newer SDKs,
+      # which dotnet would otherwise use instead.
+      - name: Choose the .NET folder
+        run: Add-Content -LiteralPath $env:GITHUB_ENV -Value "DOTNET_INSTALL_DIR=$env:RUNNER_TEMP\dotnet"
+
+      - name: Install .NET 10 SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run C# tests
+        run: '& "$env:DOTNET_INSTALL_DIR\dotnet.exe" run --project CompanionApp\Tests\WinUITests\WinUITests.csproj'
+
+      # Builds the release ZIP and creates release v1.0.YYMM.DDHH on this commit with it attached.
+      - name: Build and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .\CompanionApp\Build-WinUI.ps1 -Publish -DotNetPath "$env:DOTNET_INSTALL_DIR\dotnet.exe"

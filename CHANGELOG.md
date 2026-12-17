@@ -13,8 +13,11 @@ Brief project updates; each category's changelog has more detail.
     itself. The check appears in the PowerShell window's live console.
   - Scheduled Tasks and Home warn when a saved task still uses an older or missing automation runner
     after an update, so it can be saved again and verified.
-  - `Build-WinUI.ps1 -Publish` publishes the release ZIP to GitHub with the GitHub CLI. See
-    [Version and Companion updates](./CompanionApp/Readme.md#version-and-companion-updates).
+  - To publish a release, run the **Release DeployR Companion** GitHub Actions workflow from the
+    repository's Actions tab. It runs the tests, builds the ZIP on GitHub, and creates the release,
+    with no local GitHub CLI needed. `Build-WinUI.ps1 -Publish` does the same from your own machine
+    with the GitHub CLI. See
+    [Build the native edition](./CompanionApp/Readme.md#build-the-native-edition).
 - **Security: the native app now runs as administrator, and its settings and data are protected.**
   A deep security review found that standard users could change files in
   `%ProgramData%\DeployRCompanion`, including the settings, the downloaded DeployR client and
