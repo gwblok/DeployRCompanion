@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace DeployRCompanion;
 
 public sealed record AutomationInventory(string Version);
@@ -19,8 +21,24 @@ public sealed class InlineProgress(Action<string> report) : IProgress<string>
 
 public sealed class AutomationEngine(AutomationStore store)
 {
+    /// <summary>Task Scheduler stops every Companion run at this execution limit.</summary>
+    public static readonly TimeSpan ExecutionLimit = TimeSpan.FromHours(2);
+
+    /// <summary>How long a scheduled update waits for another job's execution lock before reporting Busy.</summary>
+    public TimeSpan LockWait { get; init; } = TimeSpan.FromMinutes(30);
+    public TimeSpan LockPollInterval { get; init; } = TimeSpan.FromSeconds(15);
+
     public async Task<int> RunAsync(AutomationJob job, bool verify, string identity,
         Func<string, Action<string>, IAutomationBackend> createBackend, CancellationToken token)
+    {
+        var saved = new StrongBox<bool>(true);
+        var code = await ExecuteAsync(job, verify, identity, createBackend, saved, token);
+        // The work finished, but its report still says "Running"; a later run marks it Interrupted.
+        return code == 0 && !saved.Value ? 1 : code;
+    }
+
+    private async Task<int> ExecuteAsync(AutomationJob job, bool verify, string identity,
+        Func<string, Action<string>, IAutomationBackend> createBackend, StrongBox<bool> saved, CancellationToken token)
     {
         job.Validate();
         var run = new AutomationRun
@@ -34,14 +52,34 @@ public sealed class AutomationEngine(AutomationStore store)
         FileStream? lease = null;
         try
         {
-            try { lease = new FileStream(Path.Combine(store.Root, "execution.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
-            catch (IOException exception) when ((exception.HResult & 0xFFFF) is 32 or 33)
+            // Scheduled updates wait for a concurrently started job; verification stays short so it fits the UI's time limit.
+            var wait = verify ? TimeSpan.Zero : LockWait;
+            var deadline = DateTimeOffset.UtcNow + wait;
+            var waiting = false;
+            while (lease is null)
             {
-                run.Outcome = "Busy";
-                run.Error = "Another DeployR Companion job is running. This run made no server changes.";
-                Log(run.Error);
-                return 3;
+                try { lease = AutomationEnvironment.OpenLockFile(Path.Combine(store.Root, "execution.lock")); }
+                catch (IOException exception) when ((exception.HResult & 0xFFFF) is 32 or 33)
+                {
+                    var remaining = deadline - DateTimeOffset.UtcNow;
+                    if (remaining <= TimeSpan.Zero)
+                    {
+                        run.Outcome = "Busy";
+                        run.Error = waiting
+                            ? $"Another DeployR Companion job was still running after waiting {wait.TotalMinutes:0.#} minutes. This run made no server changes."
+                            : "Another DeployR Companion job is running. This run made no server changes.";
+                        Log(run.Error);
+                        return 3;
+                    }
+                    if (!waiting)
+                    {
+                        Log($"Another DeployR Companion job is running. Waiting up to {wait.TotalMinutes:0.#} minutes for it to finish.");
+                        waiting = true;
+                    }
+                    await Task.Delay(remaining < LockPollInterval ? remaining : LockPollInterval, token);
+                }
             }
+            if (waiting) Log("The other job finished. Starting this run.");
             if (!verify && !store.IsVerified(job))
                 throw new InvalidOperationException("Verify SYSTEM access for this saved job before running updates.");
             using var backend = createBackend(directory, Log);
@@ -111,19 +149,45 @@ public sealed class AutomationEngine(AutomationStore store)
             try
             {
                 run.Finished = DateTimeOffset.UtcNow;
-                store.SaveRun(run);
+                // A failed final save must not escape: the run would stay "Running" and the lease handling below would be skipped.
+                saved.Value = TrySave();
                 if (lease is not null)
                 {
-                    try { store.Prune(job, DateTimeOffset.UtcNow); }
-                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                    try
+                    {
+                        var interrupted = store.MarkInterrupted(job, run.Id, DateTimeOffset.UtcNow, ExecutionLimit);
+                        if (interrupted > 0) TryLog($"Marked {interrupted} earlier run(s) without a completion record as Interrupted.");
+                        store.Prune(job, DateTimeOffset.UtcNow);
+                    }
+                    catch (Exception exception)
                     {
                         run.Error += $"{Environment.NewLine}Retention cleanup failed: {exception.Message}";
-                        store.SaveRun(run);
-                        Log(run.Error);
+                        TrySave();
+                        TryLog(run.Error);
                     }
                 }
             }
             finally { lease?.Dispose(); }
+        }
+
+        bool TrySave()
+        {
+            try
+            {
+                store.SaveRun(run);
+                return true;
+            }
+            catch (Exception exception)
+            {
+                TryLog($"Could not save the run report: {exception.Message}");
+                return false;
+            }
+        }
+
+        void TryLog(string message)
+        {
+            try { Log(message); }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
         }
     }
 }

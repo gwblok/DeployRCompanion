@@ -16,8 +16,9 @@
     Downloads are only read. ZIP packages get the same MSI metadata, version and Authenticode
     checks as downloaded packages; there is no published checksum for a local ZIP, so its SHA-256
     is written to the activity log instead.
-    ProductCleanup keeps the two newest versions of each product and removes older ZIPs and
-    extracted staging folders that Companion manages, after the caller confirms a preview.
+    ProductCleanup keeps the two newest versions and the installed version of each product and
+    removes older ZIPs and extracted staging folders that Companion manages, after the caller
+    confirms a preview. A staging run whose install plan or first installer fails is removed.
     StifleR precedes DeployR. Errors stop the sequence; reboot-required results stop
     remaining installs. No automatic reboot, missing-product install, or downgrade.
     The caller must obtain explicit confirmation and provide a writable staging folder.
@@ -28,6 +29,7 @@
     Author: Copilot
     Created: 2026-12-14
     Change History:
+    2026-12-17 - Skip unreadable local ZIPs, keep the installed version during cleanup, and remove a staging run when nothing from it was installed.
     2026-12-14 - Adapt release discovery and StifleR-first upgrades from Update-2PintSoftware.ps1.
     2026-12-15 - Use operation-neutral local-server and administrator errors.
     2026-12-16 - Upgrade from product ZIPs in the ZIP folder, copy newer ZIPs from Downloads, and clean up installers older than the two newest versions.
@@ -196,11 +198,12 @@ function Get-TwoPintLocalZips {
 }
 
 function Select-TwoPintNewestZip {
-    param($Zips, [string]$ProductId, [version]$NewerThan)
+    param($Zips, [string]$ProductId, [version]$NewerThan, [switch]$ReadableOnly)
     # Newest version first; the most recently written file and then the name settle duplicates of one version.
+    # With -ReadableOnly a truncated or corrupt ZIP is passed over so it can neither be offered nor win a tie against the online release.
     @($Zips) | Where-Object { $_.ProductId -eq $ProductId -and $_.Version -gt $NewerThan } |
         Sort-Object @{ Expression = 'Version'; Descending = $true }, @{ Expression = 'LastWriteTimeUtc'; Descending = $true }, Name |
-        Select-Object -First 1
+        Where-Object { -not $ReadableOnly -or (Test-TwoPintZipReadable $_.Path) } | Select-Object -First 1
 }
 
 function Import-TwoPintDownloadedZips {
@@ -307,7 +310,7 @@ function Get-TwoPintProductStatus {
         $row.ZipNote = (@($notes | Where-Object ProductId -EQ $definition.Id | ForEach-Object Message)) -join ' '
         $installedVersion = if ($null -ne $primary) { ConvertTo-TwoPintVersion $primary.Version }
         # A ZIP is only an upgrade for an installed base product, and never a downgrade or reinstall.
-        $local = if ($null -ne $installedVersion) { Select-TwoPintNewestZip $zips $definition.Id $installedVersion }
+        $local = if ($null -ne $installedVersion) { Select-TwoPintNewestZip $zips $definition.Id $installedVersion -ReadableOnly }
         $release = $null
         try {
             $release = Get-TwoPintRelease $definition $IncludePreview
@@ -434,12 +437,18 @@ function Save-TwoPintPackage {
     }
     catch {
         # A half-extracted run folder would otherwise look like a finished version to cleanup and the StifleR Client cache.
-        Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
-        $versionFolder = Split-Path -Parent $folder
-        if (-not (Get-ChildItem -LiteralPath $versionFolder -Force -ErrorAction SilentlyContinue)) {
-            Remove-Item -LiteralPath $versionFolder -Force -ErrorAction SilentlyContinue
-        }
+        Remove-TwoPintStagingRun $folder
         throw
+    }
+}
+
+function Remove-TwoPintStagingRun {
+    param([string]$RunFolder)
+    # Removes one unique <root>\<product>\<version>\<run> folder, and the version folder only when nothing else is left in it.
+    Remove-Item -LiteralPath $RunFolder -Recurse -Force -ErrorAction SilentlyContinue
+    $versionFolder = Split-Path -Parent $RunFolder
+    if (-not (Get-ChildItem -LiteralPath $versionFolder -Force -ErrorAction SilentlyContinue)) {
+        Remove-Item -LiteralPath $versionFolder -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -486,11 +495,7 @@ function Save-TwoPintLocalPackage {
     }
     catch {
         # The staging folder is new and unique, so a failed extraction can be discarded without touching anything else.
-        Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
-        $versionFolder = Split-Path -Parent $folder
-        if (-not (Get-ChildItem -LiteralPath $versionFolder -Force -ErrorAction SilentlyContinue)) {
-            Remove-Item -LiteralPath $versionFolder -Force -ErrorAction SilentlyContinue
-        }
+        Remove-TwoPintStagingRun $folder
         throw
     }
 }
@@ -530,40 +535,51 @@ function Invoke-TwoPintUpgrade {
         foreach ($product in $status | Where-Object { $_.Id -in $selected.id }) {
             $folder = if ($product.Source -eq 'Local ZIP') { Save-TwoPintLocalPackage $product ([string]$Request.downloadPath) }
                 else { Save-TwoPintPackage $product ([string]$Request.downloadPath) }
-            $plan = @(Get-TwoPintInstallPlan $product $folder)
-            if (-not $plan.Count) { throw "No newer installed components were found in the $($product.Name) bundle." }
-            foreach ($step in $plan) {
-                Assert-TwoPintLocalServer ([string]$Request.server) -Administrator
-                $current = Get-TwoPintInstalledApps | Where-Object { $_.Name -match $step.Pattern } |
-                    Sort-Object { ConvertTo-TwoPintVersion $_.Version } -Descending | Select-Object -First 1
-                if ($null -eq $current -or $current.Version -ne $step.InstalledVersion) {
-                    throw "The installation changed for $($step.Name). Refresh versions and review again."
-                }
-                $installerLease = [IO.FileStream]::new($step.Path, 'Open', 'Read', 'Read')
-                try {
-                    $metadata = Get-TwoPintMsiInfo $step.Path
-                    if ($metadata.ProductName -notmatch $step.Pattern -or $metadata.ProductVersion -ne $step.Version) {
-                        throw 'The staged installer changed after validation.'
+            # Set once an MSI from this run exits successfully; from then on the run folder may hold the installed version's installer.
+            $installedFromRun = $false
+            try {
+                $plan = @(Get-TwoPintInstallPlan $product $folder)
+                if (-not $plan.Count) { throw "No newer installed components were found in the $($product.Name) bundle." }
+                foreach ($step in $plan) {
+                    Assert-TwoPintLocalServer ([string]$Request.server) -Administrator
+                    $current = Get-TwoPintInstalledApps | Where-Object { $_.Name -match $step.Pattern } |
+                        Sort-Object { ConvertTo-TwoPintVersion $_.Version } -Descending | Select-Object -First 1
+                    if ($null -eq $current -or $current.Version -ne $step.InstalledVersion) {
+                        throw "The installation changed for $($step.Name). Refresh versions and review again."
                     }
-                    Assert-TwoPintInstaller $step.Path
-                    $log = Join-Path $WorkDirectory "$($product.Id)-$([guid]::NewGuid().ToString('N')).msi.log"
-                    Write-Activity "Installing $($step.Name) $($step.Version). Installer log: $log"
-                    $code = Invoke-TwoPintMsi $step.Path $log
+                    $installerLease = [IO.FileStream]::new($step.Path, 'Open', 'Read', 'Read')
+                    try {
+                        $metadata = Get-TwoPintMsiInfo $step.Path
+                        if ($metadata.ProductName -notmatch $step.Pattern -or $metadata.ProductVersion -ne $step.Version) {
+                            throw 'The staged installer changed after validation.'
+                        }
+                        Assert-TwoPintInstaller $step.Path
+                        $log = Join-Path $WorkDirectory "$($product.Id)-$([guid]::NewGuid().ToString('N')).msi.log"
+                        Write-Activity "Installing $($step.Name) $($step.Version). Installer log: $log"
+                        $code = Invoke-TwoPintMsi $step.Path $log
+                    }
+                    finally { $installerLease.Dispose() }
+                    Write-Activity "$($step.Name) installer exit code: $code"
+                    if ($code -in @(3010, 1641)) {
+                        return @{ rebootRequired = $true; completed = @($completed); message = "$($step.Name) requires a reboot. Remaining upgrades have not run. Reboot manually, then refresh versions."; logs = $WorkDirectory }
+                    }
+                    if ($code -ne 0) { throw "$($step.Name) failed with installer exit code $code. Remaining upgrades were stopped. Log: $log" }
+                    $installedFromRun = $true
+                    # Compare four-part versions so a registry 3.1.2642 matches an MSI 3.1.2642.0, and ignore entries with no usable version.
+                    $expectedVersion = ConvertTo-TwoPintVersion $step.Version
+                    $updated = @(Get-TwoPintInstalledApps | Where-Object {
+                        $installedVersion = ConvertTo-TwoPintVersion $_.Version
+                        $_.Name -match $step.Pattern -and $null -ne $installedVersion -and $installedVersion -ge $expectedVersion
+                    })
+                    if (-not $updated.Count) { throw "Installer exited successfully but $($step.Name) $($step.Version) could not be verified in the registry. Log: $log" }
+                    $completed.Add("$($step.Name) $($step.Version)")
                 }
-                finally { $installerLease.Dispose() }
-                Write-Activity "$($step.Name) installer exit code: $code"
-                if ($code -in @(3010, 1641)) {
-                    return @{ rebootRequired = $true; completed = @($completed); message = "$($step.Name) requires a reboot. Remaining upgrades have not run. Reboot manually, then refresh versions."; logs = $WorkDirectory }
-                }
-                if ($code -ne 0) { throw "$($step.Name) failed with installer exit code $code. Remaining upgrades were stopped. Log: $log" }
-                # Compare four-part versions so a registry 3.1.2642 matches an MSI 3.1.2642.0, and ignore entries with no usable version.
-                $expectedVersion = ConvertTo-TwoPintVersion $step.Version
-                $updated = @(Get-TwoPintInstalledApps | Where-Object {
-                    $installedVersion = ConvertTo-TwoPintVersion $_.Version
-                    $_.Name -match $step.Pattern -and $null -ne $installedVersion -and $installedVersion -ge $expectedVersion
-                })
-                if (-not $updated.Count) { throw "Installer exited successfully but $($step.Name) $($step.Version) could not be verified in the registry. Log: $log" }
-                $completed.Add("$($step.Name) $($step.Version)")
+            }
+            catch {
+                # Nothing from this run was installed, so its staging folder would only be mistaken for a usable installer set later.
+                # MSI logs are written to the work directory and are kept.
+                if (-not $installedFromRun -and (Split-Path -Leaf $folder) -eq 'Extracted') { Remove-TwoPintStagingRun (Split-Path -Parent $folder) }
+                throw
             }
         }
         return @{ rebootRequired = $false; completed = @($completed); message = 'Selected installed components were upgraded and verified.'; logs = $WorkDirectory }
@@ -625,16 +641,26 @@ function Get-TwoPintCleanupPlan {
     }
     $items = [Collections.Generic.List[object]]::new()
     $kept = [Collections.Generic.List[object]]::new()
+    # The installed version's installer is always kept so a repair or reinstall stays possible; an inventory failure stops cleanup.
+    $installedApps = @(Get-TwoPintInstalledApps)
+    $installed = @{}
+    foreach ($definition in Get-TwoPintDefinitions) {
+        $pattern = ($definition.Components | Where-Object { $_.Name -eq $definition.Name } | Select-Object -First 1).Pattern
+        $installed[$definition.Id] = @($installedApps | Where-Object { $_.Name -match $pattern } |
+            ForEach-Object { ConvertTo-TwoPintVersion $_.Version } | Where-Object { $null -ne $_ })
+    }
     foreach ($id in 'StifleRServer', 'DeployR') {
         $group = @($entries | Where-Object ProductId -EQ $id)
         # Only readable ZIPs and finished extractions count as versions, so an empty or failed download cannot push a real installer out of the kept set.
         $counted = @($group | Where-Object Usable | ForEach-Object { [string]$_.Version } | Select-Object -Unique | Sort-Object { [version]$_ } -Descending)
         if (-not $counted.Count) { continue }
-        $kept.Add([pscustomobject]@{ ProductId = $id; Name = $names[$id]; Versions = @($counted | Select-Object -First $Keep) })
+        $keptVersions = @(@($counted | Select-Object -First $Keep) + @($group | Where-Object { $_.Version -in $installed[$id] } | ForEach-Object { [string]$_.Version }) |
+            Select-Object -Unique | Sort-Object { [version]$_ } -Descending)
+        $kept.Add([pscustomobject]@{ ProductId = $id; Name = $names[$id]; Versions = $keptVersions })
         if ($counted.Count -le $Keep) { continue }
         # N and N-1 stay; everything below the second-newest version, in either location and including leftovers, is removable.
         $cutoff = [version]$counted[$Keep - 1]
-        foreach ($entry in $group | Where-Object { $_.Version -lt $cutoff }) {
+        foreach ($entry in $group | Where-Object { $_.Version -lt $cutoff -and $_.Version -notin $installed[$id] }) {
             $bytes = if ($entry.Kind -eq 'ZIP') { $entry.Bytes } else { Get-TwoPintDirectoryBytes $entry.Path }
             $items.Add([pscustomobject]@{
                 Kind = $entry.Kind; ProductId = $id; Name = $names[$id]; Version = [string]$entry.Version
@@ -660,7 +686,7 @@ function Invoke-TwoPintCleanup {
     if ($mode -eq 'Preview') {
         $plan = Get-TwoPintCleanupPlan $zipFolder $staging
         $message = if ($plan.Items.Count) { "$($plan.Items.Count) item(s) older than the two newest versions can be removed." }
-            else { 'Nothing to remove. The two newest versions of each product are kept.' }
+            else { 'Nothing to remove. The two newest versions and the installed version of each product are kept.' }
         return @{ mode = 'Preview'; keep = 2; items = @($plan.Items); kept = @($plan.Kept); totalBytes = $plan.TotalBytes; message = $message }
     }
     if ($mode -ne 'Apply') { throw 'Cleanup mode must be Preview or Apply.' }

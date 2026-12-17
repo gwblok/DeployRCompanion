@@ -13,6 +13,7 @@
     Author: Copilot
     Created: 2026-12-15
     Change History:
+    2026-12-17 - Cover HP dates without leading zeros and Panasonic versions taken from the selected ZIP link.
     2026-12-17 - Cover the read-only HP, Dell and Panasonic server status scan.
     2026-12-16 - Cover HP extraction exit codes and driver-tree validation.
     2026-12-16 - Exercise elevated remote worker preparation gating and publishing with local scratch files.
@@ -232,6 +233,16 @@ try {
 '@
     $hp = Get-WinPEDriverHpSourceFromHtml -Html $hpHtml
     Assert-Test ($hp.version -eq '3.40' -and $hp.fileName -eq 'sp173204.exe') 'HP latest WinPE row parsing failed.'
+    $hpShortDateHtml = @'
+<table>
+<tr><td>WinPE 10/11</td><td>3.50</td><td>sp173999</td><td>6/2/2026</td><td><a href="https://ftp.ext.hp.com/pub/softpaq/sp173501-174000/sp173999.exe">sp173999</a></td></tr>
+<tr><td>WinPE 10/11</td><td>3.60</td><td>sp173100</td><td>05/30/2026</td><td><a href="https://ftp.ext.hp.com/pub/softpaq/sp173001-173500/sp173100.exe">sp173100</a></td></tr>
+</table>
+'@
+    $hp = Get-WinPEDriverHpSourceFromHtml -Html $hpShortDateHtml
+    Assert-Test ($hp.version -eq '3.50' -and $hp.fileName -eq 'sp173999.exe') 'HP date without leading zeros was not parsed as the newest release.'
+    Assert-Throws { Get-WinPEDriverHpSourceFromHtml -Html ($hpShortDateHtml -replace '6/2/2026', '13/45/2026') } 'unrecognized release date'
+    Write-Host 'PASS: HP release dates without leading zeros are parsed and invalid dates are rejected'
 
     $dellXml = @'
 <DriverPackCatalog>
@@ -255,6 +266,16 @@ try {
 '@
     $panasonic = Get-WinPEDriverPanasonicSourceFromHtml -Html $panasonicHtml
     Assert-Test ($panasonic.version -eq 'V6.00' -and $panasonic.fileName -eq 'WinPE_DriverPack_V6.zip') 'Panasonic live version and archive parsing failed.'
+    $panasonicHtml = @'
+<p>Requires BIOS V1.00 or later.</p>
+<table><tr><td>Windows PE Driver Pack</td><td>V2.05</td></tr></table>
+<a href="https://pc-dl.panasonic.co.jp/public/soft_first/driver_packages/winpe/WinPE_DriverPack_V2.05.zip">Download</a>
+'@
+    $panasonic = Get-WinPEDriverPanasonicSourceFromHtml -Html $panasonicHtml
+    Assert-Test ($panasonic.version -eq 'V2.05') 'Panasonic version was taken from unrelated page text instead of the selected ZIP.'
+    $panasonic = Get-WinPEDriverPanasonicSourceFromHtml -Html ($panasonicHtml -replace 'WinPE_DriverPack_V2\.05\.zip', 'WinPE_DriverPack_Latest.zip')
+    Assert-Test ($panasonic.version -eq 'V1.00') 'Panasonic page-text fallback changed for a ZIP name without a version.'
+    Write-Host 'PASS: Panasonic version comes from the selected ZIP link'
     $null = Assert-WinPEDriverVendorUri -Uri 'https://dl-pc-support.connect.panasonic.com/package.zip' -Make Panasonic
     Assert-Throws { Assert-WinPEDriverVendorUri -Uri 'https://evil.example/package.zip' -Make Panasonic } 'unapproved host'
     Assert-Throws { Assert-WinPEDriverVendorUri -Uri 'http://ftp.ext.hp.com/package.exe' -Make HP } 'HTTPS'

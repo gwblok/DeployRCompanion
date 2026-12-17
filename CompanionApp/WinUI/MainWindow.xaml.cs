@@ -44,8 +44,12 @@ public sealed partial class MainWindow : Window
 
     public MainWindow()
     {
-        store = new SettingsStore(Path.Combine(Environment.GetEnvironmentVariable("ProgramData")
-            ?? Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "DeployRCompanion"));
+        var dataRoot = Path.Combine(Environment.GetEnvironmentVariable("ProgramData")
+            ?? Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "DeployRCompanion");
+        // Lock ProgramData before reading anything from it: the elevated app runs and publishes files kept there.
+        DataRootProtection.RequireElevated();
+        DataRootProtection.Secure(dataRoot);
+        store = SettingsStore.ForApplication(dataRoot);
         settings = store.Load();
         try { registryConnection = DeployRRegistryConnectionReader.ReadLocalMachine(); }
         catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or System.Security.SecurityException)
@@ -70,6 +74,7 @@ public sealed partial class MainWindow : Window
         SettingsStore.SelectServerProfile(settings, settings.DefaultServerProfileId);
         worker = new WorkerSession(Path.Combine(AppContext.BaseDirectory, "Worker", "CompanionWorker.ps1"), store.DataRoot);
         InitializeComponent();
+        ShowCompanionVersion();
         LoadPowerShellGuidePage("home");
         StifleRInstallCommand.Text = StifleRCommand;
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "DeployRCompanion.ico"));
@@ -115,6 +120,8 @@ public sealed partial class MainWindow : Window
     {
         if (started) return;
         started = true;
+        // Not awaited: the GitHub check runs alongside startup and never holds up other work.
+        _ = CheckCompanionUpdateAsync();
         await ExecuteAsync(async token =>
         {
             if (File.Exists(store.CatalogPath)) LoadCatalog(store.CatalogPath);
@@ -1205,7 +1212,7 @@ public sealed partial class MainWindow : Window
     {
         CaptureSettings(save: true);
         RefreshServerProfiles();
-        Notify("Settings saved", store.SettingsPath, InfoBarSeverity.Success);
+        Notify("Settings saved", store.SettingsLocation, InfoBarSeverity.Success);
         return Task.CompletedTask;
     });
 
@@ -1465,18 +1472,31 @@ public sealed partial class MainWindow : Window
         foreach (var card in applicationCards)
         {
             token.ThrowIfCancellationRequested();
-            JsonNode? item = inventory?.SingleOrDefault(value => value?["name"]?.GetValue<string>() == card.Definition.Name);
-            var installed = item?["uploadedBuild"]?.GetValue<string>() ?? "";
-            var exists = item?["id"]?.GetValue<string>() is string id && id.Length > 0;
-            if (item is not null)
+            JsonNode? item = null;
+            var installed = "";
+            var exists = false;
+            try
             {
-                card.LoadServerTags(settings.Server, item["id"]?.GetValue<string>() ?? "",
-                    ReadApplicationTags(item["itemTags"], card.Definition.Name, "content item"),
-                    ReadApplicationTags(item["versionTags"], card.Definition.Name, "content version"));
-                var updated = item["lastModifiedDate"]?.GetValue<string>() ?? "";
-                card.ServerStatus.Text = exists
-                    ? $"DeployR: {(installed.Length == 0 ? "Build unknown" : installed)} | Last updated: {(updated.Length == 0 ? "Not recorded" : DateTimeOffset.Parse(updated, CultureInfo.InvariantCulture).ToLocalTime().ToString("g"))}"
-                    : "DeployR: Not created";
+                item = inventory?.SingleOrDefault(value => value?["name"]?.GetValue<string>() == card.Definition.Name);
+                installed = item?["uploadedBuild"]?.GetValue<string>() ?? "";
+                exists = item?["id"]?.GetValue<string>() is string id && id.Length > 0;
+                if (item is not null)
+                {
+                    card.LoadServerTags(settings.Server, item["id"]?.GetValue<string>() ?? "",
+                        ReadApplicationTags(item["itemTags"], card.Definition.Name, "content item"),
+                        ReadApplicationTags(item["versionTags"], card.Definition.Name, "content version"));
+                    var updated = item["lastModifiedDate"]?.GetValue<string>() ?? "";
+                    card.ServerStatus.Text = exists
+                        ? $"DeployR: {(installed.Length == 0 ? "Build unknown" : installed)} | Last updated: {(updated.Length == 0 ? "Not recorded" : DateTimeOffset.Parse(updated, CultureInfo.InvariantCulture).ToLocalTime().ToString("g"))}"
+                        : "DeployR: Not created";
+                }
+            }
+            catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or FormatException)
+            {
+                // One malformed item must not leave the remaining cards on "Checking...".
+                item = null;
+                card.ServerStatus.Text = "DeployR: Lookup failed";
+                errors.Add($"{card.Definition.Name}: {exception.Message}");
             }
             try
             {
@@ -1521,7 +1541,11 @@ public sealed partial class MainWindow : Window
             var options = card.Capture();
             var release = await ApplicationPackage.GetReleaseAsync(card.Definition, options, token);
             var match = await RunOperationAsync("ApplicationCheck",
-                new { settings.Server, settings.ModulePath, name = card.Definition.Name }, token, passcode);
+                new
+                {
+                    settings.Server, settings.ModulePath, name = card.Definition.Name, architecture = options.Architecture,
+                    language = card.Definition.Localized ? options.Language : ""
+                }, token, passcode);
             var id = match["id"]?.GetValue<string>() ?? throw new InvalidDataException("Application preflight returned no item ID.");
             var previous = match["uploadedBuild"]?.GetValue<string>() ?? "";
             if (previous.Length > 0 && ApplicationPackage.ParseVersion(release.Version) <= ApplicationPackage.ParseVersion(previous))

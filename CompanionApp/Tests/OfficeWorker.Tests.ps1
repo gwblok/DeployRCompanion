@@ -13,6 +13,7 @@
     Author: Not specified
     Created: 2026-12-12
     Change History:
+    2026-12-17 - Verify interactive application checks and uploads compare the selected architecture/language and still count untagged older uploads.
     2026-12-14 - Verify plain language-code uploads and backward-compatible scheduled matching of legacy tags.
     2026-12-12 - Test Office preflight, upload, and stale-match safeguards.
     2026-12-13 - Test authenticated dashboard uploads and relative paths.
@@ -510,6 +511,44 @@ function Invoke-DeployRRestMethod {
     catch { $failed = $_.Exception.Message -like '*tags must be text*' }
     if (-not $failed -or $global:deployRAppTest.calls.Count -ne $writesBeforeInvalid) { throw 'Invalid tags caused server writes.' }
     Write-Host 'PASS: passcode-only application preflight/upload, new-version isolation, overwrite policy, and validation'
+    # Interactive checks compare builds of the selected architecture/language; untagged older uploads still count.
+    $global:deployRAppTest.item.versions = @(
+        [pscustomobject]@{ versionNo = 1; status = 'Active'; description = 'Application version: 2.0'
+            contentSize = 100; installationCommandLine = 'x64-command'; tags = @('Windows', 'x64', 'en-US') },
+        [pscustomobject]@{ versionNo = 2; status = 'Active'; description = 'Application version: 1.5'
+            contentSize = 100; installationCommandLine = 'legacy-command'; tags = @('Windows') }
+    )
+    foreach ($case in @(
+        @{ Architecture = 'x64'; Language = 'en-US'; Expected = '2.0.0.0' }, @{ Architecture = 'arm64'; Language = ''; Expected = '1.5.0.0' },
+        @{ Architecture = 'x64'; Language = 'de'; Expected = '1.5.0.0' }, @{ Architecture = ''; Language = ''; Expected = '2.0.0.0' }
+    )) {
+        @{ server = $request.server; modulePath = $module; name = '7-Zip'; architecture = $case.Architecture; language = $case.Language } |
+            ConvertTo-Json | Set-Content (Join-Path $appRun 'request.json')
+        & $worker -Action ApplicationCheck -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+        $check = Get-Content (Join-Path $appRun 'result.json') -Raw | ConvertFrom-Json
+        if ($check.uploadedBuild -ne $case.Expected) {
+            throw "Interactive check for '$($case.Architecture)'/'$($case.Language)' reported $($check.uploadedBuild), expected $($case.Expected)."
+        }
+    }
+    $request.architecture = 'arm64'
+    $request.applicationVersion = '1.6'
+    $request.itemTags = @()
+    $request | ConvertTo-Json | Set-Content (Join-Path $appRun 'request.json')
+    & $worker -Action ApplicationUpload -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $result = Get-Content (Join-Path $appRun 'result.json') -Raw | ConvertFrom-Json
+    $armVersion = $global:deployRAppTest.item.versions | Where-Object versionNo -eq 3
+    if ($result.skipped -or $result.version -ne 3 -or 'arm64' -notin $armVersion.tags -or $armVersion.description -ne '1.6') {
+        throw 'An older build for a newly selected architecture was skipped because another architecture had a newer build.'
+    }
+    $request.architecture = 'ia64'
+    $request | ConvertTo-Json | Set-Content (Join-Path $appRun 'request.json')
+    $writesBeforeInvalid = $global:deployRAppTest.calls.Count
+    $failed = $false
+    try { & $worker -Action ApplicationCheck -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode' }
+    catch { $failed = $_.Exception.Message -like '*Invalid application architecture or language*' }
+    if (-not $failed -or $global:deployRAppTest.calls.Count -ne $writesBeforeInvalid) { throw 'An unsupported architecture was accepted by the application check.' }
+    $request.architecture = 'x64'
+    Write-Host 'PASS: interactive application checks compare the selected architecture/language and still count untagged older uploads'
     $global:deployRAppTest.item.name = 'Renamed existing application'
     $global:deployRAppTest.item.tags = @('Windows', 'x64', 'retain-item')
     $global:deployRAppTest.item.versions = @(

@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.IO.Compression;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Win32;
 using DeployRCompanion;
@@ -35,6 +37,7 @@ if (args.Contains("--check-app-download"))
 
 var root = Path.Combine(Path.GetTempPath(), $"DeployRCompanionNativeTests-{Guid.NewGuid():N}");
 Directory.CreateDirectory(root);
+var settingsKeyRoot = $"{SettingsStore.TestKeyPrefix}{Guid.NewGuid():N}";
 var oldLog = Environment.GetEnvironmentVariable("COMPANION_NATIVE_TEST_LOG");
 var log = Path.Combine(root, "connect.log");
 Environment.SetEnvironmentVariable("COMPANION_NATIVE_TEST_LOG", log);
@@ -159,7 +162,7 @@ try
     }
     Console.WriteLine("PASS: original MSI, EXE, and extracted archive filenames, install commands, and unsafe filename rejection");
     Console.WriteLine("PASS: application release metadata, supported architectures, numeric comparisons, and installer validation");
-    var store = new SettingsStore(Path.Combine(root, "data"));
+    var store = new SettingsStore(Path.Combine(root, "data"), RegistryHive.CurrentUser, settingsKeyRoot + @"\main");
     var passcode = "fixture-native-passcode";
     var defaults = store.Load();
     Check(defaults.OfficePath == Path.Combine(store.DataRoot, "Office"), "Office staging folder must default under the data root.");
@@ -369,21 +372,21 @@ try
     defaults.Server = "https://example.test:7281";
     defaults.ModulePath = Path.Combine(root, "PSModules", "DeployR.Utility", "DeployR.Utility.psd1");
     store.Save(defaults, passcode);
-    Check(!File.ReadAllText(store.SettingsPath).Contains(passcode) && store.Load().ProtectedPasscode == "", "A non-opted-in passcode was persisted.");
+    Check(!store.ReadSettingsJson()!.Contains(passcode) && store.Load().ProtectedPasscode == "", "A non-opted-in passcode was persisted.");
     defaults.SavePasscode = true;
     defaults.AlwaysOverwrite = true;
     defaults.AutoConnect = true;
     store.Save(defaults, passcode);
     Check(store.RestorePasscode(store.Load()) == passcode && store.Load().AlwaysOverwrite && store.Load().AutoConnect,
         "Native settings round trip failed.");
-    Check(!File.ReadAllText(store.SettingsPath).Contains(passcode), "A saved passcode must not be plaintext.");
-    var beforeStifleRSave = File.ReadAllText(store.SettingsPath);
+    Check(!store.ReadSettingsJson()!.Contains(passcode), "A saved passcode must not be plaintext.");
+    var beforeStifleRSave = store.ReadSettingsJson();
     var stifleRConfig = """{"SettingsOptions":{"StiflerServers":"https://stifler.example.test:1414","LogEventLevel":"Information"}}""";
     Check(store.LoadStifleRConfig(defaults.Server) is null, "A new server inherited a saved StifleR config.");
     var stifleRConfigPath = store.SaveStifleRConfig(defaults.Server, stifleRConfig);
-    Check(new SettingsStore(store.DataRoot).LoadStifleRConfig("https://EXAMPLE.test:7281/") == stifleRConfig,
+    Check(new SettingsStore(store.DataRoot, RegistryHive.CurrentUser, settingsKeyRoot + @"\main").LoadStifleRConfig("https://EXAMPLE.test:7281/") == stifleRConfig,
         "Saved StifleR settings did not survive a fresh store or equivalent server URL.");
-    Check(File.ReadAllText(store.SettingsPath) == beforeStifleRSave,
+    Check(store.ReadSettingsJson() == beforeStifleRSave,
         "Saving StifleR settings persisted unrelated Settings drafts.");
     var otherStifleRServer = "https://other.example.test:7281";
     Check(store.LoadStifleRConfig(otherStifleRServer) is null && store.LoadStifleRConfig("https://example.test:7282") is null,
@@ -452,69 +455,72 @@ try
     store.SaveOffice(office);
     Check(store.Load().OfficeVariants[2].Channel == "MonthlyEnterprise" && store.Load().SelectedOfficeProfile == 0,
         "Saving Default lost variants or the selected profile.");
-    var profileFile = File.ReadAllText(store.SettingsPath);
+    var profileFile = store.ReadSettingsJson()!;
     foreach (var invalidIndex in new[] { -1, 4 })
     {
         var failed = false;
         try { store.SaveOffice(office, invalidIndex); }
         catch (ArgumentOutOfRangeException) { failed = true; }
-        Check(failed && File.ReadAllText(store.SettingsPath) == profileFile, "Invalid profile overwrote saved settings.");
+        Check(failed && store.ReadSettingsJson() == profileFile, "Invalid profile overwrote saved settings.");
     }
     var legacySettings = System.Text.Json.Nodes.JsonNode.Parse(profileFile)!.AsObject();
     legacySettings.Remove("officeVariants");
     legacySettings.Remove("selectedOfficeProfile");
-    File.WriteAllText(store.SettingsPath, legacySettings.ToJsonString());
+    store.WriteSettingsJson(legacySettings.ToJsonString());
     Check(store.Load().Office.Architecture == "32" && store.Load().OfficeVariants.Count == 3 &&
         store.Load().SelectedOfficeProfile == 0, "Legacy Office selections did not become Default.");
-    File.WriteAllText(store.SettingsPath, profileFile);
+    store.WriteSettingsJson(profileFile);
     Console.WriteLine("PASS: independent Office profiles, suffix defaults, selection persistence, and legacy compatibility");
-    var legacyApplicationSettings = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(store.SettingsPath))!.AsObject();
+    var legacyApplicationSettings = System.Text.Json.Nodes.JsonNode.Parse(store.ReadSettingsJson()!)!.AsObject();
     legacyApplicationSettings["applications"] = JsonSerializer.SerializeToNode(new
     {
         jiffshot = new ApplicationSettings { Selected = true, CreateNewVersion = true, ItemTags = "Old selection" }
     }, CompanionJson.Options);
-    File.WriteAllText(store.SettingsPath, legacyApplicationSettings.ToJsonString());
+    store.WriteSettingsJson(legacyApplicationSettings.ToJsonString());
     var taggedOffice = store.Load().Office;
     taggedOffice.ItemTags = "Office item";
     taggedOffice.VersionTags = "Office version";
     store.SaveOffice(taggedOffice);
-    Check(!File.ReadAllText(store.SettingsPath).Contains("\"applications\"") &&
+    Check(!store.ReadSettingsJson()!.Contains("\"applications\"") &&
         store.Load().Office.VersionTags == "Office version" &&
         store.Load().ProtectedPasscode == protectedBeforeOfficeSave &&
         JsonSerializer.Serialize(store.Load().OfficeVariants) == JsonSerializer.Serialize(profiles.OfficeVariants),
         "Legacy application state was retained or saving Office settings lost other saved preferences.");
     Console.WriteLine("PASS: legacy application selections are discarded while Office profiles and saved credentials are preserved");
 
+    // The archived PowerShell edition still reads settings.json, so the DPAPI format must stay compatible in both directions.
+    var exportedSettings = Path.Combine(root, "exported-settings.json");
+    File.WriteAllText(exportedSettings, store.ReadSettingsJson());
     var legacyDecoded = await PowerShellAsync(
         "$s = Get-Content -LiteralPath $env:COMPANION_TEST_SETTINGS -Raw | ConvertFrom-Json; " +
         "$secure = ConvertTo-SecureString $s.protectedPasscode; [Net.NetworkCredential]::new('', $secure).Password",
-        store.SettingsPath);
+        exportedSettings);
     Check(legacyDecoded.Trim() == passcode, "PowerShell could not decrypt the native saved passcode.");
     var legacyCipher = await PowerShellAsync(
         "$value = [Console]::In.ReadLine(); ConvertTo-SecureString -String $value -AsPlainText -Force | ConvertFrom-SecureString",
-        store.SettingsPath, passcode);
+        exportedSettings, passcode);
     defaults.ProtectedPasscode = legacyCipher.Trim();
-    File.WriteAllText(store.SettingsPath, JsonSerializer.Serialize(defaults, CompanionJson.Options));
+    store.WriteSettingsJson(JsonSerializer.Serialize(defaults, CompanionJson.Options));
     Check(store.RestorePasscode(store.Load()) == passcode, "Native code could not decrypt the PowerShell saved passcode.");
     defaults.SavePasscode = false;
     store.Save(defaults, passcode);
     Check(store.Load().ProtectedPasscode == "", "Opt-out did not remove the encrypted passcode.");
-    var saved = File.ReadAllText(store.SettingsPath);
+    var saved = store.ReadSettingsJson();
     defaults.DownloadPath = "relative-path";
     var rejected = false;
     try { store.Save(defaults, passcode); }
     catch (InvalidDataException) { rejected = true; }
-    Check(rejected && File.ReadAllText(store.SettingsPath) == saved, "Invalid input overwrote valid settings.");
+    Check(rejected && store.ReadSettingsJson() == saved, "Invalid input overwrote valid settings.");
     defaults.DownloadPath = Path.Combine(root, "downloads");
     defaults.BackupPath = Path.Combine(root, "custom-backups");
     store.Save(defaults, passcode);
     Check(store.Load().BackupPath == defaults.BackupPath, "The selected backup folder did not persist.");
-    saved = File.ReadAllText(store.SettingsPath);
+    saved = store.ReadSettingsJson();
     defaults.BackupPath = "relative-backups";
     rejected = false;
     try { store.Save(defaults, passcode); }
     catch (InvalidDataException) { rejected = true; }
-    Check(rejected && File.ReadAllText(store.SettingsPath) == saved, "A relative backup folder overwrote saved settings.");
+    Check(rejected && store.ReadSettingsJson() == saved, "A relative backup folder overwrote saved settings.");
     defaults.BackupPath = Path.Combine(root, "custom-backups");
     defaults.SavePasscode = true;
     defaults.ProtectedPasscode = "invalid-cipher";
@@ -524,15 +530,23 @@ try
     Check(rejected, "Invalid ciphertext was silently accepted.");
     Console.WriteLine("PASS: default-off settings, DPAPI compatibility in both directions, opt-out removal, and invalid settings protection");
 
-    var profileStore = new SettingsStore(Path.Combine(root, "profile-data"));
+    var profileStore = new SettingsStore(Path.Combine(root, "profile-data"), RegistryHive.CurrentUser, settingsKeyRoot + @"\profiles");
     var legacyProfileSettings = new CompanionSettings
     {
         Server = "https://first.example.test:7281", DashboardUrl = "https://first.example.test:9000",
         DownloadPath = Path.Combine(root, "profile-downloads"), OfficePath = Path.Combine(root, "profile-office"),
         SavePasscode = true, AutoConnect = true, ProtectedPasscode = legacyCipher.Trim()
     };
-    File.WriteAllText(profileStore.SettingsPath, JsonSerializer.Serialize(legacyProfileSettings, CompanionJson.Options));
+    var legacyProfileJson = JsonSerializer.Serialize(legacyProfileSettings, CompanionJson.Options);
+    File.WriteAllText(profileStore.LegacySettingsPath, legacyProfileJson);
+    Check(profileStore.ReadSettingsJson() is null, "A new settings key already had a value.");
     var multiServer = profileStore.Load();
+    Check(profileStore.ReadSettingsJson() == legacyProfileJson && File.ReadAllText(profileStore.LegacySettingsPath) == legacyProfileJson,
+        "Legacy settings.json was not copied unchanged into the registry, or the file was modified.");
+    File.WriteAllText(profileStore.LegacySettingsPath, "{ not json");
+    Check(profileStore.Load().Server == legacyProfileSettings.Server, "A later settings.json overrode the migrated registry settings.");
+    File.WriteAllText(profileStore.LegacySettingsPath, legacyProfileJson);
+    Console.WriteLine("PASS: legacy settings.json is imported unchanged into the registry once and then ignored");
     var firstProfileId = multiServer.DefaultServerProfileId;
     multiServer.ServerProfiles[0].SourceRepo = Path.Combine(root, "server-one-repo");
     Check(multiServer.ServerProfiles.Count == 1 && multiServer.ServerProfiles[0].ProtectedPasscode == legacyCipher.Trim(),
@@ -576,7 +590,7 @@ try
     Check(multiServer.ServerProfiles.Single(profile => profile.Id == secondProfile.Id).ProtectedPasscode == "" &&
         multiServer.ServerProfiles.Single(profile => profile.Id == firstProfileId).ProtectedPasscode.Length > 0,
         "Opting out of saving one server's passcode altered the other server's passcode.");
-    var profileJson = File.ReadAllText(profileStore.SettingsPath);
+    var profileJson = profileStore.ReadSettingsJson()!;
     Check(!profileJson.Contains("second-fixture-passcode") && !profileJson.Contains(passcode),
         "Server profiles leaked a plaintext passcode.");
     var activeProfile = multiServer.ServerProfiles.Single(profile => profile.Id == multiServer.SelectedServerProfileId);
@@ -585,7 +599,7 @@ try
     rejected = false;
     try { profileStore.Save(multiServer, ""); }
     catch (InvalidDataException) { rejected = true; }
-    Check(rejected && File.ReadAllText(profileStore.SettingsPath) == profileJson,
+    Check(rejected && profileStore.ReadSettingsJson() == profileJson,
         "A relative SourceRepo overwrote saved settings.");
     activeProfile.SourceRepo = validSourceRepo;
     rejected = false;
@@ -603,7 +617,7 @@ try
     multiServer.SavePasscode = true;
     multiServer.DefaultServerProfileId = firstProfileId;
     profileStore.UpdateDraft(multiServer, "draft-fixture-passcode");
-    Check(File.ReadAllText(profileStore.SettingsPath) == profileJson &&
+    Check(profileStore.ReadSettingsJson() == profileJson &&
         profileStore.RestorePasscode(multiServer) == "draft-fixture-passcode",
         "Updating an in-memory profile draft wrote settings to disk or lost its passcode.");
     profileStore.SaveOffice(new OfficeSettings { Company = "Office-only update" }, 2);
@@ -617,9 +631,137 @@ try
     Check(explicitlySavedSettings.Server == multiServer.Server &&
         explicitlySavedSettings.DefaultServerProfileId == firstProfileId && explicitlySavedSettings.Theme == "Light" &&
         profileStore.RestorePasscode(explicitlySavedSettings) == "draft-fixture-passcode" &&
-        !File.ReadAllText(profileStore.SettingsPath).Contains("draft-fixture-passcode"),
+        !profileStore.ReadSettingsJson()!.Contains("draft-fixture-passcode"),
         "An explicit save did not persist the draft with an encrypted passcode.");
     Console.WriteLine("PASS: connection drafts remain in memory until explicit save, and Office auto-save does not commit them");
+
+    var originalTestKey = Environment.GetEnvironmentVariable(SettingsStore.TestKeyVariable);
+    try
+    {
+        foreach (var invalidKey in new[] { @"Software\Microsoft\Windows", SettingsStore.TestKeyPrefix })
+        {
+            Environment.SetEnvironmentVariable(SettingsStore.TestKeyVariable, invalidKey);
+            rejected = false;
+            try { SettingsStore.ForApplication(Path.Combine(root, "data")); }
+            catch (InvalidDataException) { rejected = true; }
+            Check(rejected, $"The test settings key override accepted {invalidKey}.");
+        }
+        Environment.SetEnvironmentVariable(SettingsStore.TestKeyVariable, settingsKeyRoot + @"\main");
+        Check(SettingsStore.ForApplication(Path.Combine(root, "data")).SettingsLocation == $@"HKCU\{settingsKeyRoot}\main",
+            "A valid test settings key was not used.");
+        Environment.SetEnvironmentVariable(SettingsStore.TestKeyVariable, null);
+        Check(SettingsStore.ForApplication(Path.Combine(root, "data")).SettingsLocation == $@"HKLM\{SettingsStore.MachineKeyPath}",
+            "The app does not default to the machine settings key.");
+    }
+    finally { Environment.SetEnvironmentVariable(SettingsStore.TestKeyVariable, originalTestKey); }
+    Console.WriteLine("PASS: settings default to HKLM and the test override is limited to its HKCU test key");
+
+    if (!DataRootProtection.IsElevated) Console.WriteLine("SKIP: data folder and HKLM settings lockdown tests need an elevated session");
+    else
+    {
+        var usersSid = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var administratorsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        const FileSystemRights writeRights = FileSystemRights.WriteData | FileSystemRights.AppendData | FileSystemRights.Delete |
+            FileSystemRights.WriteAttributes | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
+        bool UsersCanWrite(FileSystemSecurity security) => security.GetAccessRules(true, true, typeof(SecurityIdentifier))
+            .Cast<FileSystemAccessRule>().Any(rule => rule.IdentityReference == usersSid &&
+                rule.AccessControlType == AccessControlType.Allow && (rule.FileSystemRights & writeRights) != 0);
+        // Recreates the inherited Users write access that earlier versions got from C:\ProgramData.
+        DirectoryInfo LegacyFolder(string name)
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(root, name));
+            var security = folder.GetAccessControl();
+            security.AddAccessRule(new FileSystemAccessRule(usersSid, FileSystemRights.Modify,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            folder.SetAccessControl(security);
+            Directory.CreateDirectory(Path.Combine(folder.FullName, "Downloads"));
+            File.WriteAllText(Path.Combine(folder.FullName, "Downloads", "fixture.txt"), "fixture");
+            return folder;
+        }
+        void RequireRefused(DirectoryInfo folder, string expected, string message)
+        {
+            var refusal = "";
+            try { DataRootProtection.Secure(folder.FullName); }
+            catch (CompanionSecurityException exception) { refusal = exception.Message; }
+            Check(refusal.Contains(expected) && !new DirectoryInfo(folder.FullName).GetAccessControl().AreAccessRulesProtected &&
+                UsersCanWrite(new FileInfo(Path.Combine(folder.FullName, "Downloads", "fixture.txt")).GetAccessControl()), message);
+        }
+
+        var freshRoot = new DirectoryInfo(Path.Combine(root, "secure-new", "DeployRCompanion"));
+        DataRootProtection.Secure(freshRoot.FullName);
+        var freshSecurity = freshRoot.GetAccessControl();
+        Check(freshSecurity.AreAccessRulesProtected && freshSecurity.GetOwner(typeof(SecurityIdentifier)) == administratorsSid &&
+            !UsersCanWrite(freshSecurity) && freshSecurity.GetAccessRules(true, true, typeof(SecurityIdentifier))
+                .Cast<FileSystemAccessRule>().Any(rule => rule.IdentityReference == usersSid && rule.FileSystemRights.HasFlag(FileSystemRights.ReadAndExecute)),
+            "A new data folder was not created locked with read-only access for Users.");
+
+        var legacyRoot = LegacyFolder("secure-existing");
+        var legacyFile = new FileInfo(Path.Combine(legacyRoot.FullName, "Downloads", "fixture.txt"));
+        Check(UsersCanWrite(legacyFile.GetAccessControl()), "The legacy fixture did not grant Users write access.");
+        DataRootProtection.Secure(legacyRoot.FullName);
+        Check(new DirectoryInfo(legacyRoot.FullName).GetAccessControl().AreAccessRulesProtected &&
+            !UsersCanWrite(new FileInfo(legacyFile.FullName).GetAccessControl()) && File.ReadAllText(legacyFile.FullName) == "fixture",
+            "An existing data folder and its contents were not locked in place.");
+        DataRootProtection.Secure(legacyRoot.FullName);
+
+        var linkRoot = LegacyFolder("secure-link");
+        Directory.CreateSymbolicLink(Path.Combine(linkRoot.FullName, "Downloads", "elsewhere"), Path.Combine(root, "secure-new"));
+        RequireRefused(linkRoot, "is a link", "A data folder containing a link was locked or not reported.");
+
+        var hardRoot = LegacyFolder("secure-hard");
+        File.WriteAllText(Path.Combine(root, "outside.txt"), "outside");
+        await RunProcessAsync("cmd.exe", "/d", "/c", "mklink", "/H", Path.Combine(hardRoot.FullName, "linked.txt"), Path.Combine(root, "outside.txt"));
+        RequireRefused(hardRoot, "hard link", "A data folder containing a hard link was locked or not reported.");
+
+        var broadRoot = LegacyFolder("secure-broad");
+        var plantedFile = new FileInfo(Path.Combine(broadRoot.FullName, "Downloads", "planted.ps1"));
+        File.WriteAllText(plantedFile.FullName, "# fixture");
+        var plantedSecurity = plantedFile.GetAccessControl();
+        plantedSecurity.SetAccessRuleProtection(true, true);
+        plantedSecurity.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.WorldSid, null),
+            FileSystemRights.Modify, AccessControlType.Allow));
+        plantedFile.SetAccessControl(plantedSecurity);
+        RequireRefused(broadRoot, "lets ordinary users change it", "A file writable by Everyone was locked in place or not reported.");
+
+        var rootLink = Path.Combine(root, "secure-root-link");
+        Directory.CreateSymbolicLink(rootLink, legacyRoot.FullName);
+        rejected = false;
+        try { DataRootProtection.Secure(rootLink); }
+        catch (CompanionSecurityException) { rejected = true; }
+        Check(rejected, "A data folder that is itself a link was accepted.");
+        Console.WriteLine("PASS: data folder lockdown creates locked folders, migrates safe trees, and refuses links, hard links and user-writable files");
+
+        var machineKeyPath = $@"SOFTWARE\2Pint Community\DeployRCompanionTests\{Guid.NewGuid():N}";
+        try
+        {
+            var machineStore = new SettingsStore(Path.Combine(root, "data"), RegistryHive.LocalMachine, machineKeyPath);
+            machineStore.WriteSettingsJson(store.ReadSettingsJson()!);
+            using (var machineKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64).OpenSubKey(machineKeyPath,
+                RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.ReadKey | RegistryRights.ChangePermissions)!)
+            {
+                var keySecurity = machineKey.GetAccessControl();
+                var keyRules = keySecurity.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<RegistryAccessRule>().ToArray();
+                Check(keySecurity.AreAccessRulesProtected && keySecurity.GetOwner(typeof(SecurityIdentifier)) == administratorsSid &&
+                    keyRules.Length == 2 && keyRules.All(rule => rule.IdentityReference.Value is "S-1-5-18" or "S-1-5-32-544") &&
+                    machineStore.Load().Server == store.Load().Server,
+                    "Machine settings were not saved to a key that only SYSTEM and Administrators can access.");
+                keySecurity.AddAccessRule(new RegistryAccessRule(usersSid, RegistryRights.SetValue, AccessControlType.Allow));
+                machineKey.SetAccessControl(keySecurity);
+            }
+            rejected = false;
+            try { machineStore.Load(); }
+            catch (CompanionSecurityException) { rejected = true; }
+            Check(rejected, "Machine settings that Users can change were loaded.");
+        }
+        finally
+        {
+            using var machineHive = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            machineHive.DeleteSubKeyTree(machineKeyPath, throwOnMissingSubKey: false);
+            DeleteEmptyKey(machineHive, @"SOFTWARE\2Pint Community\DeployRCompanionTests");
+            DeleteEmptyKey(machineHive, @"SOFTWARE\2Pint Community");
+        }
+        Console.WriteLine("PASS: machine settings key is locked to SYSTEM and Administrators, and a user-writable key is refused");
+    }
 
     var moduleDirectory = Path.GetDirectoryName(defaults.ModulePath)!;
     Directory.CreateDirectory(moduleDirectory);
@@ -727,16 +869,118 @@ try
         commandsOnly.Contains(firstRead[0].Text) && commandsOnly.Contains("Get-DeployRMetadata -Type Content"),
         "The commands-only script kept operation comments or dropped commands.");
     Console.WriteLine("PASS: PowerShell console trace parsing, partial lines and script generation");
+
+    CommandTraceEntry HubEntry(int number) => new(DateTimeOffset.Now, "Command", $"Get-Item {number}", "", "Hub");
+    CommandTraceHub.Clear();
+    var hubStart = CommandTraceHub.ReadFrom(0);
+    CommandTraceHub.Publish([HubEntry(1), HubEntry(2)]);
+    var hubShown = CommandTraceHub.ReadFrom(hubStart.Next);
+    CommandTraceHub.Publish([HubEntry(3)]);
+    var hubAppended = CommandTraceHub.ReadFrom(hubShown.Next);
+    Check(hubShown.Entries.Count == 2 && hubAppended.First == hubShown.First && hubAppended.Entries.Count == 1 &&
+        hubAppended.Entries[0].Text == "Get-Item 3" && hubAppended.Next == hubShown.Next + 1,
+        "The console hub did not return only the entries published since the last read.");
+    CommandTraceHub.Publish(Enumerable.Range(4, 3000).Select(HubEntry));
+    var hubKept = CommandTraceHub.ReadFrom(0);
+    Check(hubKept.First > hubAppended.First && hubKept.Entries.Count <= 3000 && hubKept.Entries[^1].Text == "Get-Item 3003" &&
+        hubKept.Next - hubKept.First == hubKept.Entries.Count && CommandTraceHub.ReadFrom(hubAppended.Next).First == hubKept.First,
+        "Trimming did not keep the newest console entries or signal that older entries were removed.");
+    CommandTraceHub.Clear();
+    var hubCleared = CommandTraceHub.ReadFrom(hubKept.Next);
+    Check(hubCleared.First == hubKept.Next && hubCleared.Entries.Count == 0 && CommandTraceHub.Count == 0,
+        "Clearing the console hub did not signal that every shown entry was removed.");
+    Console.WriteLine("PASS: console hub returns only new entries and signals trims and clears");
+
+    static string ReleaseJson(string tag, string page, string? asset = null, string? assetUrl = null, bool draft = false, bool preview = false) =>
+        JsonSerializer.Serialize(new
+        {
+            tag_name = tag, html_url = page, draft, prerelease = preview,
+            assets = asset is null ? Array.Empty<object>() : new object[] { new { name = asset, browser_download_url = assetUrl } }
+        });
+    static bool RejectsRelease(string json)
+    {
+        try { CompanionUpdate.ReadRelease(json); return false; }
+        catch (InvalidDataException) { return true; }
+    }
+    static bool RejectsTag(string tag)
+    {
+        try { CompanionUpdate.ParseTag(tag); return false; }
+        catch (InvalidDataException) { return true; }
+    }
+    const string releasePage = "https://github.com/gwblok/DeployRCompanion/releases/tag/v1.0.2701.0810";
+    const string releaseAsset = "https://github.com/gwblok/DeployRCompanion/releases/download/v1.0.2701.0810/DeployRCompanion-1.0.2701.0810-win-x64.zip";
+    var latestRelease = CompanionUpdate.ReadRelease(ReleaseJson("v1.0.2701.0810", releasePage, "DeployRCompanion-1.0.2701.0810-win-x64.zip", releaseAsset));
+    Check(latestRelease.Version == new Version(1, 0, 2701, 810) && latestRelease.DisplayVersion == "1.0.2701.0810" &&
+        latestRelease.ReleasePage.AbsoluteUri == releasePage && latestRelease.Download?.AbsoluteUri == releaseAsset,
+        "A valid GitHub release was not read with its version, page and ZIP link.");
+    Check(CompanionUpdate.IsNewer(latestRelease, new Version(1, 0, 2612, 1709)) && !CompanionUpdate.IsNewer(latestRelease, new Version(1, 0, 2701, 810)) &&
+        !CompanionUpdate.IsNewer(latestRelease, new Version(1, 0, 2701, 811)), "Release versions did not compare by build date and hour.");
+    Check(CompanionUpdate.ReadRelease(ReleaseJson("1.0.2701.0810", releasePage, "Other.zip", releaseAsset)).Download is null &&
+        CompanionUpdate.ReadRelease(ReleaseJson("v1.0.2701.0810", releasePage)).Download is null,
+        "A release without the expected portable ZIP still offered a download link.");
+    Check(RejectsRelease(ReleaseJson("v1.0.2701.0810", releasePage, draft: true)) &&
+        RejectsRelease(ReleaseJson("v1.0.2701.0810", releasePage, preview: true)),
+        "A draft or preview release was offered as an update.");
+    Check(RejectsRelease(ReleaseJson("v1.0.2701.0810", "https://example.com/gwblok/DeployRCompanion/releases/tag/x")) &&
+        RejectsRelease(ReleaseJson("v1.0.2701.0810", "https://github.com/someone/DeployRCompanion/releases/tag/x")) &&
+        RejectsRelease(ReleaseJson("v1.0.2701.0810", "http://github.com/gwblok/DeployRCompanion/releases/tag/x")) &&
+        RejectsRelease(ReleaseJson("v1.0.2701.0810", "https://user@github.com/gwblok/DeployRCompanion/releases/tag/x")) &&
+        RejectsRelease(ReleaseJson("v1.0.2701.0810", releasePage, "DeployRCompanion-1.0.2701.0810-win-x64.zip",
+            "https://github.com/gwblok/DeployRCompanion/archive/main.zip")) &&
+        RejectsRelease("{\"tag_name\":\"v1.0.2701.0810\"}") && RejectsRelease("not json"),
+        "A release link outside this repository's GitHub release pages, or malformed release data, was accepted.");
+    Check(CompanionUpdate.ParseTag("V1.2") == new Version(1, 2, 0, 0) && RejectsTag("latest") && RejectsTag("v1") &&
+        RejectsTag("v1.0.2701.0810-beta") && RejectsTag("v1.0.2701.0810.1") && RejectsTag("v99999999999.0"),
+        "Release tags that are not plain version numbers were accepted.");
+    Check(CompanionUpdate.BuildTime(new Version(1, 0, 2701, 810)) == new DateTime(2027, 1, 8, 10, 0, 0) &&
+        CompanionUpdate.BuildTime(new Version(1, 0, 0, 0)) is null && CompanionUpdate.BuildTime(new Version(1, 0, 2613, 101)) is null &&
+        CompanionUpdate.BuildTime(new Version(1, 0, 2602, 3001)) is null && CompanionUpdate.BuildTime(new Version(1, 0, 2612, 1724)) is null,
+        "The 1.0.YYMM.DDHH build stamp was not decoded, or an invalid stamp was accepted.");
+    Version bundledRunner = new(1, 0, 2701, 810);
+    Check(CompanionUpdate.RunnerWarning(new Version(1, 0, 2612, 1709), null) is null &&
+        CompanionUpdate.RunnerWarning(null, new Version(1, 0, 0, 0)) is null &&
+        CompanionUpdate.RunnerWarning(bundledRunner, bundledRunner) is null &&
+        CompanionUpdate.RunnerWarning(new Version(1, 0, 2702, 100), bundledRunner) is null,
+        "A runner warning was shown without a newer bundled runner.");
+    Check(CompanionUpdate.RunnerWarning(null, bundledRunner)?.Contains("missing", StringComparison.Ordinal) == true &&
+        CompanionUpdate.RunnerWarning(new Version(1, 0, 2612, 1709), bundledRunner)?.Contains("1.0.2612.1709", StringComparison.Ordinal) == true,
+        "A missing or older installed runner was not reported.");
+    var versionProbe = Path.Combine(root, "not-a-runner.exe");
+    Check(CompanionUpdate.ReadFileVersion(versionProbe) is null && CompanionUpdate.ReadFileVersion("relative\\runner.exe") is null &&
+        CompanionUpdate.ReadFileVersion(Environment.ProcessPath!) is not null,
+        "Runner file versions were not read, or a missing or relative path returned a version.");
+    Console.WriteLine("PASS: Companion release parsing, link validation, version comparison and runner warnings");
 }
 finally
 {
     Environment.SetEnvironmentVariable("COMPANION_NATIVE_TEST_LOG", oldLog);
     Directory.Delete(root, recursive: true);
+    Registry.CurrentUser.DeleteSubKeyTree(settingsKeyRoot, throwOnMissingSubKey: false);
+    DeleteEmptyKey(Registry.CurrentUser, @"Software\2Pint Community\DeployRCompanionTests");
+    DeleteEmptyKey(Registry.CurrentUser, @"Software\2Pint Community");
 }
 
 static void Check(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);
+}
+
+static void DeleteEmptyKey(RegistryKey hive, string path)
+{
+    using (var key = hive.OpenSubKey(path))
+        if (key is null || key.SubKeyCount > 0 || key.ValueCount > 0) return;
+    hive.DeleteSubKey(path, throwOnMissingSubKey: false);
+}
+
+static async Task RunProcessAsync(string fileName, params string[] arguments)
+{
+    var info = new ProcessStartInfo(fileName) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+    foreach (var argument in arguments) info.ArgumentList.Add(argument);
+    using var process = Process.Start(info) ?? throw new IOException($"Could not start {fileName}.");
+    var error = process.StandardError.ReadToEndAsync();
+    await process.StandardOutput.ReadToEndAsync();
+    await process.WaitForExitAsync();
+    if (process.ExitCode != 0) throw new IOException($"{fileName} failed: {await error}");
 }
 
 static async Task<string> PowerShellAsync(string script, string settingsPath, string input = "")

@@ -26,6 +26,12 @@ public partial class App : Application
             window.Activate();
             DebugSettings.IsXamlResourceReferenceTracingEnabled = false;
         }
+        catch (CompanionSecurityException exception)
+        {
+            // An expected refusal to start; the message explains the fix, so no stack trace is shown.
+            MessageBoxW(0, exception.Message, "DeployR Companion", 0x10);
+            Exit();
+        }
         catch (Exception exception)
         {
             MessageBoxW(0, $"DeployR Companion could not start.\n\n{exception}\n\n{string.Join("\n", startupResourceFailures.TakeLast(10))}", "DeployR Companion", 0x10);

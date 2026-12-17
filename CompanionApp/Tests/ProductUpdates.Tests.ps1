@@ -15,6 +15,7 @@
     Author: Copilot
     Created: 2026-12-14
     Change History:
+    2026-12-17 - Cover unreadable local ZIPs, failed-run staging removal and keeping the installed version during cleanup.
     2026-12-14 - Add isolated product-release and installer-orchestration coverage.
     2026-12-16 - Add local ZIP upgrade, Downloads import, and installer cleanup coverage.
 #>
@@ -416,8 +417,43 @@ try {
     Assert (-not $result.rebootRequired -and ($fixture.Calls -join ',') -eq 'StifleR Server,StifleR Dashboards,DeployR' -and $fixture.Downloads -eq 2) 'A mixed online/local upgrade did not download only the online product.'
     Assert (@(Get-TwoPintProductStatus $fixture.Server $false $fixture.ZipFolder | Where-Object CanUpgrade).Count -eq 0) 'A mixed upgrade was not verified.'
 
+    # A failed install plan or first installer removes its staging run; a reboot or a completed install keeps it.
+    $failedStaging = Join-Path $root 'downloads-failed'
+    foreach ($case in @(
+        @{ Setup = { $fixture.ExitCode = 1603 }; Pattern = '*exit code 1603*'; Kept = $false }
+        @{ Setup = { $fixture.BadSignature = $true }; Pattern = '*publisher signature*'; Kept = $false }
+        @{ Setup = { $fixture.VerifyInstall = $false }; Pattern = '*could not be verified*'; Kept = $true }
+        @{ Setup = { $fixture.ExitCode = 3010 }; Pattern = ''; Kept = $true }
+    )) {
+        Reset-Installed
+        if (Test-Path -LiteralPath $failedStaging) { Remove-Item -LiteralPath $failedStaging -Recurse -Force }
+        $request = New-UpgradeRequest
+        $request.downloadPath = $failedStaging
+        & $case.Setup
+        if ($case.Pattern) { Assert-Throws { Invoke-TwoPintUpgrade $request } $case.Pattern } else { $null = Invoke-TwoPintUpgrade $request }
+        $staged = Test-Path -LiteralPath (Join-Path $failedStaging 'StifleRServer\1.0.2.0')
+        Assert ($staged -eq $case.Kept) "Staging run kept=$staged after '$($case.Pattern)'; expected kept=$($case.Kept)."
+    }
+    Write-Host 'PASS: a failed install plan or installer removes its staging run; reboot-required and installed runs are kept'
+
+    # An unreadable ZIP in the ZIP folder is never offered, even when it is newer than or ties with the online release.
+    Reset-Installed
+    $fixture.ZipFolder = Join-Path $root 'zips-corrupt'
+    New-Item -ItemType Directory -Path $fixture.ZipFolder | Out-Null
+    [IO.File]::WriteAllText((Join-Path $fixture.ZipFolder 'DeployR-1.0.2.0.zip'), 'truncated download')
+    [IO.File]::WriteAllText((Join-Path $fixture.ZipFolder 'StifleR-1.0.4.0.zip'), 'truncated download')
+    $null = New-LocalZip $fixture.ZipFolder 'StifleR-1.0.3.0.zip' 'StifleRServer'
+    $rows = @(Get-TwoPintProductStatus $fixture.Server $false $fixture.ZipFolder)
+    $row = $rows | Where-Object Id -EQ 'DeployR'
+    Assert ($row.Source -eq 'Online release' -and $null -eq $row.LocalZip) 'A corrupt ZIP won the tie with the online release.'
+    $row = $rows | Where-Object Id -EQ 'StifleRServer'
+    Assert ($row.Source -eq 'Local ZIP' -and $row.LocalZip.FileName -eq 'StifleR-1.0.3.0.zip') 'A corrupt newer ZIP was offered instead of the newest readable ZIP.'
+    Write-Host 'PASS: unreadable local ZIPs are not offered'
+
     # Cleanup keeps the two newest versions of each product across ZIPs and staging and never touches anything else.
     Reset-Installed
+    # An installed version outside the cleanup range keeps this scenario about the two-newest rule only.
+    $fixture.Installed[2].Version = '1.0.4.0'
     $cleanZips = Join-Path $root 'cleanup-zips'
     $cleanStaging = Join-Path $root 'cleanup-staging'
     foreach ($version in '1.0.1.0', '1.0.2.0', '1.0.3.0', '1.0.4.0') { $null = New-LocalZip $cleanZips "DeployR-$version.zip" 'DeployR' }
@@ -471,6 +507,19 @@ try {
     $remainingStaged = @(Get-ChildItem -LiteralPath (Join-Path $cleanStaging 'DeployR') -Directory | ForEach-Object Name)
     Assert ((Join-Sorted $remainingStaged) -eq (Join-Sorted '1.0.4.0', '1.0.7.0', '1.0.9.0', 'latest') -and (Test-Path -LiteralPath (Join-Path $cleanStaging 'StifleRServer\1.0.3.0'))) 'Cleanup removed or kept the wrong staging folders.'
     Assert (@((Invoke-TwoPintCleanup (& $cleanup 'Preview')).items).Count -eq 0) 'A second preview still found items to remove.'
+
+    # The installed version is kept even when it is older than the two newest versions.
+    Reset-Installed
+    $cleanZips = Join-Path $root 'cleanup-installed-zips'
+    $cleanStaging = Join-Path $root 'cleanup-installed-staging'
+    foreach ($version in '1.0.0.9', '1.0.1.0', '1.0.2.0', '1.0.3.0') { $null = New-LocalZip $cleanZips "DeployR-$version.zip" 'DeployR' }
+    $null = New-StagedVersion $cleanStaging 'DeployR' '1.0.1.0'
+    $preview = Invoke-TwoPintCleanup (& $cleanup 'Preview')
+    Assert ((Join-Sorted @($preview.items | ForEach-Object { Split-Path -Leaf $_.Path })) -eq 'DeployR-1.0.0.9.zip') 'Cleanup offered to remove the installed version.'
+    Assert ((($preview.kept | ForEach-Object { "$($_.ProductId)=$($_.Versions -join '/')" }) -join ',') -eq 'DeployR=1.0.3.0/1.0.2.0/1.0.1.0') 'Cleanup did not report the installed version as kept.'
+    $fixture.Installed = @()
+    Assert (@((Invoke-TwoPintCleanup (& $cleanup 'Preview')).items).Count -eq 3) 'Without an installed product, versions older than the two newest were not removable.'
+    Write-Host 'PASS: cleanup keeps the installed version'
 
     # The real worker dispatcher passes the ZIP and Downloads folders through and runs both cleanup modes.
     $workerSource = Split-Path $PSScriptRoot

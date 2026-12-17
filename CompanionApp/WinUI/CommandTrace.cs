@@ -6,18 +6,40 @@ namespace DeployRCompanion;
 // One line of the PowerShell console: an operation header, a real command, an explanation or a result.
 public sealed record CommandTraceEntry(DateTimeOffset Time, string Kind, string Text, string Why, string Operation);
 
+// Console entries from one read. First and Next count entries published since Companion started; First moves forward
+// whenever older entries are trimmed or cleared.
+public sealed record CommandTraceSlice(long First, long Next, IReadOnlyList<CommandTraceEntry> Entries);
+
 // Collects the commands the worker reports so a separate window can show them while operations run.
 public static class CommandTraceHub
 {
     private const int MaxEntries = 3000;
+    // Old entries are dropped in blocks so the console rebuilds once per block instead of on every new batch.
+    private const int TrimEntries = 500;
     private static readonly object gate = new();
     private static readonly List<CommandTraceEntry> entries = [];
+    private static long first;
 
     public static event Action? Changed;
+
+    public static int Count
+    {
+        get { lock (gate) return entries.Count; }
+    }
 
     public static IReadOnlyList<CommandTraceEntry> Snapshot()
     {
         lock (gate) return entries.ToArray();
+    }
+
+    // Returns the kept entries from position start onward, so a viewer can append only what it has not shown yet.
+    public static CommandTraceSlice ReadFrom(long start)
+    {
+        lock (gate)
+        {
+            var skip = (int)Math.Clamp(start - first, 0, entries.Count);
+            return new(first, first + entries.Count, entries.GetRange(skip, entries.Count - skip));
+        }
     }
 
     public static void Publish(IEnumerable<CommandTraceEntry> items)
@@ -30,14 +52,23 @@ public static class CommandTraceHub
                 entries.Add(item);
                 added = true;
             }
-            if (entries.Count > MaxEntries) entries.RemoveRange(0, entries.Count - MaxEntries);
+            if (entries.Count > MaxEntries)
+            {
+                var remove = entries.Count - MaxEntries + TrimEntries;
+                entries.RemoveRange(0, remove);
+                first += remove;
+            }
         }
         if (added) Changed?.Invoke();
     }
 
     public static void Clear()
     {
-        lock (gate) entries.Clear();
+        lock (gate)
+        {
+            first += entries.Count;
+            entries.Clear();
+        }
         Changed?.Invoke();
     }
 }

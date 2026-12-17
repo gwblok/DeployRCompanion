@@ -166,7 +166,10 @@ public sealed class WorkerSession(string workerPath, string dataRoot, bool conta
 
     public void Dispose()
     {
+        // Dispose often runs while a cancellation is propagating; a failed stop must not replace that exception.
+        // Disposing the process job (when present) still terminates the contained worker tree.
         try { Stop(); }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
         finally { processJob?.Dispose(); }
     }
 }

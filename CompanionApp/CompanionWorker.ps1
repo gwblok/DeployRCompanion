@@ -34,6 +34,9 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-17 - Compare interactive application checks and uploads against builds of the selected architecture/language, still counting untagged versions.
+    2026-12-17 - Keep ISO-8601-looking request and session values such as tags and passcodes as text on PowerShell 7.5 and later.
+    2026-12-17 - List every entry of multi-file GitHub content folders, upload only the exported WIM for precompressed updates, guard the StifleR uploaded-build parse, and add tags case-insensitively to match removal.
     2026-12-17 - Add the read-only WinPEDriverStatus action that lists the WinPE driver packs already on the server.
     2026-12-16 - Record the DeployR commands each action runs in commands.log for the app's PowerShell console.
     2026-12-16 - Record step-definition file downloads, server inventory reads, and content-edit reads in commands.log so failed imports and page loads show what ran.
@@ -98,6 +101,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Keep ISO-8601-looking request and session values (passcodes, names, tags) as the exact text the app sent;
+# ConvertFrom-Json otherwise turns them into dates. -DateKind exists from PowerShell 7.5; older versions keep that conversion.
+$jsonTextDates = if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { @{ DateKind = 'String' } } else { @{} }
 $persistent = $PSBoundParameters.ContainsKey('Session')
 if ($null -eq $Session) { $Session = @{} }
 $passcode = if ($PSBoundParameters.ContainsKey('ConnectionPasscode')) { $ConnectionPasscode } else { $null }
@@ -167,7 +173,9 @@ function Save-CompanionFile {
 function Save-ContentDirectory {
     param([string]$RepositoryPath, [string]$ContentRoot, [string]$DestinationRoot)
     $encoded = Get-EncodedPath $RepositoryPath
-    $items = @(Invoke-RestMethod -Uri "$apiRoot/$encoded`?ref=main" -Headers $headers -TimeoutSec 60)
+    # Invoke-RestMethod emits a JSON array as one object; assign it first so @() yields each folder entry.
+    $response = Invoke-RestMethod -Uri "$apiRoot/$encoded`?ref=main" -Headers $headers -TimeoutSec 60
+    $items = @($response)
     if ($items.Count -eq 0) { throw "The content folder '$RepositoryPath' is empty or unavailable." }
     foreach ($item in $items) {
         $path = Get-SafePath ([string]$item.path)
@@ -467,7 +475,11 @@ function Invoke-ContentMetadataEdit {
             }
             $updatedTags = @($current.tags | Where-Object { $_ })
             switch ($tagMode) {
-                'Add' { $updatedTags = @(@($updatedTags) + @($tags) | Select-Object -Unique) }
+                'Add' {
+                    # A tag that differs only by case is already present, matching Remove's case-insensitive -notin.
+                    $updatedTags = @($updatedTags | Select-Object -Unique)
+                    foreach ($tag in @($tags)) { if ($tag -notin $updatedTags) { $updatedTags += $tag } }
+                }
                 'Remove' { $updatedTags = @($updatedTags | Where-Object { $_ -notin $tags }) }
                 'Replace' { $updatedTags = @($tags) }
                 'Clear' { $updatedTags = @() }
@@ -528,8 +540,9 @@ function Update-CompanionContent {
         $compressed = Join-Path $folder "$($Item.id).wim"
         if ($Item.expected.contentItemType -eq 'Folder' -and (Test-Path -LiteralPath $compressed -PathType Leaf)) {
             # The normal update helper captures a new WIM; preserve precompressed companion exports.
-            $files = @(Get-ChildItem -LiteralPath $folder -Recurse -File)
-            Write-CommandTrace -Command 'Invoke-DeployRRestMethod' -Parameters ([ordered]@{ RelativeUri = "/v1/ContentItem/$($Item.id)/Versions/$($version.versionNo)/Upload?precompressed=true"; Method = 'POST'; Form = (New-CommandTraceRaw "@{ files = Get-ChildItem -LiteralPath $(ConvertTo-CommandTraceValue $folder) -Recurse -File }") }) -Why "Uploads the already-compressed content for version $($version.versionNo) as is."
+            # Upload only the exported WIM: the server keeps a single file from a precompressed upload.
+            $files = @(Get-Item -LiteralPath $compressed)
+            Write-CommandTrace -Command 'Invoke-DeployRRestMethod' -Parameters ([ordered]@{ RelativeUri = "/v1/ContentItem/$($Item.id)/Versions/$($version.versionNo)/Upload?precompressed=true"; Method = 'POST'; Form = (New-CommandTraceRaw "@{ files = Get-Item -LiteralPath $(ConvertTo-CommandTraceValue $compressed) }") }) -Why "Uploads the already-compressed content for version $($version.versionNo) as is."
             Invoke-DeployRRestMethod -RelativeUri "/v1/ContentItem/$($Item.id)/Versions/$($version.versionNo)/Upload?precompressed=true" -Method POST -Form @{ files = $files } -ErrorAction Stop | Out-Null
         }
         else {
@@ -655,11 +668,15 @@ function ConvertTo-ApplicationTags {
 }
 
 function Get-UploadedApplicationBuild {
-    param([object]$Item, [string]$Architecture, [string]$Language)
+    param([object]$Item, [string]$Architecture, [string]$Language, [switch]$IncludeUntagged)
     $builds = @(
         foreach ($version in @($Item.versions | Where-Object { $_.contentSize -gt 0 })) {
-            if ($Architecture -and $Architecture -notin @($version.tags)) { continue }
-            if (-not (Test-ApplicationLanguageTag -Tags @($version.tags) -Language $Language)) { continue }
+            $tags = @($version.tags | Where-Object { $_ } | ForEach-Object { [string]$_ })
+            # Interactive checks also count versions with no architecture or language tag, such as older or manual uploads.
+            $untaggedArchitecture = $IncludeUntagged -and -not ($tags | Where-Object { $_ -in @('x64', 'x86', 'arm64') })
+            $untaggedLanguage = $IncludeUntagged -and -not ($tags | Where-Object { $_ -in @('en-US', 'de', 'fr', 'es-ES') -or $_ -like 'Language:*' })
+            if ($Architecture -and $Architecture -notin $tags -and -not $untaggedArchitecture) { continue }
+            if (-not $untaggedLanguage -and -not (Test-ApplicationLanguageTag -Tags $tags -Language $Language)) { continue }
             foreach ($match in [regex]::Matches([string]$version.description, '\b\d+\.\d+(?:\.\d+){0,2}\b')) {
                 $value = ConvertTo-CompanionVersion $match.Value
                 if ($null -eq $value) { continue }
@@ -754,7 +771,7 @@ function Send-OfficeFolder {
 if ($Action -eq 'Session') {
     $connection = @{}
     while ($null -ne ($line = [Console]::In.ReadLine())) {
-        $command = $line | ConvertFrom-Json
+        $command = $line | ConvertFrom-Json @jsonTextDates
         $operationDirectory = [string]$command.workDirectory
         $success = $false
         $errorMessage = $null
@@ -797,7 +814,7 @@ if ($Action -eq 'Session') {
 }
 
 try {
-    $request = Get-Content -LiteralPath (Join-Path $WorkDirectory 'request.json') -Raw | ConvertFrom-Json
+    $request = Get-Content -LiteralPath (Join-Path $WorkDirectory 'request.json') -Raw | ConvertFrom-Json @jsonTextDates
     switch ($Action) {
         { $_ -in @('BackupStatus', 'BackupCreate', 'FullBackupCreate') } {
             . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
@@ -1190,11 +1207,18 @@ try {
             }
             else {
                 $existing = Get-ApplicationContentMatch -Name $name
-                $uploadedBuild = Get-UploadedApplicationBuild -Item $existing
+                # Compare against builds of the selected architecture/language so switching either one is not
+                # reported as already uploaded. Callers that send neither keep the any-build comparison.
+                $architecture = [string]$request.architecture
+                $language = [string]$request.language
+                if ($architecture -notin @('', 'x64', 'x86', 'arm64') -or $language -notin @('', 'en-US', 'de', 'fr', 'es-ES')) {
+                    throw 'Invalid application architecture or language.'
+                }
+                $uploadedBuild = Get-UploadedApplicationBuild -Item $existing -Architecture $architecture -Language $language -IncludeUntagged
             }
             if ($stifleRClient) {
                 $stifleRState = Get-StifleRContentState $existing
-                $uploadedBuild = if ($stifleRState.uploadedBuild) { [version]$stifleRState.uploadedBuild } else { $null }
+                $uploadedBuild = if ($stifleRState.uploadedBuild) { ConvertTo-CompanionVersion ([string]$stifleRState.uploadedBuild) } else { $null }
             }
             if ($Action -eq 'StifleRClientCheck') {
                 $stifleRState | ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8

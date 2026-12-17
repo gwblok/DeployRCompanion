@@ -90,7 +90,8 @@ public sealed class AutomationBackend : IAutomationBackend
         var outcome = await worker.RunAsync(action, request, connection.Passcode, reset, new InlineProgress(text =>
         {
             if (text == previous) return;
-            log(text.StartsWith(previous, StringComparison.Ordinal) ? text[previous.Length..] : text);
+            var added = NewProgressLines(previous, text);
+            if (added.Length > 0) log(added);
             previous = text;
         }), token);
         reset = false;
@@ -98,6 +99,25 @@ public sealed class AutomationBackend : IAutomationBackend
             throw new InvalidOperationException((outcome.Completion.ErrorMessage
                 ?? throw new InvalidDataException("The worker failed without error details.")).Replace(connection.Passcode, "[redacted]", StringComparison.Ordinal));
         return outcome.Result!;
+    }
+
+    /// <summary>
+    /// Returns the lines in <paramref name="current"/> that were not in <paramref name="previous"/>. Worker progress is
+    /// the activity log followed by worker output, and both grow, so a prefix comparison would re-log everything.
+    /// </summary>
+    internal static string NewProgressLines(string previous, string current)
+    {
+        static IEnumerable<string> Lines(string text) =>
+            text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Where(line => !string.IsNullOrWhiteSpace(line));
+        var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var line in Lines(previous)) seen[line] = seen.GetValueOrDefault(line) + 1;
+        var added = new List<string>();
+        foreach (var line in Lines(current))
+        {
+            if (seen.TryGetValue(line, out var count) && count > 0) seen[line] = count - 1;
+            else added.Add(line);
+        }
+        return string.Join(Environment.NewLine, added);
     }
 
     public void Dispose() => worker.Dispose();

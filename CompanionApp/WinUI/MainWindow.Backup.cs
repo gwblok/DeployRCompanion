@@ -126,10 +126,15 @@ public sealed partial class MainWindow
         }
         finally
         {
-            worker.Stop();
-            resetConnection = true;
-            SetConnection(null, "DeployR connection discarded after full backup. Connect again.");
             backupRunning = false;
+            resetConnection = true;
+            // A worker that will not exit must not hide the backup result or leave the window unable to close.
+            try { worker.Stop(); }
+            catch (Exception exception) when (exception is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                ActivityBox.Text += $"{Environment.NewLine}WARNING: The PowerShell worker did not stop cleanly: {exception.Message}";
+            }
+            SetConnection(null, "DeployR connection discarded after full backup. Connect again.");
         }
     });
 

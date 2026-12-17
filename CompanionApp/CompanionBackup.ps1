@@ -18,6 +18,7 @@
     Author: Copilot
     Created: 2026-12-15
     Change History:
+    2026-12-17 - Expand StifleR database paths, map built-in SQL service accounts and remove a failed run's pending database copy.
     2026-12-16 - Record the backup commands for the app's PowerShell console.
     2026-12-15 - Add local database discovery and confirmed backups.
     2026-12-15 - Add offline DeployR database and incremental content backup.
@@ -125,14 +126,24 @@ function Assert-FullBackupNoDirectoryLinks {
     }
 }
 
+function ConvertTo-BackupAccountSid {
+    param([string]$Account)
+    # Win32_Service.StartName reports built-in accounts with names NTAccount cannot translate (for example LocalSystem).
+    $name = $Account.Trim() -replace '^(\.|NT AUTHORITY)\\', ''
+    switch -Regex ($name) {
+        '^LocalSystem$' { return 'S-1-5-18' }
+        '^Local ?Service$' { return 'S-1-5-19' }
+        '^Network ?Service$' { return 'S-1-5-20' }
+    }
+    return ([Security.Principal.NTAccount]::new($Account)).Translate([Security.Principal.SecurityIdentifier]).Value
+}
+
 function Assert-FullBackupProtection {
     param([string]$Path, [string[]]$SqlAccounts)
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
     $allowed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($sid in @($identity.Value, 'S-1-5-18', 'S-1-5-32-544')) { [void]$allowed.Add($sid) }
-    foreach ($account in $SqlAccounts | Where-Object { $_ }) {
-        [void]$allowed.Add(([Security.Principal.NTAccount]::new($account)).Translate([Security.Principal.SecurityIdentifier]).Value)
-    }
+    foreach ($account in $SqlAccounts | Where-Object { $_ }) { [void]$allowed.Add((ConvertTo-BackupAccountSid $account)) }
     $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
     if (-not $acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $identity) {
         throw 'The existing full backup folder has unsafe ownership or inherited permissions.'
@@ -272,7 +283,12 @@ function New-CompanionFullBackup {
         $status | ConvertTo-Json | Set-Content -LiteralPath $manifestPath -Encoding utf8 -ErrorAction Stop
         return @{ folder = $destination; deployrType = $deployr.type; contentRoot = $contentRoot; builtInCount = $builtIn.Count }
     }
-    catch { throw "Full backup incomplete at '$destination'. Check backup-status.json and restart DeployRService if needed. $($_.Exception.Message)" }
+    catch {
+        $message = $_.Exception.Message
+        # Only this run's uniquely named pending copy is removed; the last good DeployR.<ext> is kept.
+        if (Test-Path -LiteralPath $pendingDatabase) { Remove-Item -LiteralPath $pendingDatabase -Force -ErrorAction SilentlyContinue }
+        throw "Full backup incomplete at '$destination'. Check backup-status.json and restart DeployRService if needed. $message"
+    }
 }
 
 function Get-BackupStifleRDatabases {
@@ -287,6 +303,11 @@ function Get-BackupStifleRDatabases {
     )) {
         $folder = [string]$settings.($definition.property)
         if (-not $folder) { $folder = Join-Path $root $definition.name }
+        else {
+            # Default installs store REG_SZ values such as %programdata%\2Pint Software\...
+            $folder = [Environment]::ExpandEnvironmentVariables($folder)
+            if (-not [IO.Path]::IsPathFullyQualified($folder)) { throw "StifleR $($definition.name) database path is not an absolute path: $folder" }
+        }
         $file = Join-Path $folder "$($definition.name).edb"
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
             if ($definition.required) { throw "StifleR database not found: $file" }
@@ -305,10 +326,7 @@ function Protect-BackupFolder {
     $inheritance = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
     $sids = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($sid in @($identity.Value, 'S-1-5-18', 'S-1-5-32-544')) { [void]$sids.Add($sid) }
-    foreach ($account in $SqlAccounts | Where-Object { $_ }) {
-        $sid = ([Security.Principal.NTAccount]::new($account)).Translate([Security.Principal.SecurityIdentifier])
-        [void]$sids.Add($sid.Value)
-    }
+    foreach ($account in $SqlAccounts | Where-Object { $_ }) { [void]$sids.Add((ConvertTo-BackupAccountSid $account)) }
     foreach ($sid in $sids) {
         $rule = [Security.AccessControl.FileSystemAccessRule]::new(
             [Security.Principal.SecurityIdentifier]::new($sid), [Security.AccessControl.FileSystemRights]::FullControl,

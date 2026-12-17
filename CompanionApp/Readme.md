@@ -4,8 +4,10 @@ Create applications, manage content, and import community step definitions into
 a local or remote DeployR server from Windows. The native WinUI 3 application is
 the supported edition and receives all new development. The original PowerShell/WPF
 application is feature complete and archived in
-[`Archive\PowerShell-WPF`](./Archive/PowerShell-WPF/README.md). Both editions share
-the same PowerShell 7 worker and settings, and both run without an app installer.
+[`Archive\PowerShell-WPF`](./Archive/PowerShell-WPF/README.md). Both editions use
+the same PowerShell 7 worker, and both run without an app installer. The native
+edition always runs as administrator and keeps its settings in the registry; see
+[Administrator rights and protected data](#administrator-rights-and-protected-data).
 
 ## Rebranding and existing data
 
@@ -85,6 +87,44 @@ Planned pages are selectable without a server connection and display **Coming so
 with no feature actions enabled. They do not perform backups, restores, or
 troubleshooting.
 
+### Version and Companion updates
+
+The title bar always shows the running version, for example `v1.0.2612.1710`.
+Hover over it to see the build time and commit. A build made without
+`Build-WinUI.ps1`, such as a plain `dotnet build`, shows **Development build**
+and does not check for updates.
+
+On every launch, Companion asks GitHub for the latest published release of
+[gwblok/DeployRCompanion](https://github.com/gwblok/DeployRCompanion/releases).
+Drafts and pre-releases are ignored. When that release is newer than the running
+version, **Home** shows **DeployR Companion _version_ is available**, with
+**Download ZIP from GitHub** and **Release notes** links. Closing the notice hides
+it until the next launch.
+
+Companion only notifies. It never downloads, extracts, or runs an update itself,
+because it runs as administrator and its builds are not code-signed. The links
+only open this repository's release pages on github.com in your browser.
+The PowerShell window's live console shows the equivalent
+`Invoke-RestMethod` command and the result under **DeployR Companion update check**.
+If GitHub cannot be reached, or the unauthenticated limit of 60 requests per hour
+per IP address is reached, Home shows nothing and the console shows a warning.
+
+To update:
+
+1. Download the ZIP from the release page. Optionally, compare
+   `Get-FileHash .\DeployRCompanion-<version>-win-x64.zip` with the SHA-256
+   digest GitHub lists for the file.
+2. Close Companion.
+3. Extract the ZIP over the existing Companion folder, replacing files. The app
+   files are at the root of the ZIP. Windows SmartScreen can warn on first start
+   because the build is not code-signed.
+4. Start `DeployRCompanion.exe`. Settings in the registry and data in
+   `%ProgramData%\DeployRCompanion` are kept.
+5. Saved scheduled tasks keep using the automation runner installed when they
+   were saved. **Scheduled Tasks** and **Home** list tasks whose runner is older
+   than, or missing from, the new build as **Automation runner needs updating**.
+   Select each task, choose **Edit task**, save it, and then verify SYSTEM again.
+
 ### Database backups
 
 On the selected local DeployR server, open **Database backups** to detect the
@@ -159,7 +199,9 @@ under `%ProgramData%\DeployRCompanion\Transfer`. You need read and export
 permissions on the source, import permissions on the destination, and enough local
 disk space for the staged content. A same-ID conflict requires an explicit
 overwrite or skip; a same-name, different-ID conflict can only be skipped until
-resolved on the destination. Built-in (read-only) step definitions and content
+resolved on the destination. Selected items of the same type that share a name
+are also flagged for review, because only one of them could be created; skip them
+or cancel and rename them on the source. Built-in (read-only) step definitions and content
 items are not exported or imported. When custom items reference them, Companion
 checks the destination for the required IDs and pinned versions without comparing
 their content; missing built-ins or versions block their dependents. Skipping a
@@ -416,18 +458,19 @@ What Companion verifies before it installs from a ZIP:
   match the version Companion offered. These checks run again immediately before each
   installer starts.
 
-**Trust note.** The ZIP folder is a drop folder, so Companion does not restrict who
-can write to it, and anyone who can save a file there can offer an upgrade that an
-administrator may then approve. The signature and version checks reject modified or
-unsigned installers and anything that is not newer than what is installed, but treat
-write access to the folder like permission to propose an upgrade, and install only
-ZIPs you downloaded from 2Pint Software. If you need it restricted, change the
-folder's permissions in Windows.
+**Trust note.** Since 2026-12-17 the ZIP folder, like the rest of
+`%ProgramData%\DeployRCompanion`, can only be changed by administrators and SYSTEM; see
+[Administrator rights and protected data](#administrator-rights-and-protected-data).
+To save a ZIP there directly, use an elevated Explorer window or PowerShell, or leave
+it in Downloads and let Companion copy it. The signature and version checks still
+reject modified or unsigned installers and anything that is not newer than what is
+installed, but install only ZIPs you downloaded from 2Pint Software.
 
 #### Clean up old installers
 
 Downloaded and extracted installers accumulate. Companion keeps the **two newest
-versions** of each product, DeployR and StifleR Server, and removes older ones.
+versions** of each product, DeployR and StifleR Server, plus the **installed version**
+(so a repair or reinstall stays possible), and removes older ones.
 
 - **Manual.** On a local server, run Companion as administrator and select **Clean up
   old installers...**. Companion shows what it would remove, with versions, sizes and
@@ -440,7 +483,9 @@ versions** of each product, DeployR and StifleR Server, and removes older ones.
   a finished extraction under `2Pint Software Updates\<product>\<version>` in the
   effective storage root. An empty, truncated or failed download cannot push a real
   installer out of the two newest. Everything below the second-newest version is
-  removed, in either location.
+  removed, in either location, except the installed version. An upgrade that fails
+  before anything from its staging run was installed removes that staging run. A
+  version check skips an unreadable ZIP and offers the next readable one.
 - **What it never touches.** Your Downloads folder, installed software, update logs
   under `Runs`, and files in other locations such as a legacy `Downloads\StifleR`
   folder.
@@ -507,8 +552,9 @@ If an older build shows `(36,8):Count` when selecting **Verify SYSTEM**, its
 verification task definition contains a retry interval without a valid retry
 count. This is a Companion task-definition error, not a DeployR passcode or SYSTEM
 permission failure. Use the updated Companion build and retry verification.
-Verification runs once without retries; scheduled update jobs retain two retries
-at 15-minute intervals.
+Verification runs once without retries. Task Scheduler restarts a scheduled update
+job up to twice, 15 minutes apart, only when the task fails to start; a run that
+finishes as Busy or Failed is not retried, and the next scheduled run applies.
 
 Prerequisites: run Companion **as administrator on the DeployR server**, with
 PowerShell 7 installed at `%ProgramFiles%\PowerShell\7\pwsh.exe`, the DeployR client
@@ -597,32 +643,50 @@ Automation settings and logs live in its `Automation` subfolder:
 
 All local users can browse/read automation data and logs without elevation.
 SYSTEM and Administrators retain write access; non-administrators cannot modify
-SYSTEM job definitions, verification reports, or runner code.
+SYSTEM job definitions, verification reports, or runner code. The lock files
+(`execution.lock` and `product-updates.lock`) can be opened only by SYSTEM and
+Administrators, so a standard user cannot hold them open to block automation or
+product updates. Companion repairs the permissions of an existing lock file, or
+replaces it, before using it.
 
 Fresh installations create the current automation folder and its permissions
 when the first job is saved; no shared-data preparation step is needed. The old
 preparation/migration button has been removed. Legacy
 `%ProgramData%\DeployRCompanionAutomation` data is not automatically moved or
 merged: if it remains, an administrator must migrate it before managing jobs.
+That folder blocks automation only when it is owned by an administrator, SYSTEM or
+TrustedInstaller and contains a `Jobs` folder; an empty or user-created folder with
+that name is ignored.
 Manually granting non-administrators write access still triggers an explicit
 protection error and requires administrator permission repair. Do not accept
 Explorer's offer to grant permanent Full Control.
+
+Unreadable job or report files, reports whose ID does not match their folder, and
+unexpected folders are skipped and listed as warnings on the Scheduled Tasks page
+(the first five are shown) instead of disabling the page.
 
 These are administrator/SYSTEM-managed paths; writable/untrusted code locations
 and links/junctions are rejected. Old `%ProgramData%\DeployRMarket` app data is
 not adopted or changed. Completed run folders and their downloads are pruned on
 subsequent runs using the job's retention setting; the current SYSTEM verification
-is retained so log cleanup does not invalidate an enabled job. Unfinished runs,
-deleted-job history, management diagnostics, and old runner installations are
-retained for review rather than automatically removed.
+is retained so log cleanup does not invalidate an enabled job. A run whose
+`report.json` cannot be removed stays listed and is pruned on a later run.
+Runs that were stopped, timed out, or cut off by a reboot or power loss are marked
+**Interrupted** by the job's next run once they started more than two hours ago,
+and are then removed under normal retention. Deleted-job history, management diagnostics, and old runner
+installations are retained for review rather than automatically removed.
 
 Jobs cannot overlap: each task ignores duplicate starts and the runner also takes
-a cross-job lock. A busy runner returns a visible result instead of updating
-concurrently. Missed starts run when available; failed tasks retry up to twice,
-15 minutes apart. Runs time out after 110 minutes (Task Scheduler hard limit:
+a cross-job lock. If another job is running, a scheduled job waits up to 30 minutes
+for it, checking every 15 seconds, then reports Busy instead of updating
+concurrently. SYSTEM verification does not wait. Missed starts run when available;
+Task Scheduler restarts a task up to twice, 15 minutes apart, only if it fails to
+start. Runs time out after 110 minutes (Task Scheduler hard limit:
 two hours). Unattended worker descendants are contained so terminating the runner
 does not leave an upload worker running. Individual application failures do not
 prevent other applications from being checked; partial failures return nonzero.
+A run whose final report cannot be saved also returns nonzero. Saving a report
+retries briefly if another program, such as the Scheduled Tasks page, is reading it.
 Scheduler exit codes are `0` success/no changes, `1` failure/partial failure,
 `2` cancellation/timeout, and `3` another job running.
 
@@ -638,7 +702,9 @@ are not overwritten while tasks are running.
 The native edition's **Support** page sits immediately above **Settings** in the
 navigation pane. It links to the Companion and DeployR GitHub repositories and
 lists the public HTTPS hosts used for catalog access, WinPE driver packs,
-application release checks/downloads, and Office package creation. All support
+application release checks/downloads, and Office package creation. Companion also
+contacts `api.github.com` on every launch to check for a newer Companion release;
+see [Version and Companion updates](#version-and-companion-updates). All support
 is provided by the community. Log issues on [GitHub](https://github.com/gwblok/DeployRCompanion/issues);
 ask for help in [r/DeployR](https://www.reddit.com/r/DeployR) or the
 [2Pint community on WinAdmins Discord](https://discord.gg/winadmins). DeployR and StifleR Dashboard hosts are environment-specific and are shown by
@@ -690,7 +756,11 @@ in the separate 2Pint-DeployR repository; that script is not executed by the app
 4. Use a card's **Review and create/update**, or check multiple cards and select
    **Review selected applications**. A fresh DeployR preflight and online lookup
    precede confirmation.
-   Same or older versions are skipped without downloading. When existing content
+   Same or older versions are skipped without downloading. The comparison uses
+   uploaded versions tagged with the selected architecture (and, for localized apps,
+   language), plus versions with no architecture or language tag, such as older or
+   manual uploads. A newer build of another architecture or language does not
+   cause a skip. When existing content
    has no recognizable numeric version description, a confirmed upload is allowed.
 5. Review the proposed actions. By default, uploads create or overwrite **version 1**;
    check **Create a new version instead of overwriting version 1** per app to keep
@@ -933,7 +1003,9 @@ uploads, MSI and signature checks, and product upgrades; the Examples tab covers
 illustrative snippets. The SQLite backup appears as a
 note because it has no cmdlet. A transfer uses one worker per server, so the Live tab
 shows both servers' commands, each after its own `Connect-DeployR` line. It keeps
-the latest 3,000 lines and clears when Companion closes.
+up to the latest 3,000 lines, dropping the oldest 500 at a time, and clears when
+Companion closes. Lines that arrive while the Examples tab is open appear when you
+return to Live.
 
 ### Activate versions and bulk-edit content metadata
 
@@ -987,10 +1059,12 @@ Dependency licenses and notices are included under `ThirdPartyNotices`; retain
 them when redistributing the release.
 
 The archived PowerShell/WPF edition's launcher is
-`Archive\PowerShell-WPF\Start-CompanionApp.cmd`. Do not run both editions at the same
-time, and back up `settings.json` before opening the archived edition: it saves when
-its window closes and drops settings it does not know about, such as server profiles.
-See the [archive README](./Archive/PowerShell-WPF/README.md).
+`Archive\PowerShell-WPF\Start-CompanionApp.cmd`. Since 2026-12-17 the two editions no
+longer share settings: the native app imports `settings.json` into the registry once
+and then ignores it, while the archived edition keeps using `settings.json`. After the
+native app has locked `%ProgramData%\DeployRCompanion`, run the archived edition as
+administrator so it can save there. See the
+[archive README](./Archive/PowerShell-WPF/README.md).
 
 ### Build the native edition
 
@@ -1028,16 +1102,37 @@ An `-OutputDirectory` override must not overlap `WinUI\releases`.
 Source Link is disabled because its current GitHub provider rejects this
 repository's SHA-256 Git object IDs. This does not affect application behavior.
 
+To build a release ZIP and publish it as a GitHub release, which running copies of
+Companion detect on their next launch:
+
+```powershell
+.\Build-WinUI.ps1 -Publish
+```
+
+`-Publish` requires the [GitHub CLI](https://cli.github.com/)
+(`winget install --id GitHub.cli`) signed in with `gh auth login` and permission
+to create releases in `gwblok/DeployRCompanion`. Before building, it checks that
+the CLI is signed in, there are no uncommitted changes, the current commit is
+on GitHub, and release `v1.0.YYMM.DDHH` does not exist yet. It then creates that
+release on the current commit, attaches the ZIP, uses the newest `CHANGELOG.md`
+section as release notes, and prints the ZIP's SHA-256 hash. If creating the
+release fails, the ZIP is kept and the script prints the `gh release create`
+command to finish manually. `-Publish` cannot be combined with `-SkipRelease`.
+
 For packaging details, see Microsoft's
 [self-contained Windows App SDK deployment guide](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/self-contained-deploy/deploy-self-contained-apps).
 
 ## Prerequisites
 
-- Windows x64, PowerShell 7, and access to GitHub.
+- Windows x64, PowerShell 7, and access to GitHub. PowerShell 7.5 or later is
+  recommended: older versions turn tags and other text that looks like a date and
+  time (for example `2026-12-17T08:30:00Z`) into a reformatted date.
+- Administrator rights on the computer. The native app always runs as administrator
+  and shows a UAC prompt when it starts.
 - A DeployR server reachable over HTTPS with a certificate trusted by Windows.
 - Permission to import content items and step definitions on that server.
-- The DeployR.Utility module from an installed DeployR client, or permission to
-  run the app as administrator to download and extract the client from the server.
+- The DeployR.Utility module from an installed DeployR client, or the client
+  downloaded and extracted from the server by the app.
 
 Client download uses the x64 client WIM exposed by the DeployR bootstrap content
 endpoint. It can be hundreds of megabytes. The app extracts it without running the
@@ -1047,9 +1142,10 @@ the app does not independently verify the client package signature.
 ## Get started with the archived PowerShell/WPF edition
 
 This edition is feature complete and archived; new features are added only to the
-WinUI app. Back up `%ProgramData%\DeployRCompanion\settings.json` before using it with
-data you also use in the WinUI app (see the
-[archive README](./Archive/PowerShell-WPF/README.md) for why).
+WinUI app. It still reads and writes `%ProgramData%\DeployRCompanion\settings.json`,
+which the native app imports only once (see the
+[archive README](./Archive/PowerShell-WPF/README.md)). Changes made in one edition
+are not seen by the other.
 
 1. Copy the entire `CompanionApp` folder to the Windows computer and run
    `Archive\PowerShell-WPF\Start-CompanionApp.cmd`. If downloading the client, run the launcher as
@@ -1161,8 +1257,10 @@ items are not rolled back. Select Connect to sign in again after cancelling.
 
 ## Storage and settings
 
-By default, settings, the cached catalog, operation requests and logs, downloaded
-clients, and downloaded companion content are under `C:\ProgramData\DeployRCompanion`.
+By default, the cached catalog, operation requests and logs, downloaded clients,
+and downloaded companion content are under `C:\ProgramData\DeployRCompanion`. The
+native app's settings are in the registry, in
+`HKLM\SOFTWARE\2Pint Community\DeployRCompanion`.
 Light, dark, and Windows system theme options are available.
 
 In the native edition, **SourceRepo** replaces the separate content-download and
@@ -1187,12 +1285,12 @@ The confirmation dialogs show the effective download location.
 | Product ZIP drop folder | `%ProgramData%\DeployRCompanion\ProductZips` (always, SourceRepo does not move it) | `%ProgramData%\DeployRCompanion\ProductZips` |
 | WinPE driver packs | `<SourceRepo>\DriverPacks\X64\WinPE` | `%ProgramData%\DeployRCompanion\DriverPacks\X64\WinPE` |
 
-Settings, credentials, the catalog, client downloads and operation logs stay in
-ProgramData. The product ZIP drop folder and the `product-updates.lock` file that
-serializes product upgrades and cleanup also stay in ProgramData. Existing files are
-not moved or deleted. Legacy custom-folder values
-remain in the shared settings for the archived PowerShell/WPF edition, which retains its
-original storage behavior; the native edition does not use those overrides.
+The catalog, client downloads and operation logs stay in ProgramData, and settings
+and saved passcodes stay in the registry. The product ZIP drop folder and the
+`product-updates.lock` file that serializes product upgrades and cleanup also stay in
+ProgramData. Existing files are not moved or deleted. Legacy custom-folder values
+remain in the archived PowerShell/WPF edition's `settings.json`, and that edition
+retains its original storage behavior; the native edition does not use those overrides.
 Scheduled application jobs capture the local server's SourceRepo when saved.
 Re-save and verify existing jobs to update their runner/storage configuration.
 SYSTEM must have access to that path; otherwise those jobs log the fallback and
@@ -1214,8 +1312,8 @@ step-definition searches/selections reset each launch, even after **Save setting
    DeployR port **7281** and Dashboard port **9000**. The Dashboard URL is suggested
    using the same hostname and `/Dashboard`; you can edit its hostname or port.
    Manual Dashboard addresses are preserved when you change the DeployR URL.
-2. Enter that server's passcode and optionally select **Save passcode to settings
-   file** and **Automatically connect to DeployR at startup**. Select **Save settings**.
+2. Enter that server's passcode and optionally select **Save passcode (encrypted for
+   this Windows user)** and **Automatically connect to DeployR at startup**. Select **Save settings**.
    Each profile has its own encrypted passcode, auto-connect preference, and SourceRepo.
 3. Select **Make default**, then **Save settings**, for the profile to use whenever
    the app launches.
@@ -1231,11 +1329,13 @@ folders, the client module path, theme, Office options, and current-session appl
 selections are shared across servers. The local DeployR server is offered as a profile when
 detected, but it does not replace your chosen default.
 
-The optional saved passcode is stored in `settings.json` using Windows DPAPI
+The optional saved passcode is stored in the app's registry settings using Windows DPAPI
 protection for the current Windows user on the current computer. Copying the
 app or settings to a different user/computer does not transfer a usable passcode;
-re-enter it there. If decryption fails, the app displays a warning and leaves
-the password field empty. Uncheck **Save passcode to settings file** and save
+re-enter it there. Other administrators on the same computer share the settings
+but cannot decrypt your passcode, so they see the same warning. If decryption
+fails, the app displays a warning and leaves
+the password field empty. Uncheck **Save passcode (encrypted for this Windows user)** and save
 settings using **Save settings** to remove the encrypted value; the current
 in-memory passcode and connection remain available until changed/disconnected.
 **Automatically connect to DeployR at startup** is a separate, unchecked-by-default
@@ -1246,11 +1346,65 @@ When the selected default profile targets the local DeployR server and its machi
 `ClientPasscode`, it connects automatically using those values. The detected local
 profile uses `StifleRServerApiUrl` for its dashboard URL when none is already set.
 The registry passcode is used in memory and is not copied into the app's settings.
-Encryption protects the saved file, not against processes running as your
+Encryption protects the saved value, not against processes running as your
 Windows user or an administrator. Keep the option disabled on shared accounts.
 
-Restrict write access to this directory and the application folder to trusted
-administrators and users: the app loads executable code from the client directory.
+### Administrator rights and protected data
+
+The native app always runs as administrator. Windows shows a UAC prompt when it
+starts, and the app refuses to start without elevation, including when a
+compatibility setting suppresses the prompt. It installs software, runs PowerShell
+and changes DeployR and StifleR, and it runs and publishes files kept in
+`%ProgramData%\DeployRCompanion`. If standard users could change those files or the
+settings, they could plant code or redirect paths that the elevated app then uses.
+
+- **Settings** are stored as JSON in the `Settings` value of
+  `HKLM\SOFTWARE\2Pint Community\DeployRCompanion`. This is a community key, not a
+  2Pint Software product key. Only SYSTEM and Administrators can read or change it.
+  The app refuses to start if the key is owned by, or can be changed by, an account
+  that is not an administrator.
+- **Settings import.** On the first start with no registry settings, the app imports
+  `%ProgramData%\DeployRCompanion\settings.json` from earlier versions unchanged,
+  provided the file is not a link and is owned by an administrator. The file is left
+  in place for the archived edition, and later changes to it are ignored.
+- **Data folder.** A new `%ProgramData%\DeployRCompanion` is created so that only
+  SYSTEM and Administrators can change it; other users can still read it. Earlier
+  versions let all users add files there, so an existing folder is checked once and
+  then locked in place, including its contents. Folders that already have their own
+  protected permissions that do not let ordinary users change them, such as
+  `Automation` and backup or transfer staging, are left as they are and not searched.
+  Later starts only confirm the lock.
+- **Your own folders.** SourceRepo, the backup folder and the folder that contains
+  `DeployRCompanion.exe` are not locked by the app. Keep them writable only by
+  administrators: the elevated app runs and uploads installers from SourceRepo and
+  loads code from its own folder.
+
+The one-time check refuses to lock the data folder, changes nothing, and lists up to
+ten items when any item:
+
+- is a symbolic link, junction or hard link;
+- is owned by an account that is not an administrator;
+- has its own permission that lets ordinary users (for example Users, Everyone or
+  Authenticated Users) change it; or
+- cannot be listed or checked.
+
+To fix it:
+
+1. Review each listed item and delete anything you do not recognize.
+2. For an item you trust, run these commands in an elevated terminal, replacing
+   `<path>` with the item's path:
+
+   ```powershell
+   takeown /F "<path>" /A /R /D Y
+   icacls "<path>" /reset /T
+   ```
+
+3. Remove links and hard links.
+4. Start DeployR Companion again. It locks the folder and starts normally.
+
+To check the result, run `icacls "%ProgramData%\DeployRCompanion"` in an elevated
+terminal. It should list only `NT AUTHORITY\SYSTEM` and `BUILTIN\Administrators`
+with full control `(F)` and `BUILTIN\Users` with read and execute `(RX)`.
 
 ## Tests
 
@@ -1308,13 +1462,25 @@ interactive Windows desktop and uses an isolated temporary data directory. It
 also verifies connection status, module/client versions, conflict dialogs,
 overwrite preference persistence, and encrypted passcode save/restore/removal
 with a mock module.
-The native UI test requires a published EXE and an interactive desktop. It also
+The native UI test requires a published EXE, an interactive desktop and an elevated
+PowerShell session, because the app requires administrator rights. It also
 uses an isolated ProgramData directory and mock server; it does not change a real
-DeployR server. The native bridge tests verify DPAPI compatibility with PowerShell
-in both directions, actual worker process reuse, cancellation, and recovery.
+DeployR server. It keeps its settings in a temporary
+`HKCU\Software\2Pint Community\DeployRCompanionTests\<guid>` key, selected with the
+`DEPLOYRCOMPANION_TEST_SETTINGS_KEY` environment variable, and removes it afterwards.
+The native bridge tests verify DPAPI compatibility with PowerShell
+in both directions, actual worker process reuse, cancellation, and recovery. The
+data-folder lockdown and machine-key protection tests run only in an elevated
+session and are skipped otherwise.
 
 ## Troubleshooting and limitations
 
+- If DeployR Companion stops because its data folder may have been changed by someone
+  who is not an administrator, follow the listed `takeown`/`icacls` steps; see
+  [Administrator rights and protected data](#administrator-rights-and-protected-data).
+  If it says it must run as administrator, start it from an elevated account and
+  remove any compatibility setting or `__COMPAT_LAYER=RunAsInvoker` that suppresses
+  the UAC prompt.
 - If client extraction fails, start the app as administrator and confirm enough
   disk space is available. The operation log is under `Runs` in the data folder.
 - If a ZIP is not offered on **Product updates**, check that its name is

@@ -22,7 +22,8 @@
     references. Preflight returns planPath, sourceServer, destinationServer and
     items with key, type, id, name, isDependency, action (Create/Reuse/Review),
     conflict (None/SameId/SameNameDifferentId/BuiltInAvailable/BuiltInUnavailable), existingName,
-    nameConflicts, readOnly and stateToken. Every item requires a decision. Create and Reuse also allow Skip;
+    nameConflicts, readOnly, reason and stateToken. SameNameDifferentId is also reported when another
+    selected item of the same type has the same name. Every item requires a decision. Create and Reuse also allow Skip;
     SameId Review allows Skip or Overwrite; SameNameDifferentId only allows Skip.
     Built-in step definitions and content items are never exported or imported.
     Dependencies are usable only when the destination has the required IDs and versions.
@@ -33,6 +34,7 @@
     Author: Copilot
     Created: 2026-12-15
     Change History:
+    2026-12-17 - Flag selected items that share a type and name as Review before any import.
     2026-12-15 - Add isolated server-to-server transfer operations.
     2026-12-16 - Record the DeployR export and import commands for the app's PowerShell console.
     2026-12-16 - Check the current item for built-in content and report accurately whether a failed item may have changed the destination.
@@ -581,6 +583,13 @@ function Export-TransferPlan {
 function Get-TransferPreflight {
     param([hashtable]$Loaded, [string]$Server, [scriptblock]$Activity)
     $inventory = Get-TransferInventory -Activity $Activity
+    # Items with the same type and name inside this plan cannot all be created: the first import makes the rest conflict.
+    $planNames = @{}
+    foreach ($candidate in @($Loaded.plan.items | Where-Object { -not $_.builtIn })) {
+        $nameKey = "$($candidate.type)/$(([string]$candidate.name).Trim().ToLowerInvariant())"
+        if (-not $planNames.ContainsKey($nameKey)) { $planNames[$nameKey] = [System.Collections.Generic.List[object]]::new() }
+        $planNames[$nameKey].Add($candidate)
+    }
     $items = @(
         foreach ($item in $Loaded.plan.items) {
             $existing = @($inventory[$item.type] | Where-Object { $_.id -eq $item.id })
@@ -628,6 +637,15 @@ function Get-TransferPreflight {
                     }
                 }
             }
+            $reason = ''
+            if (-not $detail -and -not $names.Count) {
+                $duplicates = @($planNames["$($item.type)/$(([string]$item.name).Trim().ToLowerInvariant())"] | Where-Object { $_.id -ne $item.id } |
+                    Sort-Object id | ForEach-Object { [pscustomobject]@{ id = $_.id; name = $_.name } })
+                if ($duplicates.Count) {
+                    $names = $duplicates
+                    $reason = 'Another selected item has the same name; only one can be created on the destination.'
+                }
+            }
             $conflict = if ($names.Count) { 'SameNameDifferentId' } elseif ($detail) { 'SameId' } elseif ($item.readOnly) { 'ReadOnlyMissing' } else { 'None' }
             $action = if ($names.Count) { 'Review' } elseif (-not $detail -and $item.readOnly) { 'Review' } elseif (-not $detail) { 'Create' } elseif ($same) { 'Reuse' } else { 'Review' }
             $token = Get-TransferObjectHash ([ordered]@{
@@ -639,7 +657,7 @@ function Get-TransferPreflight {
                 isDependency = [bool]$item.isDependency; action = $action; conflict = $conflict
                 readOnly = [bool]($item.readOnly -or ($detail -and $detail.readOnly)); builtIn = $false
                 nameConflicts = $names; existingName = if ($detail) { [string]$detail.name } else { '' }
-                stateToken = $token
+                reason = $reason; stateToken = $token
             }
         }
     )

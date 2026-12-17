@@ -12,6 +12,7 @@
     Author: Copilot
     Created: 2026-12-15
     Change History:
+    2026-12-17 - Verify StifleR path expansion, built-in SQL account SIDs and pending database cleanup.
     2026-12-15 - Verify backup output, local SQL restrictions and StifleR restart behavior.
     2026-12-15 - Verify isolated full backups, built-in exclusions, changed files and service recovery.
 #>
@@ -30,6 +31,30 @@ $fixture = Join-Path $PSScriptRoot ("BackupFixtures-" + [guid]::NewGuid().ToStri
 try {
     New-Item -ItemType Directory -Path $fixture -ErrorAction Stop | Out-Null
     Assert-Throws { Get-BackupLocalSqlInstance 'remote.invalid\SQLEXPRESS' } 'Only local SQL Server instances'
+    foreach ($case in @(@('LocalSystem', 'S-1-5-18'), @('.\localsystem', 'S-1-5-18'), @('NT AUTHORITY\LocalService', 'S-1-5-19'), @('NetworkService', 'S-1-5-20'))) {
+        Assert-True ((ConvertTo-BackupAccountSid $case[0]) -eq $case[1]) "$($case[0]) maps to $($case[1])"
+    }
+    Write-Host 'PASS: built-in SQL service accounts such as LocalSystem map to well-known SIDs'
+
+    $env:COMPANION_BACKUP_TEST_ROOT = Join-Path $fixture 'stifler-expanded'
+    foreach ($name in @('History', 'Main', 'NewLocations')) {
+        New-Item -ItemType Directory -Path (Join-Path $env:COMPANION_BACKUP_TEST_ROOT $name) -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $env:COMPANION_BACKUP_TEST_ROOT "$name\$name.edb") -Value 'test database'
+    }
+    $stiflerDatabases = & {
+        function Test-Path { param([string]$LiteralPath, $PathType) if ($LiteralPath -like 'HKLM:*') { return $true } Microsoft.PowerShell.Management\Test-Path -LiteralPath $LiteralPath -PathType $PathType }
+        function Get-ItemProperty {
+            param([string]$LiteralPath)
+            return [pscustomobject]@{
+                HistoryDatabasePath = '%COMPANION_BACKUP_TEST_ROOT%\History'; MainDatabasePath = '%COMPANION_BACKUP_TEST_ROOT%\Main'
+                NewLocationDatabasePath = '%COMPANION_BACKUP_TEST_ROOT%\NewLocations'; LocationDatabasePath = '%COMPANION_BACKUP_TEST_ROOT%\Locations'
+            }
+        }
+        @(Get-BackupStifleRDatabases)
+    }
+    Assert-True ($stiflerDatabases.Count -eq 3 -and $stiflerDatabases[0].file -eq (Join-Path $env:COMPANION_BACKUP_TEST_ROOT 'History\History.edb')) 'StifleR registry paths with environment variables are expanded'
+    Remove-Item Env:\COMPANION_BACKUP_TEST_ROOT
+    Write-Host 'PASS: StifleR database paths such as %programdata%\... are expanded'
 
     $library = Join-Path $env:ProgramFiles '2Pint Software\DeployR\WebServer'
     $native = Join-Path $library 'runtimes\win-x64\native'
@@ -243,6 +268,9 @@ try {
     Assert-Throws { New-CompanionFullBackup @fullArgs } 'Mock Robocopy failure'
     $status = Get-Content -LiteralPath (Join-Path $full.folder 'backup-status.json') -Raw | ConvertFrom-Json
     Assert-True ($status.state -eq 'Incomplete' -and $global:mockDeployRState -eq 'Running' -and $global:mockDeployRStarts -eq 4) 'failed copy is marked incomplete and restarts DeployR'
+    Assert-True (@(Get-ChildItem -LiteralPath (Join-Path $full.folder 'Database') -Filter 'DeployR-*').Count -eq 0 -and
+        (Test-Path -LiteralPath (Join-Path $full.folder 'Database\DeployR.db'))) 'failed backup removes its pending database copy and keeps the last good copy'
+    Write-Host 'PASS: a failed full backup removes its pending database copy'
     Write-Output 'Database backup isolated tests passed.'
 }
 finally {

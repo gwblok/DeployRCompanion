@@ -166,7 +166,8 @@ public sealed partial class MainWindow
             var error = result["releaseError"]?.GetValue<string>();
             if (!string.IsNullOrEmpty(error)) errors.Add(error);
         }
-        catch (Exception exception) when (exception is IOException or InvalidOperationException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        catch (Exception exception) when (exception is not WorkerUnavailableException &&
+            exception is IOException or InvalidOperationException or UnauthorizedAccessException or JsonException or InvalidDataException)
         {
             StifleROnlineVersion.Text = StifleRServerVersion.Text = "Check failed";
             errors.Add(exception.Message);
@@ -182,7 +183,8 @@ public sealed partial class MainWindow
                 StifleRItemVersion.Text = id.Length == 0 ? "Not created" : build.Length > 0 ? build : "Version unknown";
                 StifleRItemDetail.Text = StifleRContentName.Text.Trim() + (id.Length > 0 ? $" | Content version {match["latestVersion"]}" : "");
             }
-            catch (Exception exception) when (exception is IOException or InvalidOperationException or UnauthorizedAccessException or JsonException or InvalidDataException)
+            catch (Exception exception) when (exception is not WorkerUnavailableException &&
+                exception is IOException or InvalidOperationException or UnauthorizedAccessException or JsonException or InvalidDataException)
             {
                 StifleRItemVersion.Text = "Check failed";
                 errors.Add(exception.Message);
@@ -308,7 +310,12 @@ public sealed partial class MainWindow
             installerSha256 = package.InstallerHash, settingsSha256 = package.SettingsHash
         }, token, GetConnectionPasscode());
         StifleRPreparedSummary.Text = $"Published: StifleR Client {package.Version} | Content version {result["version"]} | {result["status"]}";
+        try { await RefreshStifleRAsync(token); }
+        catch (Exception exception) when (exception is not OperationCanceledException and not WorkerUnavailableException)
+        {
+            // The publish already succeeded; an offline release lookup must not turn it into "Operation failed".
+            ActivityBox.Text += $"{Environment.NewLine}WARNING: The StifleR status could not be refreshed: {exception.Message}";
+        }
         Notify("StifleR Client published", $"Client {package.Version}, content version {result["version"]}, {result["status"]}. Boot images were not rebuilt.", InfoBarSeverity.Success);
-        await RefreshStifleRAsync(token);
     });
 }

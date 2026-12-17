@@ -8,6 +8,7 @@
     Author: Copilot
     Created: 2026-12-15
     Change History:
+    2026-12-17 - Verify selected items sharing a type and name are flagged for review at preflight.
     2026-12-16 - Verify DeployR commands are recorded in commands.log.
     2026-12-15 - Cover transfer dependency discovery, staging, conflicts and failures.
     2026-12-15 - Exercise real export reference shapes, pinned version IDs and WIM names.
@@ -369,6 +370,24 @@ try {
     $result = Invoke-TransferApply $loaded 'https://target.example' (New-Choices $preflight) $true
     Assert-True ($result.success -and @($result.results | Where-Object { $_.status -eq 'Reused' }).Count -eq 2) 'built-ins reused without requiring matching content'
     Assert-True ($global:transferWrites.Count -eq 1 -and $global:transferWrites[0] -eq "TaskSequence/$ts") 'only custom task sequence was imported'
+
+    $global:transferServer = 'source'
+    $duplicateA = '88888888-8888-8888-8888-888888888881'
+    $duplicateB = '88888888-8888-8888-8888-888888888882'
+    $global:transferSource.StepDefinition[$duplicateA] = [pscustomobject]@{ id = $duplicateA; name = 'Duplicate step'; versions = @(@{ id = '88888888-8888-8888-8888-888888888883'; versionNo = 1; options = @() }) }
+    $global:transferSource.StepDefinition[$duplicateB] = [pscustomobject]@{ id = $duplicateB; name = ' duplicate STEP'; versions = @(@{ id = '88888888-8888-8888-8888-888888888884'; versionNo = 1; options = @() }) }
+    $prepared = New-TransferPlan -Server 'https://source.example' -Items @(@{ type = 'StepDefinition'; id = $duplicateA }, @{ type = 'StepDefinition'; id = $duplicateB })
+    $global:transferServer = 'target'
+    $global:transferTarget = @{ TaskSequence = @{}; StepDefinition = @{}; ContentItem = @{} }
+    $global:transferWrites.Clear()
+    $loaded = Read-TransferPlan $prepared.planPath 'https://target.example'
+    $preflight = Get-TransferPreflight $loaded 'https://target.example'
+    $duplicateItems = @($preflight.items | Where-Object { $_.action -eq 'Review' -and $_.conflict -eq 'SameNameDifferentId' -and $_.reason -match 'Another selected item has the same name' })
+    Assert-True ($duplicateItems.Count -eq 2) 'two new same-named step definitions are both flagged for review at preflight'
+    Assert-True (@($duplicateItems | Where-Object { $_.id -eq $duplicateA -and @($_.nameConflicts).Count -eq 1 -and $_.nameConflicts[0].id -eq $duplicateB }).Count -eq 1) 'duplicate review lists the other selected item'
+    Assert-Throws { Invoke-TransferApply $loaded 'https://target.example' (New-Choices $preflight) $true } 'not safe'
+    Assert-True ($global:transferWrites.Count -eq 0) 'duplicate names cannot be created'
+    Write-Host 'PASS: selected items with the same type and name are flagged for review before any import'
 
     $a = '{"id":"11111111-1111-1111-1111-111111111111","settings":{"relativePath":"first"}}' | ConvertFrom-Json
     $b = '{"id":"11111111-1111-1111-1111-111111111111","settings":{"relativePath":"second"}}' | ConvertFrom-Json

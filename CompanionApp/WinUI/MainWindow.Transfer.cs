@@ -478,10 +478,17 @@ public sealed partial class MainWindow
                         var existing = node as JsonObject ?? throw new InvalidDataException("Invalid destination name conflict.");
                         return $"{TransferText(existing, "name")} ({TransferText(existing, "id")})";
                     }));
-                    var choice = await ShowTransferDialogAsync("Review destination name conflict",
-                        $"{type}: {name}\nSource ID: {id}\n\nThe destination has the same name with a different ID:\n{conflicts}\n\n" +
-                        "This item cannot safely overwrite or duplicate that item. Skip it or cancel and resolve the conflict on the destination. " +
-                        "Skipping a required dependency blocks its dependents.", "Skip");
+                    // A reason means the other items are in this transfer's selection, not on the destination.
+                    var duplicateReason = item["reason"]?.GetValue<string>() ?? "";
+                    var choice = string.IsNullOrWhiteSpace(duplicateReason)
+                        ? await ShowTransferDialogAsync("Review destination name conflict",
+                            $"{type}: {name}\nSource ID: {id}\n\nThe destination has the same name with a different ID:\n{conflicts}\n\n" +
+                            "This item cannot safely overwrite or duplicate that item. Skip it or cancel and resolve the conflict on the destination. " +
+                            "Skipping a required dependency blocks its dependents.", "Skip")
+                        : await ShowTransferDialogAsync("Review duplicate name in this transfer",
+                            $"{type}: {name}\nSource ID: {id}\n\n{duplicateReason}\nOther selected items with this name:\n{conflicts}\n\n" +
+                            "Skip it, or cancel and rename the duplicates on the source so each name is unique. " +
+                            "Skipping a required dependency blocks its dependents.", "Skip");
                     if (choice != ContentDialogResult.Primary) { Notify("Transfer cancelled", $"No destination changes were made. Staging retained at {planPath}.", InfoBarSeverity.Informational); return; }
                     action = "Skip";
                 }

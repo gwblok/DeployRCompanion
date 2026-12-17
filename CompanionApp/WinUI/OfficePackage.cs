@@ -203,12 +203,7 @@ public static class OfficePackage
             await source.CopyToAsync(target, token);
 
         progress.Report($"Working folder: {work}\nChecking Microsoft's digital signature.");
-        var signature = new ProcessStartInfo("pwsh.exe") { CreateNoWindow = true, UseShellExecute = false };
-        signature.Environment["COMPANION_OFFICE_INSTALLER"] = installer;
-        foreach (var arg in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-            "$s = Get-AuthenticodeSignature -LiteralPath $env:COMPANION_OFFICE_INSTALLER; if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(^|,\\s*)O=Microsoft Corporation(,|$)') { throw 'Office Deployment Tool signature is not valid or not signed by Microsoft.' }" })
-            signature.ArgumentList.Add(arg);
-        await RunAsync(signature, token);
+        await RequireMicrosoftSignatureAsync(installer, "Office Deployment Tool", token);
         progress.Report($"Working folder: {work}\nExtracting the Office Deployment Tool.");
         var extract = new ProcessStartInfo(installer) { WorkingDirectory = tool, UseShellExecute = false, CreateNoWindow = true };
         extract.ArgumentList.Add("/quiet");
@@ -217,6 +212,8 @@ public static class OfficePackage
         var setup = Path.Combine(tool, "setup.exe");
         if (!File.Exists(setup)) throw new FileNotFoundException("The Office Deployment Tool did not extract setup.exe.", setup);
         File.Copy(setup, Path.Combine(content, "setup.exe"));
+        // setup.exe runs here as administrator and is later published to clients, so check the copy that is actually used.
+        await RequireMicrosoftSignatureAsync(Path.Combine(content, "setup.exe"), "Office setup.exe", token);
         progress.Report($"Working folder: {work}\nDownloading Office content. This can take a long time.");
         var download = new ProcessStartInfo(Path.Combine(content, "setup.exe"))
         {
@@ -229,6 +226,17 @@ public static class OfficePackage
         if (!Directory.Exists(officeFolder) || !Directory.EnumerateFiles(officeFolder, "*", SearchOption.AllDirectories).Any())
             throw new InvalidDataException($"Office setup completed without downloaded content in {officeFolder}.");
         return content;
+    }
+
+    internal static async Task RequireMicrosoftSignatureAsync(string path, string name, CancellationToken token)
+    {
+        var signature = new ProcessStartInfo("pwsh.exe") { CreateNoWindow = true, UseShellExecute = false };
+        signature.Environment["COMPANION_OFFICE_FILE"] = path;
+        signature.Environment["COMPANION_OFFICE_NAME"] = name;
+        foreach (var arg in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+            "$s = Get-AuthenticodeSignature -LiteralPath $env:COMPANION_OFFICE_FILE; if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(^|,\\s*)O=Microsoft Corporation(,|$)') { throw \"$env:COMPANION_OFFICE_NAME signature is not valid or not signed by Microsoft.\" }" })
+            signature.ArgumentList.Add(arg);
+        await RunAsync(signature, token);
     }
 
     private static async Task<HttpResponseMessage> GetMicrosoftAsync(HttpClient client, Uri uri, CancellationToken token)

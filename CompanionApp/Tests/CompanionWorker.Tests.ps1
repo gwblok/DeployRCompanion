@@ -12,6 +12,8 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-17 - Check a timestamp-like tag in an edit request is saved exactly as typed.
+    2026-12-17 - Return GitHub folder listings as one array like Invoke-RestMethod, with two files per version; check precompressed updates send only the WIM and case-only tag adds are not duplicated.
     2026-12-16 - Verify inventory reads, editable-content reads, and step-definition downloads appear in commands.log.
     2026-12-16 - Test confirmed content deletion, stale versions, and rejected deletion.
     2026-12-16 - Verify boot-image generation status uses DeployR's lastGeneratedStatus field.
@@ -68,11 +70,15 @@ function global:Invoke-RestMethod {
     param($Uri, $Headers, $TimeoutSec)
     $path = [uri]::UnescapeDataString(([uri]$Uri).AbsolutePath)
     $prefix = '/repos/gwblok/DeployRCompanion/contents/StepDefinitions/StepDefRefContent/Shared'
+    # The real cmdlet emits a JSON array as one object; the unary comma reproduces that.
     if ($path -eq "$prefix/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab") {
-        return [pscustomobject]@{ type = 'dir'; path = 'StepDefinitions/StepDefRefContent/Shared/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab/1' }
+        return , @([pscustomobject]@{ type = 'dir'; path = 'StepDefinitions/StepDefRefContent/Shared/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab/1' })
     }
     if ($path -eq "$prefix/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab/1") {
-        return [pscustomobject]@{ type = 'file'; path = 'StepDefinitions/StepDefRefContent/Shared/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab/1/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab.wim' }
+        return , @(
+            [pscustomobject]@{ type = 'file'; path = 'StepDefinitions/StepDefRefContent/Shared/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab/1/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab.wim' }
+            [pscustomobject]@{ type = 'file'; path = 'StepDefinitions/StepDefRefContent/Shared/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab/1/notes.txt' }
+        )
     }
     throw "Unexpected API path: $path"
 }
@@ -104,6 +110,7 @@ try {
     }
     $contentMetadata | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $global:CompanionTestFixtures "StepDefRefContent\Shared\$contentId.json")
     'fixture content' | Set-Content (Join-Path $global:CompanionTestFixtures "StepDefRefContent\Shared\$contentId\1\$contentId.wim")
+    'fixture notes' | Set-Content (Join-Path $global:CompanionTestFixtures "StepDefRefContent\Shared\$contentId\1\notes.txt")
     $module = Join-Path $root 'MockDeployR.psm1'
     @'
 $script:authenticated = $false
@@ -215,10 +222,11 @@ function Invoke-DeployRRestMethod {
         throw 'Content should be imported once, before both step definitions.'
     }
     $result = Get-Content (Join-Path $run 'result.json') -Raw | ConvertFrom-Json
-    if (-not (Test-Path -LiteralPath (Join-Path $result.downloadRoot "$contentFolder\1\$contentId.wim"))) {
-        throw 'Referenced content was not downloaded.'
+    if (-not (Test-Path -LiteralPath (Join-Path $result.downloadRoot "$contentFolder\1\$contentId.wim")) -or
+        -not (Test-Path -LiteralPath (Join-Path $result.downloadRoot "$contentFolder\1\notes.txt"))) {
+        throw 'Every file in a multi-file content folder must be downloaded.'
     }
-    Write-Host 'PASS: shared content download and import ordering'
+    Write-Host 'PASS: shared content download (multi-entry GitHub folders) and import ordering'
 
     foreach ($scenario in @('Matching', 'ChangedHash', 'ChangedConfiguration', 'MissingHash')) {
         $existing = $contentMetadata | ConvertTo-Json -Depth 10 | ConvertFrom-Json
@@ -474,7 +482,7 @@ function Invoke-DeployRRestMethod {
     $editRequest.confirmed = $true
     $editRequest.status = 'Active'
     $editRequest.tagMode = 'Add'
-    $editRequest.tags = @('new')
+    $editRequest.tags = @('new', 'KEEP')
     $editRequest.targets = @($editable.targets | Where-Object { $null -eq $_.versionNo -or $_.versionNo -eq 1 })
     $edited = Invoke-FixtureOperation -Name 'edit-item-and-v1' -Action EditContent -Request $editRequest -Session $editSession
     $savedItem = Get-Content "$env:COMPANION_TEST_LOG.editor-item" -Raw | ConvertFrom-Json
@@ -514,6 +522,20 @@ function Invoke-DeployRRestMethod {
         $expectedTags = switch ($mode) { 'Remove' { 'keep' } 'Replace' { 'new' } 'Clear' { '' } }
         if (($savedV1.tags -join ',') -ne $expectedTags -or $savedV1.status -ne 'Active') { throw "Incorrect $mode tag edit." }
     }
+    # A tag that looks like a timestamp is saved exactly as typed, not as a reformatted date.
+    if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) {
+        $editable = Invoke-FixtureOperation -Name 'editable-timestamp-tag' -Action EditInventory -Request $editBase -Session $editSession
+        $editRequest.targets = @($editable.targets | Where-Object { $_.versionNo -eq 1 })
+        $editRequest.tagMode = 'Add'
+        $editRequest.tags = @('2026-12-17T08:30:00Z')
+        $edited = Invoke-FixtureOperation -Name 'edit-timestamp-tag' -Action EditContent -Request $editRequest -Session $editSession
+        $savedV1 = Get-Content "$env:COMPANION_TEST_LOG.editor-v1" -Raw | ConvertFrom-Json -DateKind String
+        if ($edited.updated -ne 1 -or ($savedV1.tags -join ',') -ne '2026-12-17T08:30:00Z') {
+            throw "A timestamp-like tag was not saved as typed: $($savedV1.tags -join ',')"
+        }
+        Write-Host 'PASS: timestamp-like request values such as tags are kept as typed'
+    }
+    else { Write-Host 'SKIP: keeping timestamp-like request values as text requires PowerShell 7.5 or later.' }
     $editable = Invoke-FixtureOperation -Name 'editable-partial' -Action EditInventory -Request $editBase -Session $editSession
     $editRequest.targets = @($editable.targets | Where-Object { $null -ne $_.versionNo })
     $editRequest.tagMode = 'Add'

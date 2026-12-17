@@ -19,6 +19,7 @@
     Author: Copilot
     Created: 2026-12-15
     Change History:
+    2026-12-17 - Parse HP release dates without leading zeros and take the Panasonic version from the selected ZIP link.
     2026-12-17 - Report which HP, Dell and Panasonic WinPE driver packs and versions are already on the server, without changing it.
     2026-12-16 - Record the driver-pack publish commands for the app's PowerShell console.
     2026-12-16 - Accept HP extraction exit code 1168 after validating the extracted driver tree.
@@ -184,9 +185,10 @@ function Get-WinPEDriverHpSourceFromHtml {
         if (-not $version.Success) { continue }
         $dateMatch = [regex]::Match($rowText, '\b\d{1,2}/\d{1,2}/\d{4}\b')
         $releaseDate = [DateTime]::MinValue
-        if ($dateMatch.Success) {
-            $null = [DateTime]::TryParseExact($dateMatch.Value, 'MM/dd/yyyy',
-                [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$releaseDate)
+        # 'M/d/yyyy' accepts both 6/2/2026 and 06/02/2026; a matched date that does not parse must not silently sort last.
+        if ($dateMatch.Success -and -not [DateTime]::TryParseExact($dateMatch.Value, 'M/d/yyyy',
+            [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$releaseDate)) {
+            throw "HP published a WinPE driver-pack row with an unrecognized release date '$($dateMatch.Value)'."
         }
         $null = Assert-WinPEDriverVendorUri -Uri $url -Make HP
         [pscustomobject]@{
@@ -250,14 +252,18 @@ function Get-WinPEDriverPanasonicSourceFromHtml {
     $link = [regex]::Match($Html, '(?is)<a\b[^>]*href\s*=\s*["''](?<url>[^"'']*WinPE_DriverPack_[A-Za-z0-9._-]+\.zip(?:\?[^"'']*)?)["''][^>]*>')
     if (-not $link.Success) { throw 'Panasonic did not publish a WinPE driver-pack ZIP link on the official page.' }
     $url = [Net.WebUtility]::HtmlDecode($link.Groups['url'].Value)
-    $plain = ConvertFrom-WinPEDriverHtml $Html
-    $versionMatch = [regex]::Match($plain, '(?i)\bV(?<version>\d+(?:\.\d+)+)\b')
-    if (-not $versionMatch.Success) {
-        $fileVersion = [regex]::Match([IO.Path]::GetFileName(([uri]$url).AbsolutePath), '(?i)_V(?<version>\d+(?:\.\d+)*)\.zip$')
-        if (-not $fileVersion.Success) { throw 'Panasonic published a WinPE ZIP without a recognizable live version.' }
-        $version = 'V' + $fileVersion.Groups['version'].Value
+    # The selected link's file name identifies the pack; other page text (for example "BIOS V1.00 or later") can carry unrelated versions.
+    # A page version equal to the file version (V6.00 for _V6.zip) is kept for its fuller label.
+    $pageVersions = @([regex]::Matches((ConvertFrom-WinPEDriverHtml $Html), '(?i)\bV(?<version>\d+(?:\.\d+)+)\b') | ForEach-Object { $_.Groups['version'].Value })
+    $fileVersion = [regex]::Match([IO.Path]::GetFileName(([uri]$url).AbsolutePath), '(?i)_V(?<version>\d+(?:\.\d+)*)\.zip$')
+    if ($fileVersion.Success) {
+        $normalize = { param([string]$Value) (@($Value.Split('.') | ForEach-Object { $part = $_.TrimStart('0'); if ($part) { $part } else { '0' } }) -join '.') -replace '(\.0)+$', '' }
+        $fileKey = & $normalize $fileVersion.Groups['version'].Value
+        $pageMatch = @($pageVersions | Where-Object { (& $normalize $_) -eq $fileKey } | Select-Object -First 1)
+        $version = 'V' + $(if ($pageMatch.Count) { $pageMatch[0] } else { $fileVersion.Groups['version'].Value })
     }
-    else { $version = 'V' + $versionMatch.Groups['version'].Value }
+    elseif ($pageVersions.Count) { $version = 'V' + $pageVersions[0] }
+    else { throw 'Panasonic published a WinPE ZIP without a recognizable live version.' }
     $null = Assert-WinPEDriverVendorUri -Uri $url -Make Panasonic
     $leaf = [uri]::UnescapeDataString([IO.Path]::GetFileName(([uri]$url).AbsolutePath))
     # The name becomes a local file name, so reject anything (such as an escaped path separator) that is not a plain ZIP name.

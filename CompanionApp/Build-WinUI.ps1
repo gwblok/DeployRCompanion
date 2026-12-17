@@ -9,6 +9,8 @@
     Includes dependency license/notice files and creates a versioned ZIP under
     WinUI\releases. The version uses local time and permits one release per hour.
     Use SkipRelease for repeatable test builds in the same publish folder.
+    Use Publish to also publish the release ZIP as a GitHub release, which the app
+    checks for on every launch.
     Does not install the application or modify the PowerShell/WPF edition.
 .PARAMETER OutputDirectory
     Absolute destination for the complete portable publish folder. It must not
@@ -19,14 +21,25 @@
 .PARAMETER SkipRelease
     Publish the complete test build without creating a release ZIP. Allows repeated
     builds within the same hour while preserving existing release archives.
+.PARAMETER Publish
+    After creating the release ZIP, create the GitHub release v<version> in
+    gwblok/DeployRCompanion on the current commit and attach the ZIP. The release
+    notes are the newest CHANGELOG.md section. Requires the GitHub CLI (gh) signed in
+    with permission to create releases, no uncommitted changes, and the current
+    commit pushed to GitHub. These are checked before building. Cannot be combined
+    with SkipRelease.
 .EXAMPLE
     .\Build-WinUI.ps1
 .EXAMPLE
     .\Build-WinUI.ps1 -SkipRelease
+.EXAMPLE
+    .\Build-WinUI.ps1 -Publish
 .NOTES
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-17 - Add -Publish to release the ZIP on GitHub, where the app checks for updates.
+    2026-12-17 - Verify the client helper that the worker dot-sources is included in the runner payload.
     2026-12-15 - Verify the database backup helper is included in portable worker payloads.
     2026-12-15 - Verify the server transfer helper is included in both portable worker payloads.
     2026-12-15 - Verify the WinPE driver-pack helper is included in both portable worker payloads.
@@ -43,10 +56,12 @@
 param(
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'WinUI\artifacts\win-x64'),
     [string]$DotNetPath,
-    [switch]$SkipRelease
+    [switch]$SkipRelease,
+    [switch]$Publish
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Publish -and $SkipRelease) { throw 'Publish needs a release ZIP. Remove -SkipRelease.' }
 if (-not [IO.Path]::IsPathFullyQualified($OutputDirectory)) { throw 'OutputDirectory must be an absolute path.' }
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 $releasesDirectory = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'WinUI\releases'))
@@ -68,6 +83,26 @@ $releaseZip = Join-Path $releaseDirectory "DeployRCompanion-$buildVersion-win-x6
 if (-not $SkipRelease -and (Test-Path -LiteralPath $releaseZip)) {
     throw "Release '$buildVersion' already exists at '$releaseZip'. Use -SkipRelease to update the test build, or create a new release in a later hour."
 }
+$repository = 'gwblok/DeployRCompanion'
+if ($Publish) {
+    # Check everything GitHub needs before the long build, so a failed check leaves no unpublished release ZIP.
+    $gh = Get-Command gh.exe -ErrorAction SilentlyContinue
+    if (-not $gh) { throw 'Publish needs the GitHub CLI. Install it with "winget install --id GitHub.cli", then run "gh auth login".' }
+    & $gh.Source auth status --hostname github.com *> $null
+    if ($LASTEXITCODE -ne 0) { throw 'The GitHub CLI is not signed in to github.com. Run "gh auth login".' }
+    $repositoryRoot = Split-Path $PSScriptRoot
+    $changes = git -C $repositoryRoot status --porcelain
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read the Git status of the repository.' }
+    if ($changes) { throw 'Commit or stash your changes first. A published release must match a commit on GitHub.' }
+    $commit = (git -C $repositoryRoot rev-parse HEAD).Trim()
+    git -C $repositoryRoot fetch --quiet origin
+    if ($LASTEXITCODE -ne 0) { throw 'Could not fetch from origin to confirm the current commit is on GitHub.' }
+    if (-not (git -C $repositoryRoot branch --remotes --contains $commit)) {
+        throw "Push commit $commit to GitHub first. The release tag is created on that commit."
+    }
+    & $gh.Source release view "v$buildVersion" --repo $repository *> $null
+    if ($LASTEXITCODE -eq 0) { throw "GitHub release v$buildVersion already exists in $repository." }
+}
 if (-not $DotNetPath) {
     $localSdk = Join-Path $env:LOCALAPPDATA 'DeployRCompanion\BuildTools\dotnet\dotnet.exe'
     $DotNetPath = if (Test-Path -LiteralPath $localSdk) { $localSdk } else { (Get-Command dotnet.exe -ErrorAction Stop).Source }
@@ -81,7 +116,7 @@ if ($LASTEXITCODE -ne 0 -or -not ($sdks -match '^10\.')) { throw 'Install a .NET
 if ($LASTEXITCODE -ne 0) { throw 'The WinUI publish failed. Review the build output above.' }
 & $DotNetPath publish (Join-Path $PSScriptRoot 'AutomationRunner\DeployRMarket.Runner.csproj') -c Release "-p:Version=$buildVersion" -r win-x64 --self-contained true -o (Join-Path $OutputDirectory 'Runner') --nologo
 if ($LASTEXITCODE -ne 0) { throw 'The automation runner publish failed. Review the build output above.' }
-foreach ($file in @('DeployRCompanion.exe', 'DeployRCompanion.pri', 'Worker\CompanionWorker.ps1', 'Worker\CompanionTransfer.ps1', 'Worker\CompanionBackup.ps1', 'Worker\CompanionClient.ps1', 'Worker\CompanionCommandTrace.ps1', 'Worker\CompanionProductUpdates.ps1', 'Worker\CompanionStifleRClient.ps1', 'Worker\CompanionWinPEDrivers.ps1', 'Migrate-CompanionData.ps1', 'Runner\DeployRMarket.Runner.exe', 'Runner\Worker\CompanionWorker.ps1', 'Runner\Worker\CompanionCommandTrace.ps1', 'Runner\Worker\CompanionTransfer.ps1', 'Runner\Worker\CompanionBackup.ps1', 'Runner\Worker\CompanionProductUpdates.ps1', 'Runner\Worker\CompanionStifleRClient.ps1', 'Runner\Worker\CompanionWinPEDrivers.ps1')) {
+foreach ($file in @('DeployRCompanion.exe', 'DeployRCompanion.pri', 'Worker\CompanionWorker.ps1', 'Worker\CompanionTransfer.ps1', 'Worker\CompanionBackup.ps1', 'Worker\CompanionClient.ps1', 'Worker\CompanionCommandTrace.ps1', 'Worker\CompanionProductUpdates.ps1', 'Worker\CompanionStifleRClient.ps1', 'Worker\CompanionWinPEDrivers.ps1', 'Migrate-CompanionData.ps1', 'Runner\DeployRMarket.Runner.exe', 'Runner\Worker\CompanionWorker.ps1', 'Runner\Worker\CompanionClient.ps1', 'Runner\Worker\CompanionCommandTrace.ps1', 'Runner\Worker\CompanionTransfer.ps1', 'Runner\Worker\CompanionBackup.ps1', 'Runner\Worker\CompanionProductUpdates.ps1', 'Runner\Worker\CompanionStifleRClient.ps1', 'Runner\Worker\CompanionWinPEDrivers.ps1')) {
     if (-not (Test-Path -LiteralPath (Join-Path $OutputDirectory $file) -PathType Leaf)) { throw "Publish is missing '$file'." }
 }
 
@@ -130,3 +165,30 @@ finally {
 }
 Write-Host "Portable WinUI app: $(Join-Path $OutputDirectory 'DeployRCompanion.exe')"
 Write-Host "Release $($buildVersion): $releaseZip"
+if (-not $Publish) { return }
+
+# Publish the ZIP as a GitHub release. Companion compares this tag with its own version on every launch.
+$changelog = Get-Content -LiteralPath (Join-Path $repositoryRoot 'CHANGELOG.md') -Raw
+$section = [regex]::Match($changelog, '(?ms)^## .+?(?=^## |\z)')
+# CHANGELOG links are relative to the repository root, which a release page does not resolve.
+$releaseChanges = if ($section.Success) { $section.Value.Trim() -replace '\]\(\./', "](https://github.com/$repository/blob/$commit/" } else { 'See CHANGELOG.md.' }
+$notes = @"
+Portable x64 build of DeployR Companion. To update, close Companion, extract
+``DeployRCompanion-$buildVersion-win-x64.zip`` over the existing folder, and start ``DeployRCompanion.exe``.
+Settings and ProgramData are kept. Afterwards, save each scheduled task again so it uses the new runner.
+
+$releaseChanges
+"@
+$notesFile = Join-Path ([IO.Path]::GetTempPath()) "DeployRCompanion-$buildVersion-notes.md"
+try {
+    Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8NoBOM
+    & $gh.Source release create "v$buildVersion" $releaseZip --repo $repository --target $commit --title "DeployR Companion $buildVersion" --notes-file $notesFile
+    if ($LASTEXITCODE -ne 0) {
+        throw "GitHub release v$buildVersion was not created. The ZIP is at '$releaseZip'. Publish it manually with: gh release create v$buildVersion `"$releaseZip`" --repo $repository --target $commit"
+    }
+}
+finally {
+    Remove-Item -LiteralPath $notesFile -Force -ErrorAction SilentlyContinue
+}
+Write-Host "SHA-256: $((Get-FileHash -LiteralPath $releaseZip -Algorithm SHA256).Hash)"
+Write-Host "Published: https://github.com/$repository/releases/tag/v$buildVersion"

@@ -53,6 +53,21 @@ public sealed class AutomationJob
         }
     }
 
+    /// <summary>
+    /// True when <paramref name="configurationHash"/> was recorded for this configuration. The first scheduling build
+    /// (2026-12-14) hashed jobs without SourceRepo, version handling or status, so its verification still applies
+    /// while those settings keep the values that build implied: blank SourceRepo, Append and In Development.
+    /// </summary>
+    public bool MatchesFingerprint(string configurationHash)
+    {
+        if (configurationHash == Fingerprint) return true;
+        if (configurationHash.Length == 0 || SourceRepo.Length > 0 || VersionMode != "Append" || VersionStatus != "In Development") return false;
+        var legacy = JsonSerializer.Serialize(
+            new { Id, Revision, Name, Server, RunnerPath, Frequency, DayOfWeek, Hour, Minute, RetentionDays, Applications },
+            CompanionJson.Options);
+        return configurationHash == Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(legacy)));
+    }
+
     public void Validate(bool requireRunner = true)
     {
         AutomationStore.ValidateId(Id);

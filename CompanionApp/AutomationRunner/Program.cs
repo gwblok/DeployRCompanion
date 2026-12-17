@@ -23,13 +23,8 @@ try
 catch (Exception exception)
 {
     Console.Error.WriteLine(exception);
-    try
-    {
-        AutomationEnvironment.RequireSecureData();
-        if (Directory.Exists(AutomationEnvironment.DataRoot))
-            File.AppendAllText(Path.Combine(AutomationEnvironment.DataRoot, "runner-errors.log"),
-                $"{DateTimeOffset.Now:O} {exception}{Environment.NewLine}");
-    }
+    // Only the data folder's own safety is re-checked, so legacy data or a bad job file cannot suppress this log.
+    try { AutomationEnvironment.AppendRunnerError($"{DateTimeOffset.Now:O} {exception}{Environment.NewLine}"); }
     catch (Exception loggingException) { Console.Error.WriteLine($"Could not write runner diagnostics: {loggingException}"); }
     return 1;
 }

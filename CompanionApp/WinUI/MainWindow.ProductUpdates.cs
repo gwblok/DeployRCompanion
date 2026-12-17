@@ -202,8 +202,9 @@ public sealed partial class MainWindow
         {
             AutomationEnvironment.RequireSecureData();
             using var automationLease = Directory.Exists(AutomationEnvironment.DataRoot)
-                ? new FileStream(Path.Combine(AutomationEnvironment.DataRoot, "execution.lock"),
-                    FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None) : null;
+                ? AutomationEnvironment.OpenLockFile(Path.Combine(AutomationEnvironment.DataRoot, "execution.lock")) : null;
+            // The worker opens this lock itself; restrict it first so a standard user cannot hold it open.
+            AutomationEnvironment.SecureLockFile(ProductLockPath);
             worker.Stop();
             SetConnection(null, "Disconnected for product maintenance - reconnect after upgrading");
             ClearProductUpdates();
@@ -308,6 +309,7 @@ public sealed partial class MainWindow
             confirmedPaths = items.Select(item => item.Path).ToArray()
         };
         RecordPowerShellAction("ProductCleanup", request);
+        AutomationEnvironment.SecureLockFile(ProductLockPath);
         var outcome = await session.RunAsync("ProductCleanup", request, "", true, new Progress<string>(text => ActivityBox.Text = text), token);
         productRunDirectory = outcome.RunDirectory;
         if (!outcome.Completion.Success)

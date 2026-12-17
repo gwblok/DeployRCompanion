@@ -9,7 +9,8 @@
     saved-passcode compatibility, cancellation, and connection status. No real
     DeployR server is contacted except for read-only local discovery with BackupOnly. Office and application status checks require internet
     access to public release metadata; no Office payload or installer is downloaded.
-    Temporary settings and mock server data are removed.
+    Temporary settings, the per-run HKCU settings key and mock server data are removed. The published app requires
+    administrator rights, so run the tests from an elevated session.
 .PARAMETER ExePath
     Path to the published DeployRCompanion.exe.
 .PARAMETER ServerProfilesOnly
@@ -45,6 +46,9 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-17 - Verify the title bar shows the build version.
+    2026-12-17 - Wait for the bulk-edit rows to be exposed by title before selecting them, and for the Office profile selector after a selection.
+    2026-12-17 - Use a per-run HKCU settings key, verify settings.json is imported into the registry and the data folder is locked.
     2026-12-17 - Verify the WinPE page shows HP, Dell and Panasonic packs already on the server, refreshes them, and clears them on disconnect.
     2026-12-16 - Verify the displayed PowerShell trace and copied script against mock imports, and wait for native layout, filtering and control refreshes.
     2026-12-16 - Verify the PowerShell window brings Live forward for new commands, reopens on Live, and shows the Connect example once.
@@ -153,10 +157,35 @@ $root = Join-Path ([IO.Path]::GetTempPath()) "DeployRCompanionWinUITests-$([guid
 $data = Join-Path $root 'DeployRCompanion'
 $originalProgramData = $env:ProgramData
 $originalFixture = $env:COMPANION_NATIVE_UI_ROOT
+$originalSettingsKey = $env:DEPLOYRCOMPANION_TEST_SETTINGS_KEY
 $process = $null
 $env:ProgramData = $root
 $env:COMPANION_NATIVE_UI_ROOT = $root
+# The app normally keeps settings in HKLM; this per-run HKCU key keeps the tests away from the real settings.
+$settingsKey = "Software\2Pint Community\DeployRCompanionTests\$([guid]::NewGuid().ToString('N'))"
+$env:DEPLOYRCOMPANION_TEST_SETTINGS_KEY = $settingsKey
 $definitionId = 'f773b057-22c4-4a8e-bbcc-a98919189b9e'
+
+function Get-SettingsText {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($settingsKey)
+    if ($null -eq $key) { throw "The app has not saved settings to HKCU\$settingsKey." }
+    try { [string]$key.GetValue('Settings', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
+    finally { $key.Dispose() }
+}
+
+function Set-SettingsText([string]$Text) {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($settingsKey, $true)
+    try { $key.SetValue('Settings', $Text, [Microsoft.Win32.RegistryValueKind]::String) }
+    finally { $key.Dispose() }
+}
+
+function Remove-EmptySettingsKey([string]$Path) {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($Path)
+    if ($null -eq $key) { return }
+    $empty = $key.SubKeyCount -eq 0 -and $key.ValueCount -eq 0
+    $key.Dispose()
+    if ($empty) { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($Path, $false) }
+}
 
 function Get-GuideWindow {
     # Never inspect or close a PowerShell window belonging to another running copy.
@@ -357,7 +386,8 @@ function Toggle-Checkbox {
         $control = Find-Control $Window 'Id' $Id
     }
     if ($null -eq $control -and $Id -like 'Office*') {
-        $parent = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent((Find-Control $Window 'Id' 'OfficeLanguage'))
+        $anchor = Find-Control $Window 'Id' 'OfficeLanguage'
+        $parent = if ($null -ne $anchor) { [Windows.Automation.TreeWalker]::RawViewWalker.GetParent($anchor) }
         while ($null -ne $parent) {
             $scroll = $null
             if ($parent.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern, [ref]$scroll) -and $scroll.Current.VerticallyScrollable) {
@@ -631,13 +661,13 @@ function Test-ServerProfiles {
     Set-Field $Window 'ServerProfileNameBox' 'Original server'
     Set-Field $Window 'SourceRepoBox' (Join-Path $root 'original-server-repo')
     Invoke-Control $Window 'Id' 'SaveButton'
-    $savedBeforeAdd = Get-Content -LiteralPath $settingsFile -Raw
+    $savedBeforeAdd = Get-SettingsText
     Invoke-Control $Window 'Id' 'AddServerButton'
     Wait-Text $Window 'ServerBox' 'https://'
     Wait-Text $Window 'DashboardBox' 'https://'
     Wait-Text $Window 'SourceRepoBox' ''
     Wait-Text $Window 'ConnectionText' 'Not connected*'
-    if ((Get-Content -LiteralPath $settingsFile -Raw) -ne $savedBeforeAdd) {
+    if ((Get-SettingsText) -ne $savedBeforeAdd) {
         throw 'Adding a server profile implicitly saved settings.'
     }
     Set-Field $Window 'ServerProfileNameBox' 'Second server'
@@ -651,7 +681,7 @@ function Test-ServerProfiles {
     Wait-Text $Window 'DashboardBox' 'https://second.example.test:9000'
     Invoke-Control $Window 'Id' 'DefaultServerButton'
     Wait-Text $Window 'DefaultServerText' 'Startup default: Second server'
-    if ((Get-Content -LiteralPath $settingsFile -Raw) -ne $savedBeforeAdd) {
+    if ((Get-SettingsText) -ne $savedBeforeAdd) {
         throw 'Making a server the default implicitly saved settings.'
     }
     Invoke-Control $Window 'Id' 'SaveButton'
@@ -678,7 +708,7 @@ function Test-ServerProfiles {
 
 function Test-Persistence {
     param($Window)
-    $savedBeforeConnect = Get-Content -LiteralPath $settingsFile -Raw
+    $savedBeforeConnect = Get-SettingsText
     Select-Navigation $Window 'Name' 'Settings'
     Set-Field $Window 'ServerProfileNameBox' 'Unsaved name'
     Set-Field $Window 'SourceRepoBox' (Join-Path $root 'unsaved-source-repo')
@@ -686,7 +716,7 @@ function Test-Persistence {
     Toggle-Checkbox $Window 'SavePasscodeBox'
     Invoke-Control $Window 'Id' 'ConnectButton'
     Wait-Text $Window 'ConnectionText' 'Connected to https://example.test:7281*'
-    if ((Get-Content -LiteralPath $settingsFile -Raw) -ne $savedBeforeConnect) {
+    if ((Get-SettingsText) -ne $savedBeforeConnect) {
         throw 'Connect persisted unsaved Settings edits.'
     }
     Invoke-Control $Window 'Name' 'Disconnect'
@@ -697,7 +727,7 @@ function Test-Persistence {
         Select-ComboValue $Window 'OfficeProfile' $profile
         Set-Field $Window 'OfficeCompany' "Retained $profile"
     }
-    $savedAfterOffice = Get-Content -LiteralPath $settingsFile -Raw
+    $savedAfterOffice = Get-SettingsText
     $officeSettings = $savedAfterOffice | ConvertFrom-Json
     if ($officeSettings.theme -ne 'Dark' -or -not $officeSettings.savePasscode -or
         $officeSettings.downloadPath -ne (Join-Path $root 'downloads')) {
@@ -719,7 +749,7 @@ function Test-Persistence {
     $row.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
     Wait-Text $Window 'SelectionText' '1 step(s) selected'
     Close-Window $Window
-    if ((Get-Content -LiteralPath $settingsFile -Raw) -ne $savedAfterOffice) {
+    if ((Get-SettingsText) -ne $savedAfterOffice) {
         throw 'Application/step selection or closing the app saved settings.'
     }
 
@@ -1009,10 +1039,18 @@ function Invoke-DeployRRestMethod {
                protectedPasscode = ('fixture-alternate-passcode' | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString) }
         )
     }
+    # Earlier versions saved settings.json in the data folder; the app imports it into the registry on first start.
     $fixtureSettings | ConvertTo-Json -Depth 10 | Set-Content $settingsFile
 
     $window = Start-Window
     Wait-Text $window 'VersionText' '*Client:*Module: 9.8.7*'
+    if ((Get-SettingsText) -cne (Get-Content -LiteralPath $settingsFile -Raw)) { throw 'The legacy settings.json was not imported unchanged into the registry.' }
+    $dataSecurity = Get-Acl -LiteralPath $data
+    $usersCanWrite = $dataSecurity.Access | Where-Object {
+        $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-545' -and
+        ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]'WriteData, AppendData, Delete, ChangePermissions, TakeOwnership')
+    }
+    if (-not $dataSecurity.AreAccessRulesProtected -or $usersCanWrite) { throw 'The app did not lock its data folder against writes by Users.' }
     if (-not $BackupOnly) { Write-Host "MOCK: $($fixtureSettings.server) | DeployR.Utility 9.8.7 | isolated settings and data" }
     if ($ContentDeleteOnly) {
         Invoke-Control $window 'Id' 'ConnectButton'
@@ -1278,7 +1316,7 @@ function Invoke-DeployRRestMethod {
         $newBackupPath = Join-Path $root 'custom-backups'
         Set-Field $window 'BackupPathBox' $newBackupPath
         Invoke-Control $window 'Id' 'SaveButton'
-        $saved = Get-Content -LiteralPath $settingsFile -Raw | ConvertFrom-Json
+        $saved = Get-SettingsText | ConvertFrom-Json
         if ($saved.backupPath -ne $newBackupPath) { throw 'The backup folder setting was not saved.' }
         Close-Window $window
         Write-Host 'PASS: local database detection, iPXE selection and saved backup folder; no backup was started'
@@ -1491,6 +1529,10 @@ public static class CompanionWindowIcon {
         } finally {
             foreach ($icon in $icons) { $icon.Dispose() }
         }
+        # The title bar shows the build's informational version without the +commit suffix (a plain dotnet build is 1.0.0.0).
+        $versionInfo = (Get-Item -LiteralPath $ExePath).VersionInfo
+        $expectedVersion = if ($versionInfo.FileVersion -eq '1.0.0.0') { 'Development build' } else { 'v' + ($versionInfo.ProductVersion -split '\+')[0] }
+        Wait-Text $window 'TitleBarVersion' $expectedVersion
         Wait-Text $window 'PageTitle' 'Home'
         Wait-Text $window 'HomeServerName' 'example.test'
         Wait-Text $window 'HomeServerUrl' 'https://example.test:7281'
@@ -1582,7 +1624,7 @@ public static class CompanionWindowIcon {
             Invoke-Control $window 'Id' 'StifleRLoad'
             Wait-Text $window 'StifleRSettingsJson' '*stifler.example.test*'
             Wait-Text $window 'StifleRSettingsValidation' 'Valid settings | 2 setting(s).*'
-            $beforeStifleRSave = Get-Content -LiteralPath $settingsFile -Raw
+            $beforeStifleRSave = Get-SettingsText
             Invoke-Control $window 'Id' 'StifleRSaveConfig'
             Wait-Text $window 'StifleRConfigStatus' 'Saved in ProgramData for this server.'
             $savedConfigs = @(Get-ChildItem -LiteralPath (Join-Path $data 'StifleR\ClientSettings') -Filter '*.2psImport')
@@ -1591,7 +1633,7 @@ public static class CompanionWindowIcon {
             }
             $savedStifleRPath = $savedConfigs[0].FullName
             Wait-Text $window 'StifleRSettingsPath' $savedStifleRPath
-            if ((Get-Content -LiteralPath $settingsFile -Raw) -ne $beforeStifleRSave) {
+            if ((Get-SettingsText) -ne $beforeStifleRSave) {
                 throw 'Save config persisted unrelated Settings drafts.'
             }
             Set-Field $window 'StifleRSettingsJson' '{"SettingsOptions":{"LogEventLevel":"Verbose"}}'
@@ -1633,12 +1675,12 @@ public static class CompanionWindowIcon {
         if ([IO.File]::ReadAllText($savedStifleRPath) -ne $settingsJson) { throw 'Switching servers modified the original saved StifleR config.' }
         Select-Navigation $window 'Name' 'Settings'
         Wait-Text $window 'PageTitle' 'Settings'
-        $beforeSourceRepoDraft = Get-Content -LiteralPath $settingsFile -Raw
+        $beforeSourceRepoDraft = Get-SettingsText
         Set-Field $window 'SourceRepoBox' 'D:\SourceRepo'
         Select-Navigation $window 'Id' 'HomeNav'
         Wait-Text $window 'HomeStorage' '*Server SourceRepo: D:\SourceRepo*Remote downloads use this computer*'
         Wait-Text $window 'HomeStorage' "*App settings, logs, and download fallback: $data*"
-        if ((Get-Content -LiteralPath $settingsFile -Raw) -ne $beforeSourceRepoDraft) {
+        if ((Get-SettingsText) -ne $beforeSourceRepoDraft) {
             throw 'Showing the SourceRepo draft on Home silently saved Settings.'
         }
         Invoke-Control $window 'Id' 'HomeOffice'
@@ -2029,7 +2071,7 @@ public static class CompanionWindowIcon {
     Invoke-DialogAction $window 'Create/update applications?' 'Download and upload'
     Wait-Text $window 'ApplicationState_firefox' 'Failed -*'
     Remove-Item -LiteralPath $blockedApplicationFolder -Force
-    if ((Get-Content $settingsFile -Raw | ConvertFrom-Json).applications) {
+    if ((Get-SettingsText | ConvertFrom-Json).applications) {
         throw 'Application selections or options were persisted.'
     }
     if (Test-Path (Join-Path $root 'writes.log')) { throw 'Cancelled application confirmation wrote to the server.' }
@@ -2055,7 +2097,7 @@ public static class CompanionWindowIcon {
     Set-Field $window 'OfficeVersionTags' 'Office version'
     Set-Field $window 'OfficeXmlPath' 'C:\Office\config.xml'
     for ($i = 0; $i -lt 100; $i++) {
-        $saved = Get-Content -LiteralPath $settingsFile -Raw | ConvertFrom-Json
+        $saved = Get-SettingsText | ConvertFrom-Json
         if ($saved.office.xmlPath -eq 'C:\Office\config.xml' -and $saved.office.createNewVersion) { break }
         Start-Sleep -Milliseconds 100
     }
@@ -2079,7 +2121,13 @@ public static class CompanionWindowIcon {
     Wait-Text $window 'ServerCount' '1 of 1 server item(s)'
     $serverList = Find-Control $window 'Id' 'ServerList'
     $itemCondition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)
-    $serverRow = $serverList.FindFirst([Windows.Automation.TreeScope]::Descendants, $itemCondition)
+    # The step page also shows "1 of 1", so the count can match before the content list is populated.
+    $serverRow = $null
+    for ($i = 0; $i -lt 100 -and $null -eq $serverRow; $i++) {
+        $serverRow = $serverList.FindFirst([Windows.Automation.TreeScope]::Descendants, $itemCondition)
+        if ($null -eq $serverRow) { Start-Sleep -Milliseconds 100 }
+    }
+    if ($null -eq $serverRow) { throw 'The server content list did not show its content item.' }
     $serverRow.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
     Wait-Text $window 'ServerDetailText' '*Content item tags: WinPE, Drivers*'
     Wait-Text $window 'ContentVersion_1' 'Active | Tags: production'
@@ -2109,12 +2157,16 @@ public static class CompanionWindowIcon {
     Select-Navigation $window 'Id' 'ContentEditNav'
     Wait-Text $window 'ContentEditCount' '0 selected | 3 visible item/version row(s)'
     $editList = Find-Control $window 'Id' 'ContentEditList'
-    $editRows = $editList.FindAll([Windows.Automation.TreeScope]::Descendants, $itemCondition)
-    foreach ($row in $editRows) {
-        if ($null -ne (Find-Control $row 'Name' 'WinPE Driver Pack - item tags') -or
-            $null -ne (Find-Control $row 'Name' 'WinPE Driver Pack - v2')) {
-            $row.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).AddToSelection()
-        }
+    # Rows can be listed before their titles reach UI Automation; wait for both target rows before selecting them.
+    $targetRows = @()
+    for ($i = 0; $i -lt 50 -and $targetRows.Count -lt 2; $i++) {
+        $targetRows = @($editList.FindAll([Windows.Automation.TreeScope]::Descendants, $itemCondition) |
+            Where-Object { $_.Current.Name -in @('WinPE Driver Pack - item tags', 'WinPE Driver Pack - v2') })
+        if ($targetRows.Count -lt 2) { Start-Sleep -Milliseconds 100 }
+    }
+    if ($targetRows.Count -ne 2) { throw 'The bulk-edit rows for the item and version 2 did not appear.' }
+    foreach ($row in $targetRows) {
+        $row.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).AddToSelection()
     }
     Wait-Text $window 'ContentEditCount' '2 selected*'
     Select-ComboValue $window 'ContentEditStatus' 'Active'
@@ -2183,7 +2235,7 @@ public static class CompanionWindowIcon {
     Invoke-Control $window 'Id' 'SaveButton'
     for ($i = 0; $i -lt 40; $i++) {
         Start-Sleep -Milliseconds 100
-        $saved = Get-Content $settingsFile -Raw | ConvertFrom-Json
+        $saved = Get-SettingsText | ConvertFrom-Json
         if ($saved.theme -eq 'Light' -and $saved.alwaysOverwrite -eq $true -and $saved.savePasscode -eq $false) { break }
     }
     if ($saved.protectedPasscode -or $saved.theme -ne 'Light' -or $saved.alwaysOverwrite -ne $true -or
@@ -2237,7 +2289,14 @@ public static class CompanionWindowIcon {
     Wait-Text $window 'OfficeName' 'Microsoft Office 365 Finance'
     $languageControl = Find-Control $window 'Id' 'OfficeLanguage'
     $scroll = $null
-    $parent = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent((Find-Control $window 'Id' 'OfficeProfile'))
+    # The profile selector can be briefly unavailable while its dropdown closes.
+    $profileControl = $null
+    for ($i = 0; $i -lt 50 -and $null -eq $profileControl; $i++) {
+        $profileControl = Find-Control $window 'Id' 'OfficeProfile'
+        if ($null -eq $profileControl) { Start-Sleep -Milliseconds 100 }
+    }
+    if ($null -eq $profileControl) { throw 'The Office profile selector was not accessible.' }
+    $parent = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent($profileControl)
     while ($null -eq $languageControl -and $null -ne $parent) {
         $scroll = $null
         if ($parent.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern, [ref]$scroll) -and $scroll.Current.VerticallyScrollable) {
@@ -2322,7 +2381,7 @@ public static class CompanionWindowIcon {
     if (-not $process.WaitForExit(10000) -or $process.ExitCode -ne 0) { throw 'The native app could not close during sign-in.' }
     $process.Dispose()
     $process = $null
-    $savedSettings = Get-Content -LiteralPath $settingsFile -Raw | ConvertFrom-Json
+    $savedSettings = Get-SettingsText | ConvertFrom-Json
     $savedSettings.server = 'https://example.test:7281'
     $savedSettings.modulePath = $module
     $savedSettings.savePasscode = $true
@@ -2333,7 +2392,7 @@ public static class CompanionWindowIcon {
     $startupProfile.savePasscode = $true
     $startupProfile.protectedPasscode = $savedSettings.protectedPasscode
     $startupProfile.autoConnect = $true
-    $savedSettings | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $settingsFile
+    Set-SettingsText ($savedSettings | ConvertTo-Json -Depth 20)
     $window = Start-Window
     Wait-Text $window 'ConnectionText' 'Connected to https://example.test:7281*'
     Test-ConnectionUrlCopy $window
@@ -2383,5 +2442,9 @@ finally {
     }
     $env:ProgramData = $originalProgramData
     $env:COMPANION_NATIVE_UI_ROOT = $originalFixture
+    $env:DEPLOYRCOMPANION_TEST_SETTINGS_KEY = $originalSettingsKey
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($settingsKey, $false)
+    Remove-EmptySettingsKey 'Software\2Pint Community\DeployRCompanionTests'
+    Remove-EmptySettingsKey 'Software\2Pint Community'
     Remove-Item -LiteralPath $root -Recurse -Force
 }

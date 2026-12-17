@@ -91,6 +91,9 @@ public sealed partial class MainWindow
                 if (failures > 0) homeAutomationAttention = $"{failures} failed or interrupted automation run(s) in the last 7 days. Open Scheduled Tasks and logs.";
                 if (snapshot.jobs.Any(job => !tasks.Any(task => task.Id == job.Id)))
                     homeAutomationAttention = string.Join(Environment.NewLine, new[] { homeAutomationAttention, "One or more saved jobs have no scheduled task. Re-save those jobs in Scheduled Tasks." }.Where(message => message is not null));
+                var oldRunners = snapshot.runnerWarnings.Count(pair => pair.Value is not null);
+                if (oldRunners > 0)
+                    homeAutomationAttention = string.Join(Environment.NewLine, new[] { homeAutomationAttention, $"{OldRunnerSummary(oldRunners)} in Scheduled Tasks." }.Where(message => message is not null));
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or

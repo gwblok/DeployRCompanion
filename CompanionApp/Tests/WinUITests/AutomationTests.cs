@@ -131,8 +131,8 @@ internal static class AutomationTests
         state.FailVlc = false;
         Check(await engine.RunAsync(job, false, "S-1-5-18", Backend, CancellationToken.None) == 0 &&
             state.Uploads == 1 && state.Downloads == 1, "Rerunning created a duplicate upload/download.");
-        using (var lease = new FileStream(Path.Combine(store.Root, "execution.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-            Check(await engine.RunAsync(job, false, "S-1-5-18", Backend, CancellationToken.None) == 3 &&
+        using (var lease = AutomationEnvironment.OpenLockFile(Path.Combine(store.Root, "execution.lock")))
+            Check(await new AutomationEngine(store) { LockWait = TimeSpan.Zero }.RunAsync(job, false, "S-1-5-18", Backend, CancellationToken.None) == 3 &&
                 store.LoadRuns(job.Id).First().Outcome == "Busy", "Overlapping jobs were allowed.");
         state.UnknownBuild = true;
         var downloads = state.Downloads;
@@ -191,6 +191,27 @@ internal static class AutomationTests
         store.Prune(job, DateTimeOffset.UtcNow);
         Check(!Directory.Exists(store.RunDirectory(old)) && Directory.Exists(store.RunDirectory(incomplete)) && store.IsVerified(job),
             "Retention removed an unfinished run or current SYSTEM verification, or kept expired completed payloads.");
+        // The first scheduling build hashed jobs without SourceRepo or version settings; its SYSTEM checks still count.
+        var firstBuildJob = new AutomationJob { Name = job.Name, Server = job.Server, RunnerPath = job.RunnerPath, Applications = job.Applications };
+        var firstBuildHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            System.Text.Json.JsonSerializer.Serialize(new
+            {
+                firstBuildJob.Id, firstBuildJob.Revision, firstBuildJob.Name, firstBuildJob.Server, firstBuildJob.RunnerPath,
+                firstBuildJob.Frequency, firstBuildJob.DayOfWeek, firstBuildJob.Hour, firstBuildJob.Minute,
+                firstBuildJob.RetentionDays, firstBuildJob.Applications
+            }, CompanionJson.Options))));
+        Check(firstBuildHash != firstBuildJob.Fingerprint, "The first-build fixture hash matches the current fingerprint.");
+        store.SaveRun(new AutomationRun { JobId = firstBuildJob.Id, Kind = "Verification", ConfigurationHash = firstBuildHash,
+            Identity = "S-1-5-18", Outcome = "Succeeded", Started = DateTimeOffset.UtcNow.AddDays(-40),
+            Finished = DateTimeOffset.UtcNow.AddDays(-40) });
+        store.Prune(firstBuildJob, DateTimeOffset.UtcNow);
+        Check(store.IsVerified(firstBuildJob), "Retention removed, or a migrated job ignored, a first-build SYSTEM verification.");
+        firstBuildJob.SourceRepo = "https://example.test/repository";
+        Check(!store.IsVerified(firstBuildJob), "Adding a source repository reused a first-build SYSTEM verification.");
+        firstBuildJob.SourceRepo = "";
+        firstBuildJob.VersionMode = "Overwrite";
+        Check(!store.IsVerified(firstBuildJob), "Changing to overwrite reused a first-build SYSTEM verification.");
+        Console.WriteLine("PASS: first-build SYSTEM verifications stay valid until the job changes");
         var rejected = false;
         try { store.LoadJob(@"..\outside"); }
         catch (InvalidDataException) { rejected = true; }
@@ -200,10 +221,9 @@ internal static class AutomationTests
         var mismatchedPath = Path.Combine(store.RunDirectory(mismatched), "report.json");
         File.WriteAllText(mismatchedPath, System.Text.Json.JsonSerializer.Serialize(new AutomationRun
             { Id = mismatched.Id, JobId = Guid.NewGuid().ToString("N") }, CompanionJson.Options));
-        rejected = false;
-        try { store.LoadRuns(job.Id); }
-        catch (InvalidDataException) { rejected = true; }
-        Check(rejected, "A report could redirect retention to another job's run folder.");
+        var warnings = new List<string>();
+        Check(!store.LoadRuns(job.Id, warnings).Any(run => run.Id == mismatched.Id) && warnings.Count == 1,
+            "A report could redirect retention to another job's run folder.");
         store.SaveRun(mismatched);
         job.Applications[0].ContentId = job.Applications[1].ContentId;
         rejected = false;
@@ -255,6 +275,14 @@ internal static class AutomationTests
         catch (IOException) { rejected = true; }
         Check(rejected && !oldTask.Enabled && oldFolder.DeletedName is null,
             "Failed task registration removed the legacy task or left it enabled.");
+        oldTask = new MigrationTask { State = 3, Enabled = true };
+        oldFolder = new MigrationFolder(oldTask) { FailDelete = true };
+        newFolder = new MigrationFolder(oldTask);
+        rejected = false;
+        try { AutomationTaskScheduler.ReplaceTask(newFolder, oldFolder, job.Id, job.Name, new object()); }
+        catch (IOException) { rejected = true; }
+        Check(rejected && newFolder.DeletedName == job.Name && !oldTask.Enabled,
+            "A failed removal of the original task left two tasks running the same job.");
         Check(AutomationTaskScheduler.GetTaskId("Verify-app updates", $"--run {job.Id}") == job.Id &&
             AutomationTaskScheduler.GetTaskId($"Verify-{job.Id}", $"--verify {job.Id}") == $"Verify-{job.Id}" &&
             AutomationTaskScheduler.GetTaskId("Unmanaged task", "--run invalid") == "Unmanaged task",
@@ -284,6 +312,7 @@ internal static class AutomationTests
         catch (InvalidDataException) { rejected = true; }
         Check(rejected && names.LoadJobs().Single().Id == job.Id && names.LoadJob(job.Id).Name == job.Name,
             "Task-name collisions were allowed or renaming lost the saved job identity.");
+        await RunResilienceTestsAsync(root, job.Server, job.RunnerPath);
         _ = new AutomationTaskScheduler().List();
         var pidPath = Path.Combine(root, "contained-child.pid");
         var info = new ProcessStartInfo(AutomationEnvironment.PowerShellPath) { UseShellExecute = false, CreateNoWindow = true };
@@ -316,6 +345,133 @@ internal static class AutomationTests
         Console.WriteLine("PASS: unattended worker and descendants terminate when the runner's process-job handle closes");
     }
 
+    private static async Task RunResilienceTestsAsync(string root, string server, string runnerPath)
+    {
+        static void Check(bool success, string message) { if (!success) throw new InvalidOperationException(message); }
+        static bool GrantsUsers(string path) => new FileInfo(path).GetAccessControl()
+            .GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+            .Any(rule => rule.IdentityReference.Value == "S-1-5-32-545");
+        var store = new AutomationStore(Path.Combine(root, "resilience"));
+        var job = new AutomationJob
+        {
+            Name = "Resilience", Server = server, RunnerPath = runnerPath,
+            Applications = [new AutomationApplication { AppId = "vlc", ContentId = Guid.NewGuid().ToString() }]
+        };
+        store.SaveJob(job);
+        var now = DateTimeOffset.UtcNow;
+
+        File.WriteAllText(Path.Combine(store.JobsDirectory, Guid.NewGuid().ToString("N") + ".json"), "");
+        File.WriteAllText(Path.Combine(store.JobsDirectory, Guid.NewGuid().ToString("N") + ".json"), "{\"id\":");
+        var good = new AutomationRun { JobId = job.Id, Started = now, Finished = now, Outcome = "Succeeded" };
+        store.SaveRun(good);
+        var empty = new AutomationRun { JobId = job.Id };
+        Directory.CreateDirectory(store.RunDirectory(empty));
+        File.WriteAllText(Path.Combine(store.RunDirectory(empty), "report.json"), "");
+        Directory.CreateDirectory(Path.Combine(store.RunsDirectory, "New folder"));
+        Directory.CreateDirectory(Path.Combine(store.RunsDirectory, job.Id, "New folder"));
+        var warnings = new List<string>();
+        Check(store.LoadJobs(warnings).Single().Id == job.Id && warnings.Count == 2,
+            "A corrupt job file hid the other jobs or was not reported.");
+        warnings.Clear();
+        Check(store.LoadRuns(null, warnings).Single().Id == good.Id && warnings.Count == 3,
+            "An empty report or stray folder broke run history or was not reported.");
+
+        var reportPath = Path.Combine(store.RunDirectory(good), "report.json");
+        var reader = new FileStream(reportPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var release = Task.Run(async () => { await Task.Delay(300); reader.Dispose(); });
+        good.Error = "Replaced while read";
+        store.SaveRun(good);
+        await release;
+        Check(store.LoadRuns(job.Id).Single().Error == "Replaced while read", "Saving a report failed while a reader held it open.");
+
+        var stale = new AutomationRun { JobId = job.Id, Started = now.AddDays(-40) };
+        var waiting = new AutomationRun { JobId = job.Id, Started = now.AddMinutes(-5) };
+        store.SaveRun(stale);
+        store.SaveRun(waiting);
+        Check(store.MarkInterrupted(job, Guid.NewGuid().ToString("N"), now, AutomationEngine.ExecutionLimit) == 1,
+            "Interrupted-run marking selected the wrong runs.");
+        var runs = store.LoadRuns(job.Id);
+        Check(runs.Single(run => run.Id == stale.Id) is { Outcome: "Interrupted", Finished: not null } &&
+            runs.Single(run => run.Id == waiting.Id) is { Outcome: "Running", Finished: null },
+            "A killed run stayed Running or a recent run was marked interrupted.");
+        var activity = Path.Combine(store.RunDirectory(stale), "activity.log");
+        File.WriteAllText(activity, "Fixture log");
+        using (new FileStream(activity, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var failed = false;
+            try { store.Prune(job, now); }
+            catch (IOException) { failed = true; }
+            Check(failed && store.LoadRuns(job.Id).Any(run => run.Id == stale.Id),
+                "A partly pruned run vanished from history and could never be pruned again.");
+        }
+        store.Prune(job, now);
+        Check(!Directory.Exists(store.RunDirectory(stale)) && Directory.Exists(store.RunDirectory(waiting)),
+            "A previously locked run was not pruned on the next attempt.");
+
+        var state = new FakeState();
+        IAutomationBackend Backend(string directory, Action<string> log) => new FakeBackend(state, job.VersionStatus);
+        Check(await new AutomationEngine(store).RunAsync(job, true, "S-1-5-18", Backend, CancellationToken.None) == 0,
+            "The resilience job did not verify.");
+        var lockPath = Path.Combine(store.Root, "execution.lock");
+        var lease = AutomationEnvironment.OpenLockFile(lockPath);
+        var waiter = new AutomationEngine(store) { LockWait = TimeSpan.FromSeconds(30), LockPollInterval = TimeSpan.FromMilliseconds(50) };
+        var queued = waiter.RunAsync(job, false, "S-1-5-18", Backend, CancellationToken.None);
+        await Task.Delay(300);
+        var waited = !queued.IsCompleted;
+        lease.Dispose();
+        Check(waited && await queued == 0, "A scheduled run did not wait for the job holding the execution lock.");
+        using (AutomationEnvironment.OpenLockFile(lockPath))
+            Check(await new AutomationEngine(store) { LockWait = TimeSpan.FromMilliseconds(200), LockPollInterval = TimeSpan.FromMilliseconds(50) }
+                .RunAsync(job, false, "S-1-5-18", Backend, CancellationToken.None) == 3 && store.LoadRuns(job.Id).First().Outcome == "Busy",
+                "A run that waited past its limit was not reported as Busy.");
+        using (AutomationEnvironment.OpenLockFile(lockPath))
+        {
+            var started = Stopwatch.StartNew();
+            Check(await waiter.RunAsync(job, true, "S-1-5-18", Backend, CancellationToken.None) == 3 && started.Elapsed < TimeSpan.FromSeconds(5),
+                "SYSTEM verification waited for the execution lock.");
+        }
+
+        Check(!GrantsUsers(lockPath), "The execution lock grants Users access.");
+        File.Delete(lockPath);
+        File.WriteAllText(lockPath, "");
+        var inherited = new FileInfo(lockPath).GetAccessControl();
+        inherited.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
+            FileSystemRights.ReadAndExecute, AccessControlType.Allow));
+        new FileInfo(lockPath).SetAccessControl(inherited);
+        AutomationEnvironment.SecureLockFile(lockPath);
+        Check(!GrantsUsers(lockPath) && new FileInfo(lockPath).GetAccessControl().AreAccessRulesProtected,
+            "A pre-existing lock file kept Users access.");
+        Console.WriteLine("PASS: unreadable jobs/reports are skipped with warnings, report replacement retries, killed runs are marked and pruned, locks wait and exclude Users");
+
+        var legacy = Path.Combine(root, "legacy");
+        Directory.CreateDirectory(legacy);
+        Check(!AutomationEnvironment.IsLegacyData(legacy), "An empty legacy folder blocked automation.");
+        if (AutomationEnvironment.IsAdministrator)
+        {
+            Directory.CreateDirectory(Path.Combine(legacy, "Jobs"));
+            Check(AutomationEnvironment.IsLegacyData(legacy), "Administrator-owned legacy jobs were ignored.");
+            var security = new DirectoryInfo(legacy).GetAccessControl();
+            security.SetOwner(WindowsIdentity.GetCurrent().User!);
+            new DirectoryInfo(legacy).SetAccessControl(security);
+            Check(!AutomationEnvironment.IsLegacyData(legacy), "A user-created legacy folder blocked automation.");
+            Console.WriteLine("PASS: only administrator-owned legacy data with jobs blocks automation");
+        }
+        else Console.WriteLine("SKIP: legacy-owner checks require an elevated test process.");
+
+        var previous = "";
+        var activityLog = "";
+        var logged = 0;
+        for (var line = 1; line <= 6; line++)
+        {
+            activityLog += $"Activity {line}\n";
+            var text = activityLog + "\nWorker output";
+            logged += AutomationBackend.NewProgressLines(previous, text).Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).Length;
+            previous = text;
+        }
+        Check(logged == 7, $"Worker progress was logged {logged} times instead of once per line.");
+        Console.WriteLine("PASS: worker progress logs each new line once");
+    }
+
     public sealed class MigrationTask
     {
         public int State { get; set; }
@@ -327,6 +483,7 @@ internal static class AutomationTests
         public string? RegisteredName { get; private set; }
         public string? DeletedName { get; private set; }
         public bool FailRegistration { get; init; }
+        public bool FailDelete { get; init; }
         public MigrationTask GetTask(string name) => task;
         public void RegisterTaskDefinition(string name, object definition, int flags, string user,
             object? password, int logonType, string security)
@@ -336,7 +493,11 @@ internal static class AutomationTests
             if (FailRegistration) throw new IOException("Fixture registration failure.");
             RegisteredName = name;
         }
-        public void DeleteTask(string name, int flags) => DeletedName = name;
+        public void DeleteTask(string name, int flags)
+        {
+            if (FailDelete) throw new IOException("Fixture deletion failure.");
+            DeletedName = name;
+        }
     }
 
     private sealed class FakeState

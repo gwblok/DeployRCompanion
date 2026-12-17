@@ -4,6 +4,63 @@ Brief project updates; each category's changelog has more detail.
 
 ## 2026-12-17
 
+- **The native app shows its version and tells you when a newer release is on GitHub.**
+  - The title bar always shows the running version (for example `v1.0.2612.1710`); its tooltip shows
+    the build time and commit.
+  - On every launch, Companion checks the latest
+    [GitHub release](https://github.com/gwblok/DeployRCompanion/releases). When it is newer, Home shows a
+    notice with links to the ZIP and release notes. Companion never downloads or installs updates
+    itself. The check appears in the PowerShell window's live console.
+  - Scheduled Tasks and Home warn when a saved task still uses an older or missing automation runner
+    after an update, so it can be saved again and verified.
+  - `Build-WinUI.ps1 -Publish` publishes the release ZIP to GitHub with the GitHub CLI. See
+    [Version and Companion updates](./CompanionApp/Readme.md#version-and-companion-updates).
+- **Security: the native app now runs as administrator, and its settings and data are protected.**
+  A deep security review found that standard users could change files in
+  `%ProgramData%\DeployRCompanion`, including the settings, the downloaded DeployR client and
+  installers, which the app then used with administrator rights.
+  - The app always starts elevated (UAC prompt) and refuses to start without elevation.
+  - Settings moved to the registry, `HKLM\SOFTWARE\2Pint Community\DeployRCompanion`, readable and
+    writable only by SYSTEM and Administrators. On first start the existing `settings.json` is imported
+    unchanged and left in place; the archived PowerShell/WPF edition keeps using that file, so the two
+    editions no longer share settings.
+  - `%ProgramData%\DeployRCompanion` is locked so only SYSTEM and Administrators can change it, and
+    users can still read it. An existing folder is checked once first: links, hard links, and items
+    owned by or writable by non-administrators stop the lockdown and are listed with `takeown`/`icacls`
+    repair steps.
+  - The Office `setup.exe` extracted by the Office Deployment Tool must carry a valid Microsoft
+    signature before it runs or is published.
+  - Automation and product-update lock files can only be opened by SYSTEM and Administrators.
+  See [Administrator rights and protected data](./CompanionApp/Readme.md#administrator-rights-and-protected-data).
+- **Bug fixes from the same review:**
+  - Step-definition content folders with several files now download every file.
+  - Precompressed content updates upload only the exported WIM.
+  - The StifleR uploaded-build check no longer fails on unusual version text, and the StifleR page
+    no longer reports a successful publish as failed when the status refresh afterwards fails.
+  - Adding a tag that differs only by case no longer creates a duplicate.
+  - The Applications page no longer leaves cards on "Checking..." when one item cannot be read.
+  - A worker that does not stop no longer hides a backup's result.
+  - StifleR database paths that use environment variables are expanded, built-in SQL service accounts
+    such as LocalSystem are mapped correctly, and a failed full backup removes its partial database copy.
+  - Server transfer flags selected items that share a type and name for review before importing.
+  - Installer cleanup keeps the installed version. A failed upgrade that installed nothing removes its
+    staging folder, and an unreadable ZIP is skipped in favor of the next readable one.
+  - HP WinPE release dates without leading zeros are parsed, and the Panasonic pack version comes
+    from the selected ZIP link instead of unrelated page text.
+  - Scheduled Tasks: unreadable jobs or reports are skipped with warnings; report saves retry briefly;
+    runs left unfinished for more than two hours are marked **Interrupted** by the job's next run and
+    then pruned normally; scheduled runs wait up to 30 minutes for another job; worker output is
+    logged once; a failed task replacement or registration is rolled back; an empty or user-created
+    legacy automation folder no longer blocks jobs; and page refreshes no longer overlap.
+  - Scheduled tasks saved before version handling was added keep their SYSTEM verification and run
+    history until edited, as documented, instead of requiring verification again.
+  - Tags and other text that look like a date and time, such as `2026-12-17T08:30:00Z`, are saved
+    exactly as typed with PowerShell 7.5 or later, instead of being reformatted as a local date.
+  - The Applications page compares an app against uploads for the selected architecture and language,
+    plus older untagged uploads. Switching from x64 to arm64, for example, no longer reports
+    "already at" the x64 build and skips the upload.
+  - The PowerShell window adds only new lines instead of redrawing up to 3,000 lines on each update,
+    and it does not redraw the Live tab while Examples is open.
 - The native **WinPE driver packs** page now shows which HP, Dell, and Panasonic WinPE driver
   packs are already on the connected DeployR server, before you download or prepare anything. Each
   card shows the uploaded pack version, content version, status, last update, and older versions.

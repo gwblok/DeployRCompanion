@@ -26,6 +26,11 @@ public sealed partial class PowerShellConsoleWindow : Window
     private bool ready;
     private bool userChoseTab;
     private bool programmaticTab;
+    // Hub positions of the entries already shown, so each batch only appends what is new.
+    private long shownFirst = -1;
+    private long shownNext;
+    private string shownOperation = "";
+    private bool showingPlaceholder;
 
     public PowerShellConsoleWindow(ElementTheme theme, string examples, string examplesStatus)
     {
@@ -43,7 +48,7 @@ public sealed partial class PowerShellConsoleWindow : Window
         ConsoleScroll.SizeChanged += (_, _) => FollowLatest();
         FollowBox.Checked += (_, _) => FollowLatest();
         // The constructor picks the first tab; XAML marks none so loading cannot override this choice.
-        ShowTab(live: CommandTraceHub.Snapshot().Count > 0);
+        ShowTab(live: CommandTraceHub.Count > 0);
         ready = true;
         CommandTraceHub.Changed += QueueRefresh;
         Closed += (_, _) => CommandTraceHub.Changed -= QueueRefresh;
@@ -112,6 +117,8 @@ public sealed partial class PowerShellConsoleWindow : Window
         ExamplesPanel.Visibility = live ? Visibility.Collapsed : Visibility.Visible;
         // Once the person picks a tab themselves, stop switching to Live automatically.
         userChoseTab = true;
+        // Live skips updates while hidden; catch up with everything that arrived meanwhile.
+        if (live) Render();
     }
 
     private void CopyExamples_Click(object sender, RoutedEventArgs args)
@@ -126,49 +133,72 @@ public sealed partial class PowerShellConsoleWindow : Window
     {
         if (refreshQueued) return;
         refreshQueued = true;
-        // Entries are published from the polling loop; always rebuild on the UI thread, at most once per tick.
+        // Entries are published from the polling loop; always render on the UI thread, at most once per tick.
         if (!DispatcherQueue.TryEnqueue(() =>
             {
                 refreshQueued = false;
                 // New commands bring the Live tab forward until the person chooses a tab themselves.
-                if (!userChoseTab && ExamplesPanel.Visibility == Visibility.Visible && CommandTraceHub.Snapshot().Count > 0) ShowTab(live: true);
-                Render();
+                if (!userChoseTab && ExamplesPanel.Visibility == Visibility.Visible && CommandTraceHub.Count > 0) ShowTab(live: true);
+                if (LivePanel.Visibility == Visibility.Visible) Render();
             }))
             refreshQueued = false;
     }
 
-    private void Render()
+    // Appends entries published since the last render. A full rebuild happens only when entries were trimmed or
+    // cleared, or when the filter changes.
+    private void Render(bool rebuild = false)
     {
-        ConsoleText.Blocks.Clear();
+        var slice = CommandTraceHub.ReadFrom(shownNext);
+        if (rebuild || slice.First != shownFirst)
+        {
+            slice = CommandTraceHub.ReadFrom(0);
+            ConsoleText.Blocks.Clear();
+            shownFirst = slice.First;
+            shownOperation = "";
+            showingPlaceholder = false;
+        }
+        shownNext = slice.Next;
         var commandsOnly = CommandsOnlyBox.IsChecked == true;
-        var lastOperation = "";
-        foreach (var entry in CommandTraceHub.Snapshot())
+        foreach (var entry in slice.Entries)
         {
             if (commandsOnly && entry.Kind != "Command") continue;
-            if (!commandsOnly && entry.Operation != lastOperation && entry.Operation.Length > 0)
+            if (!commandsOnly && entry.Operation != shownOperation && entry.Operation.Length > 0)
             {
-                lastOperation = entry.Operation;
-                ConsoleText.Blocks.Add(Line([($"# ---- {entry.Time:HH:mm:ss}  {entry.Operation} ----", HeaderColor, true)], 10));
+                shownOperation = entry.Operation;
+                AddLine(Line([($"# ---- {entry.Time:HH:mm:ss}  {entry.Operation} ----", HeaderColor, true)], 10));
             }
             switch (entry.Kind)
             {
                 case "Command":
                     if (!commandsOnly && entry.Why.Length > 0)
-                        ConsoleText.Blocks.Add(Line([($"# {entry.Why}", CommentColor, false)], 4));
-                    ConsoleText.Blocks.Add(Line([("PS> ", PromptColor, true), (entry.Text, CommandColor, false)], 0));
+                        AddLine(Line([($"# {entry.Why}", CommentColor, false)], 4));
+                    AddLine(Line([("PS> ", PromptColor, true), (entry.Text, CommandColor, false)], 0));
                     break;
                 case "Note":
-                    ConsoleText.Blocks.Add(Line([($"# {entry.Text}", CommentColor, false)], 0));
+                    AddLine(Line([($"# {entry.Text}", CommentColor, false)], 0));
                     break;
                 default:
                     var color = entry.Text.StartsWith("Completed", StringComparison.Ordinal) ? GoodColor
                         : entry.Text.StartsWith("Cancelled", StringComparison.Ordinal) ? WarnColor : BadColor;
-                    ConsoleText.Blocks.Add(Line([($"# {entry.Text}", color, false)], 0));
+                    AddLine(Line([($"# {entry.Text}", color, false)], 0));
                     break;
             }
         }
         if (ConsoleText.Blocks.Count == 0)
+        {
             ConsoleText.Blocks.Add(Line([("# Waiting for an operation. Run something in Companion and its PowerShell appears here.", CommentColor, false)], 0));
+            showingPlaceholder = true;
+        }
+    }
+
+    private void AddLine(Paragraph paragraph)
+    {
+        if (showingPlaceholder)
+        {
+            ConsoleText.Blocks.Clear();
+            showingPlaceholder = false;
+        }
+        ConsoleText.Blocks.Add(paragraph);
     }
 
     private void FollowLatest()
@@ -229,5 +259,5 @@ public sealed partial class PowerShellConsoleWindow : Window
 
     private void Clear_Click(object sender, RoutedEventArgs args) => CommandTraceHub.Clear();
 
-    private void Filter_Changed(object sender, RoutedEventArgs args) => Render();
+    private void Filter_Changed(object sender, RoutedEventArgs args) => Render(rebuild: true);
 }

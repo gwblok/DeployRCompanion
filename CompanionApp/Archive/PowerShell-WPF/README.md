@@ -60,12 +60,13 @@ your real settings. A passing run prints seven `PASS:` lines and exits with code
 
 ## Limitations
 
-- **Shared settings file.** Both editions use `%ProgramData%\DeployRCompanion\settings.json`.
-  This edition saves when its window closes, even if you changed nothing, and it writes
-  back only the settings it knows about. Settings that only the WinUI app uses, such as
-  server profiles, the default profile, auto-connect, and the backup folder, are
-  removed from the file. Back up `settings.json` before opening this edition against
-  data you also use with the WinUI app, and do not run both editions at the same time.
+- **Separate settings.** This edition uses `%ProgramData%\DeployRCompanion\settings.json`.
+  Since 2026-12-17 the WinUI app keeps its settings in
+  `HKLM\SOFTWARE\2Pint Community\DeployRCompanion` and imports `settings.json` only once,
+  so changes in one edition are not seen by the other. This edition saves when its window
+  closes and writes back only the settings it knows about. After the WinUI app has locked
+  `%ProgramData%\DeployRCompanion` to administrators, run this edition as administrator so
+  it can save its settings.
 - **No new features.** Changes to the shared worker scripts are made for the WinUI
   app. This edition's window does not expose them.
 - **Windows only.** WPF requires Windows.
