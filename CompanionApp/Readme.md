@@ -955,12 +955,14 @@ reference to open and select that content item, including its item and version t
 Each page loads live data when opened;
 use **Refresh server** to reload changes made elsewhere. Disconnecting or changing
 connection settings clears these views and disables their navigation entries.
-Boot-image assignments remain read-only; these pages never regenerate images.
-The x64 boot-image details include a selectable PowerShell 7 command to connect
-to the selected server and manually queue a full regeneration of the selected
-image. It prompts for the passcode; omit `-Passcode` to use interactive sign-in.
-Running the command changes the server, and the image status should be monitored
-until generation completes.
+Boot-image assignments remain read-only. On **x64 boot images**, select an image,
+review its assignments, and choose **Regenerate boot image**. Confirm the server,
+image, and assigned content to queue a full regeneration. Companion checks that
+the image and assignments have not changed since review. Generation runs on the
+server; use **Refresh server** to monitor its status until it completes.
+
+The details also include a selectable PowerShell 7 command for manual regeneration.
+It prompts for the passcode; omit `-Passcode` to use interactive sign-in.
 
 ### PowerShell window: examples and live console
 

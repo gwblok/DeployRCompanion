@@ -17,6 +17,7 @@
     WinPE driver-pack actions require an elevated worker, use official vendor
     sources, and publish to the selected DeployR server without rebuilding boot images.
     The WinPE status check is read-only and does not require administrator rights.
+    Boot-image regeneration requires confirmation and queues a full rebuild on the connected server.
 .PARAMETER Action
     Operation to perform.
 .PARAMETER WorkDirectory
@@ -34,6 +35,7 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-17 - Queue confirmed boot-image regeneration after checking the selected image and its assignments.
     2026-12-17 - Compare interactive application checks and uploads against builds of the selected architecture/language, still counting untagged versions.
     2026-12-17 - Keep ISO-8601-looking request and session values such as tags and passcodes as text on PowerShell 7.5 and later.
     2026-12-17 - List every entry of multi-file GitHub content folders, upload only the exported WIM for precompressed updates, guard the StifleR uploaded-build parse, and add tags case-insensitively to match removal.
@@ -85,7 +87,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Session')]
+    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Session')]
     [string]$Action,
 
     [Parameter(Mandatory)]
@@ -316,6 +318,16 @@ function New-ImportPlanItem {
     }
 }
 
+function Get-CompanionBootReferenceFields {
+    [ordered]@{
+        certificateContentItem = 'Certificate'
+        driversContentItem = 'Drivers'
+        stifleRClientContentItem = 'StifleR client'
+        winREContentItem = 'Windows recovery environment'
+        extraFilesContentItem = 'Extra files'
+    }
+}
+
 function Get-CompanionInventory {
     param(
         [ValidateSet('steps', 'content', 'boot')][string]$Section,
@@ -370,13 +382,7 @@ function Get-CompanionInventory {
                 Where-Object { $_.platform -eq 'Windows' -and $_.architecture -eq 'x64' } | Sort-Object name)
             Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem' }) -Assign '$contentItems' -Why 'Lists the content items so each boot-image reference can be shown by name.' -Once 'list-ContentItem'
             $contentItems = @(Get-DeployRMetadata -Type ContentItem -ErrorAction Stop | Where-Object { $_ })
-            $referenceFields = [ordered]@{
-                certificateContentItem = 'Certificate'
-                driversContentItem = 'Drivers'
-                stifleRClientContentItem = 'StifleR client'
-                winREContentItem = 'Windows recovery environment'
-                extraFilesContentItem = 'Extra files'
-            }
+            $referenceFields = Get-CompanionBootReferenceFields
             foreach ($image in $images) {
                 $references = @(
                     foreach ($field in $referenceFields.Keys) {
@@ -777,7 +783,7 @@ if ($Action -eq 'Session') {
         $errorMessage = $null
         $errorKind = $null
         try {
-            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate')) { throw 'Invalid session operation.' }
+            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate')) { throw 'Invalid session operation.' }
             if ($command.resetConnection) { $connection.Clear() }
             $dashboardCredential = $null
             if ($command.dashboardCredentials) {
@@ -1043,6 +1049,45 @@ try {
             Get-CompanionInventory -Section ([string]$request.section) -ContentId ([string]$request.contentId) |
                 ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $resultPath -Encoding utf8
             Write-Activity 'Server inventory refreshed.'
+        }
+        'RegenerateBootImage' {
+            if ($request.confirmed -isnot [bool] -or -not $request.confirmed) { throw 'Confirm boot-image regeneration before continuing.' }
+            $id = [guid]::Empty
+            if (-not [guid]::TryParse([string]$request.imageId, [ref]$id) -or $id -eq [guid]::Empty -or
+                [string]::IsNullOrWhiteSpace([string]$request.name)) { throw 'A valid boot-image ID and name are required.' }
+            $referenceFields = Get-CompanionBootReferenceFields
+            $expected = @($request.references)
+            if ($expected.Count -ne $referenceFields.Count -or
+                @($expected.label | Sort-Object -Unique).Count -ne $referenceFields.Count) {
+                throw 'All reviewed boot-image assignments are required.'
+            }
+            $server = Get-ServerUrl ([string]$request.server)
+            $clientInfo = Get-CompanionClientInfo -ModulePath ([string]$request.modulePath)
+            if (-not $PSBoundParameters.ContainsKey('ConnectionPasscode')) { $passcode = [Console]::In.ReadLine() }
+            Connect-CompanionServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
+            $passcode = $null
+            Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'BootImage' }) -Assign '$bootImages' -Why 'Checks the selected image and its assignments before regeneration.'
+            $images = @(Get-DeployRMetadata -Type BootImage -ErrorAction Stop | Where-Object { [string]$_.id -eq $id.ToString() })
+            if ($images.Count -ne 1 -or [string]$images[0].name -cne [string]$request.name -or
+                $images[0].platform -ne 'Windows' -or $images[0].architecture -ne 'x64') {
+                throw 'The selected boot image changed or is no longer available. Refresh and review it again.'
+            }
+            foreach ($field in $referenceFields.Keys) {
+                $reference = @($expected | Where-Object { $_.label -ceq $referenceFields[$field] })
+                if ($reference.Count -ne 1) { throw 'All reviewed boot-image assignments are required.' }
+                $value = [string]$reference[0].id
+                if ([string]$reference[0].version) { $value += ":$($reference[0].version)" }
+                if ($value -cne [string]$images[0].$field) {
+                    throw 'Boot-image assignments changed since review. Refresh and review them again.'
+                }
+            }
+            $uri = "/v1/BootImage/$id/Generate?regenerate=true"
+            Write-Activity "Requesting full regeneration of $($request.name) [$id] on $server."
+            Write-CommandTrace -Command 'Invoke-DeployRRestMethod' -Parameters ([ordered]@{ RelativeUri = $uri; Method = 'POST' }) -Why 'Queues a full regeneration of the selected boot image.'
+            try { Invoke-DeployRRestMethod -RelativeUri $uri -Method POST -ErrorAction Stop | Out-Null }
+            catch { throw "The regeneration request failed or its outcome is unknown. Refresh the image status before retrying. $($_.Exception.Message)" }
+            @{ id = $id.ToString() } | ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
+            Write-Activity 'DeployR accepted the regeneration request. Refresh server to monitor its status.'
         }
         'DeleteContent' {
             if ($request.confirmed -isnot [bool] -or -not $request.confirmed) { throw 'Confirm the content-item deletion before continuing.' }

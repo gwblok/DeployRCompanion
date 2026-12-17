@@ -12,6 +12,7 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-17 - Test confirmed boot-image regeneration, stale selections and server failures.
     2026-12-17 - Check a timestamp-like tag in an edit request is saved exactly as typed.
     2026-12-17 - Return GitHub folder listings as one array like Invoke-RestMethod, with two files per version; check precompressed updates send only the WIM and case-only tag adds are not duplicated.
     2026-12-16 - Verify inventory reads, editable-content reads, and step-definition downloads appear in commands.log.
@@ -201,6 +202,12 @@ function Set-DeployRMetadata {
 }
 function Invoke-DeployRRestMethod {
     [CmdletBinding()] param([string]$RelativeUri, [string]$Method, [hashtable]$Form)
+    if ($script:authenticated -and $Method -eq 'POST' -and
+        $RelativeUri -eq '/v1/BootImage/00000003-0000-0000-0000-000000000001/Generate?regenerate=true') {
+        if (Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.boot-denied") { throw 'Fixture regeneration forbidden.' }
+        Add-Content $env:COMPANION_TEST_LOG "regenerate:$RelativeUri"
+        return
+    }
     if (-not $script:authenticated -or $Method -ne 'POST' -or
         $RelativeUri -ne '/v1/ContentItem/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab/Versions/1/Upload?precompressed=true' -or
         $Form.files.Count -ne 1 -or $Form.files[0].Name -ne 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab.wim') {
@@ -271,7 +278,7 @@ function Invoke-DeployRRestMethod {
     function Assert-NoFixtureWrites {
         param([int]$Since)
         if (@(Get-Content $env:COMPANION_TEST_LOG | Select-Object -Skip $Since |
-            Where-Object { $_ -in @('content', 'step', 'content-update', 'step-update', 'upload') -or $_ -like 'edit:*' -or $_ -like 'delete:*' }).Count -gt 0) {
+            Where-Object { $_ -in @('content', 'step', 'content-update', 'step-update', 'upload') -or $_ -like 'edit:*' -or $_ -like 'delete:*' -or $_ -like 'regenerate:*' }).Count -gt 0) {
             throw 'The worker wrote to the server before all approvals and checks were complete.'
         }
     }
@@ -418,6 +425,52 @@ function Invoke-DeployRRestMethod {
     $inventoryCalls = @(Get-Content $env:COMPANION_TEST_LOG | Select-Object -Skip $beforeInventory)
     if (@($inventoryCalls | Where-Object { $_ -eq 'connect' }).Count -ne 1) { throw 'Inventory did not reuse the authenticated session.' }
     Assert-NoFixtureWrites -Since $beforeInventory
+    $regenerateRequest = @{
+        server = $request.server; modulePath = $module; imageId = $inventory.items[0].id
+        name = $inventory.items[0].name; references = @($inventory.items[0].references); confirmed = $false
+    }
+    foreach ($case in @('unconfirmed', 'invalid-id', 'changed-name', 'changed-assignment', 'missing-assignment')) {
+        $candidate = $regenerateRequest.Clone()
+        $candidate.confirmed = $true
+        switch ($case) {
+            'unconfirmed' { $candidate.confirmed = $false }
+            'invalid-id' { $candidate.imageId = '../invalid' }
+            'changed-name' { $candidate.name = 'Changed name' }
+            'changed-assignment' {
+                $candidate.references = @($regenerateRequest.references | ForEach-Object { $_ | Select-Object * })
+                ($candidate.references | Where-Object label -eq 'Drivers').version = '9'
+            }
+            'missing-assignment' { $candidate.references = @($candidate.references | Select-Object -Skip 1) }
+        }
+        $failed = $false
+        try { $null = Invoke-FixtureOperation -Name "regenerate-$case" -Action RegenerateBootImage -Request $candidate -Session $inventorySession }
+        catch {
+            if ($_.Exception.Message -notlike '*Confirm boot-image regeneration*' -and
+                $_.Exception.Message -notlike '*valid boot-image ID*' -and
+                $_.Exception.Message -notlike '*selected boot image changed*' -and
+                $_.Exception.Message -notlike '*assignments changed*' -and
+                $_.Exception.Message -notlike '*reviewed boot-image assignments*') { throw }
+            $failed = $true
+        }
+        if (-not $failed) { throw "Regeneration should reject $case requests." }
+    }
+    Assert-NoFixtureWrites -Since $beforeInventory
+    $regenerateRequest.confirmed = $true
+    'denied' | Set-Content "$env:COMPANION_TEST_LOG.boot-denied"
+    $failed = $false
+    try { $null = Invoke-FixtureOperation -Name 'regenerate-denied' -Action RegenerateBootImage -Request $regenerateRequest -Session $inventorySession }
+    catch { if ($_.Exception.Message -notlike '*Fixture regeneration forbidden*') { throw }; $failed = $true }
+    if (-not $failed) { throw 'A rejected regeneration was reported as successful.' }
+    Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.boot-denied"
+    Assert-NoFixtureWrites -Since $beforeInventory
+    $regenerated = Invoke-FixtureOperation -Name 'regenerate-confirmed' -Action RegenerateBootImage -Request $regenerateRequest -Session $inventorySession
+    if ($regenerated.id -ne $regenerateRequest.imageId -or
+        @(Get-Content $env:COMPANION_TEST_LOG | Where-Object { $_ -like 'regenerate:*' }).Count -ne 1) {
+        throw 'Confirmed regeneration did not target exactly the selected boot image.'
+    }
+    Assert-TracedCommand 'regenerate-confirmed' "Invoke-DeployRRestMethod -RelativeUri '/v1/BootImage/$($regenerateRequest.imageId)/Generate?regenerate=true' -Method POST"
+    $beforeInventory = @(Get-Content $env:COMPANION_TEST_LOG).Count
+    Write-Host 'PASS: confirmed boot-image regeneration, stale and invalid requests, and server failures'
     '[]' | Set-Content "$env:COMPANION_TEST_LOG.boot"
     $inventory = Invoke-FixtureOperation -Name 'inventory-no-boot' -Action Inventory -Request $inventoryRequest -Session $inventorySession
     if ($inventory.items.Count -ne 0) { throw 'Missing x64 images did not return an empty list.' }

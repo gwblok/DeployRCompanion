@@ -34,7 +34,7 @@
 .PARAMETER WinPEOnly
     Verify remote WinPE preparation controls, scratch-path guidance and the read-only server status cards without downloading drivers.
 .PARAMETER BootCommandOnly
-    Verify the selected boot image's copyable regeneration command without changing server data.
+    Verify the selected boot image's regeneration command, confirmation, and mock request.
 .PARAMETER ContentDeleteOnly
     Verify content deletion confirmation and cancellation against a mock server.
 .PARAMETER PowerShellGuideOnly
@@ -46,6 +46,7 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-17 - Verify boot-image regeneration confirmation, cancellation and selected-image request.
     2026-12-17 - Verify the title bar shows the build version.
     2026-12-17 - Wait for the bulk-edit rows to be exposed by title before selecting them, and for the Office profile selector after a selection.
     2026-12-17 - Use a per-run HKCU settings key, verify settings.json is imported into the registry and the data folder is locked.
@@ -881,6 +882,14 @@ function Remove-DeployRMetadata {
     Add-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'writes.log') "delete:$($Object.id)"
     'deleted' | Set-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'content-deleted')
 }
+function Invoke-DeployRRestMethod {
+    [CmdletBinding()] param($RelativeUri, $Method)
+    if (-not $script:authenticated -or $Method -ne 'POST' -or
+        $RelativeUri -ne '/v1/BootImage/00000003-0000-0000-0000-000000000002/Generate?regenerate=true') {
+        throw 'Unexpected fixture regeneration request.'
+    }
+    Add-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'writes.log') "regenerate:$RelativeUri"
+}
 function Invoke-WebRequest {
     [CmdletBinding()] param($Uri, $Headers, $OutFile, $TimeoutSec)
     if ($Uri -notlike '*/StepDefJSONs/first.json') { throw 'Unexpected fixture download.' }
@@ -1225,10 +1234,21 @@ function Invoke-DeployRRestMethod {
         if ($rows.Count -ne 2) { throw 'Expected two fixture boot images.' }
         $rows[1].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
         Wait-Text $window 'BootRegenerateCommand' '*00000003-0000-0000-0000-000000000002/Generate?regenerate=true*'
+        Invoke-Control $window 'Id' 'BootRegenerateButton'
+        $confirmation = "Server: https://example.test:7281`nBoot image: Windows PE x64 alternate`nID: 00000003-0000-0000-0000-000000000002`n`nAssigned content:`nCertificate: Not set`nDrivers: Not set`nStifleR client: Not set`nWindows recovery environment: Not set`nExtra files: Not set`n`nQueue a full regeneration of this boot image? This changes the server. Generation continues on the server; refresh to monitor its status."
+        for ($i = 0; $i -lt 100 -and $null -eq (Find-Control $window 'Name' $confirmation); $i++) { Start-Sleep -Milliseconds 100 }
+        if ($null -eq (Find-Control $window 'Name' $confirmation)) { throw 'The regeneration confirmation did not show the selected server, image, and assignments.' }
+        Invoke-DialogAction $window 'Regenerate boot image?' 'Cancel'
+        if (Test-Path (Join-Path $root 'writes.log')) { throw 'Cancelling regeneration changed the server.' }
+        Invoke-Control $window 'Id' 'BootRegenerateButton'
+        Invoke-DialogAction $window 'Regenerate boot image?' 'Regenerate'
+        Wait-Text $window 'ActivityBox' '*DeployR accepted the regeneration request*'
+        if ((Get-Content (Join-Path $root 'writes.log')) -ne 'regenerate:/v1/BootImage/00000003-0000-0000-0000-000000000002/Generate?regenerate=true') {
+            throw 'The confirmed regeneration did not target the selected boot image.'
+        }
         Select-Navigation $window 'Id' 'ServerContentNav'
         Wait-HiddenControl $window 'BootRegenerateCommand'
-        if (Test-Path (Join-Path $root 'writes.log')) { throw 'Showing the command unexpectedly changed the server.' }
-        Write-Host 'PASS: manual regeneration command follows the selected image and does not expose the passcode or write to the server'
+        Write-Host 'PASS: boot-image command and confirmed regeneration follow the selection; cancellation makes no server changes'
         return
     }
     if ($WinPEOnly) {

@@ -220,6 +220,7 @@ public sealed partial class MainWindow : Window
             : tag == "applications" ? "Compare available installers and create or update your DeployR applications."
             : serverSection == "edit" ? "Review and update only the item and version rows you select."
             : serverSection == "content" ? "Browse content, activate versions, and delete content items."
+            : serverSection == "boot" ? "Review Windows x64 boot images and request regeneration."
             : serverSection is not null
             ? "Live, read-only information from your connected DeployR server."
             : tag == "settings"
@@ -357,6 +358,24 @@ public sealed partial class MainWindow : Window
     }
 
     private async void ServerRefresh_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(RefreshServerInventoryAsync);
+
+    private async void BootRegenerate_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
+    {
+        if (!connected || serverSection != "boot" || ServerList.SelectedItem is not ServerInventoryItem item ||
+            !Guid.TryParse(item.Id, out var id) || id == Guid.Empty)
+            throw new InvalidOperationException("Connect and select a valid Windows x64 boot image first.");
+        var references = item.References.Select(reference => new { reference.Label, reference.Id, reference.Version }).ToArray();
+        var assignments = string.Join("\n", item.References.Select(reference => $"{reference.Label}: {reference.DisplayText}"));
+        var message = $"Server: {settings.Server}\nBoot image: {item.Name}\nID: {item.Id}\n\nAssigned content:\n{assignments}\n\n" +
+            "Queue a full regeneration of this boot image? This changes the server. Generation continues on the server; refresh to monitor its status.";
+        if (await AskAsync("Regenerate boot image?", message, "Regenerate") != ContentDialogResult.Primary) return;
+        await RunOperationAsync("RegenerateBootImage", new
+        {
+            settings.Server, settings.ModulePath, imageId = item.Id, name = item.Name, references, confirmed = true
+        }, token);
+        Notify("Regeneration requested", $"DeployR accepted the request for {item.Name}. Refresh server to monitor its status.", InfoBarSeverity.Success);
+        ActivityDrawer.IsExpanded = true;
+    });
 
     private async void DeleteContent_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
     {
@@ -1043,6 +1062,7 @@ public sealed partial class MainWindow : Window
         ServerSearchBox.IsEnabled = !value;
         ServerRefreshButton.IsEnabled = !value;
         DeleteContentButton.IsEnabled = !value && connected;
+        BootRegenerateButton.IsEnabled = !value && connected;
         ContentVersions.IsEnabled = !value;
         ServerReferences.IsEnabled = !value;
         foreach (var control in new Control[] { ContentEditList, ContentEditSearch, ContentEditRefresh, ContentEditStatus, ContentEditTagMode, ContentEditTags })

@@ -908,6 +908,8 @@
                                         <Button x:Name="DeleteContentButton" Content="Delete content item..." Visibility="Collapsed"
                                                 Click="DeleteContent_Click" AutomationProperties.AutomationId="DeleteContentButton" />
                                         <StackPanel x:Name="BootRegenerateCommandPanel" Visibility="Collapsed" Spacing="8">
+                                            <Button x:Name="BootRegenerateButton" Content="Regenerate boot image..." Click="BootRegenerate_Click"
+                                                    AutomationProperties.AutomationId="BootRegenerateButton" />
                                             <TextBlock Text="Manually regenerate this boot image" FontWeight="SemiBold" />
                                             <TextBlock Text="Run in PowerShell 7 after reviewing the assigned content. This queues a full regeneration on the selected server. For interactive sign-in, omit the -Passcode parameter."
                                                        TextWrapping="Wrap" />
