@@ -35,18 +35,41 @@ public sealed class WorkerSession(string workerPath, string dataRoot, bool conta
             await process.StandardInput.FlushAsync(cancellationToken);
             var completionPath = Path.Combine(run, "completion.json");
             var activityPath = Path.Combine(run, "activity.log");
-            while (!File.Exists(completionPath))
+            var trace = new CommandTraceReader(Path.Combine(run, "commands.log"), action);
+            var traced = false;
+            void PublishTrace()
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (process.HasExited)
-                    throw new WorkerUnavailableException($"The PowerShell worker exited. {RecentOutput()}");
-                await ReportActivityAsync(activityPath, progress, cancellationToken);
-                await Task.Delay(200, cancellationToken);
+                var fresh = trace.ReadNew();
+                if (fresh.Count == 0) return;
+                traced = true;
+                CommandTraceHub.Publish(fresh);
             }
-            await ReportActivityAsync(activityPath, progress, cancellationToken);
+            try
+            {
+                while (!File.Exists(completionPath))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (process.HasExited)
+                        throw new WorkerUnavailableException($"The PowerShell worker exited. {RecentOutput()}");
+                    await ReportActivityAsync(activityPath, progress, cancellationToken);
+                    PublishTrace();
+                    await Task.Delay(200, cancellationToken);
+                }
+                await ReportActivityAsync(activityPath, progress, cancellationToken);
+                PublishTrace();
+            }
+            catch (Exception exception) when (traced)
+            {
+                var text = exception is OperationCanceledException ? "Cancelled." : $"Stopped: {exception.Message}";
+                CommandTraceHub.Publish([new CommandTraceEntry(DateTimeOffset.Now, "Result", text, "", action)]);
+                throw;
+            }
             var completion = JsonSerializer.Deserialize<WorkerCompletion>(
                 await File.ReadAllTextAsync(completionPath, cancellationToken), CompanionJson.Options)
                 ?? throw new InvalidDataException("The worker returned an empty completion.");
+            if (traced)
+                CommandTraceHub.Publish([new CommandTraceEntry(DateTimeOffset.Now, "Result",
+                    completion.Success ? "Completed." : $"Failed: {completion.ErrorMessage}", "", action)]);
             JsonObject? result = null;
             if (completion.Success)
             {

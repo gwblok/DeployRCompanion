@@ -19,7 +19,7 @@
 .PARAMETER ScheduledTasksOnly
     Verify task list/details/editor navigation, draft isolation, and discard prompts without saving or changing tasks.
 .PARAMETER ScreenshotDirectory
-    Optional absolute folder for native task, WinPE, or light/dark StifleR page screenshots.
+    Optional absolute folder for screenshots of the app and its PowerShell window.
 .PARAMETER NavigationOnly
     Verify fixed category headings, coming-soon pages, and startup/disconnect navigation against the mock server.
 .PARAMETER BackupOnly
@@ -31,19 +31,24 @@
 .PARAMETER OfficeStatusOnly
     Verify noticeable Office comparison banners and official release notes without publishing content.
 .PARAMETER WinPEOnly
-    Verify remote WinPE preparation controls and scratch-path guidance without downloading drivers.
+    Verify remote WinPE preparation controls, scratch-path guidance and the read-only server status cards without downloading drivers.
 .PARAMETER BootCommandOnly
     Verify the selected boot image's copyable regeneration command without changing server data.
 .PARAMETER ContentDeleteOnly
     Verify content deletion confirmation and cancellation against a mock server.
 .PARAMETER PowerShellGuideOnly
-    Verify page examples, action history, copy, and credential redaction in the PowerShell drawer.
+    Check the Examples and Live tabs, mock imports, script copy, and credential redaction.
+    The copy checks replace the clipboard with fixture text.
 .EXAMPLE
     pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1
 .NOTES
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-17 - Verify the WinPE page shows HP, Dell and Panasonic packs already on the server, refreshes them, and clears them on disconnect.
+    2026-12-16 - Verify the displayed PowerShell trace and copied script against mock imports, and wait for native layout, filtering and control refreshes.
+    2026-12-16 - Verify the PowerShell window brings Live forward for new commands, reopens on Live, and shows the Connect example once.
+    2026-12-16 - Verify the PowerShell examples and live console share one pop-out window.
     2026-12-16 - Parse the product ZIP and cleanup PowerShell guide examples and verify the ZIP folder guidance and remote-disabled ZIP actions.
     2026-12-16 - Parse displayed PowerShell guide examples for syntax errors.
     2026-12-16 - Verify the section-aware PowerShell learning panel and secret redaction.
@@ -153,9 +158,21 @@ $env:ProgramData = $root
 $env:COMPANION_NATIVE_UI_ROOT = $root
 $definitionId = 'f773b057-22c4-4a8e-bbcc-a98919189b9e'
 
+function Get-GuideWindow {
+    # Never inspect or close a PowerShell window belonging to another running copy.
+    $condition = [Windows.Automation.AndCondition]::new(
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $script:process.Id),
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'DeployR Companion - PowerShell'))
+    $guides = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $condition)
+    if ($guides.Count -gt 1) { throw 'Companion opened multiple PowerShell windows.' }
+    if ($guides.Count -eq 1) { return $guides[0] }
+}
+
 function Find-Control {
     param($Parent, [string]$Property, [string]$Value)
     if ($null -eq $Parent) { return $null }
+    # The PowerShell examples and live console live in their own pop-out window, not the main window.
+    if ($Property -eq 'Id' -and $Value -match '^(PowerShellGuide(Text|Status|Copy)|Console)') { $Parent = Get-GuideWindow; if ($null -eq $Parent) { return $null } }
     $propertyId = if ($Property -eq 'Id') { [Windows.Automation.AutomationElement]::AutomationIdProperty } else { [Windows.Automation.AutomationElement]::NameProperty }
     $condition = [Windows.Automation.PropertyCondition]::new($propertyId, $Value)
     return $Parent.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
@@ -184,15 +201,20 @@ function Save-TaskScreenshot {
     } finally { $bitmap.Dispose() }
 }
 
-function Invoke-Control {
+function Wait-EnabledControl {
     param($Window, [string]$Property, [string]$Value)
-    $control = $null
+    # A refresh can replace the automation element while the page is disabled.
     for ($i = 0; $i -lt 100; $i++) {
         $control = Find-Control $Window $Property $Value
-        if ($null -ne $control -and $control.Current.IsEnabled) { break }
+        if ($null -ne $control -and $control.Current.IsEnabled) { return $control }
         Start-Sleep -Milliseconds 100
     }
-    if ($null -eq $control -or -not $control.Current.IsEnabled) { throw "Control '$Value' did not become available." }
+    throw "Control '$Value' did not become available."
+}
+
+function Invoke-Control {
+    param($Window, [string]$Property, [string]$Value)
+    $control = Wait-EnabledControl $Window $Property $Value
     $control.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
@@ -223,6 +245,20 @@ function Assert-PowerShellGuideParses {
     if ($errors.Count -gt 0) {
         throw "PowerShell guide has a syntax error: $($errors[0].Message)"
     }
+}
+
+function Wait-LiveText {
+    param($Window, [string]$Pattern)
+    for ($i = 0; $i -lt 100; $i++) {
+        $control = Find-Control $Window 'Id' 'ConsoleText'
+        if ($null -ne $control -and -not $control.Current.IsOffscreen) {
+            $text = $control.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            if ($text -like '*fixture-ui-passcode*') { throw 'The Live tab exposed the mock passcode.' }
+            if ($text -like $Pattern) { return $text }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "The visible Live tab did not match '$Pattern'."
 }
 
 function Assert-PowerShellCatalogActionsParse {
@@ -282,29 +318,16 @@ function Invoke-DialogAction {
 
 function Set-Field {
     param($Window, [string]$Id, [string]$Value)
-    Wait-Text $Window $Id '*'
-    $control = Find-Control $Window 'Id' $Id
+    $control = Wait-EnabledControl $Window 'Id' $Id
     $scrollItem = $null
     if ($control.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scrollItem)) { $scrollItem.ScrollIntoView() }
-    for ($i = 0; $i -lt 100; $i++) {
-        $control = Find-Control $Window 'Id' $Id
-        if ($null -ne $control -and $control.Current.IsEnabled) { break }
-        Start-Sleep -Milliseconds 100
-    }
-    if ($null -eq $control -or -not $control.Current.IsEnabled) { throw "Field '$Id' did not become available." }
     $control.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Value)
     Wait-Text $Window $Id $Value
 }
 
 function Select-Navigation {
     param($Window, [string]$Property, [string]$Value)
-    $control = $null
-    for ($i = 0; $i -lt 100; $i++) {
-        $control = Find-Control $Window $Property $Value
-        if ($null -ne $control -and $control.Current.IsEnabled) { break }
-        Start-Sleep -Milliseconds 100
-    }
-    if ($null -eq $control -or -not $control.Current.IsEnabled) { throw "Navigation '$Value' did not become available." }
+    $control = Wait-EnabledControl $Window $Property $Value
     $scrollItem = $null
     if ($control.Current.IsOffscreen -and
         $control.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scrollItem)) {
@@ -368,10 +391,7 @@ function Open-Applications {
 
 function Select-ComboValue {
     param($Window, [string]$Id, [string]$Value)
-    Wait-Text $Window $Id '*'
-    $combo = Find-Control $Window 'Id' $Id
-    for ($i = 0; $i -lt 100 -and -not $combo.Current.IsEnabled; $i++) { Start-Sleep -Milliseconds 100 }
-    if (-not $combo.Current.IsEnabled) { throw "Combo '$Id' did not become available." }
+    $combo = Wait-EnabledControl $Window 'Id' $Id
     $scrollItem = $null
     if ($combo.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scrollItem)) { $scrollItem.ScrollIntoView() }
     try { $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() }
@@ -429,6 +449,7 @@ function Test-ApplicationTags {
     Select-ComboValue $Window 'ApplicationLanguage_firefox' 'de'
     Wait-Text $Window 'ApplicationVersionTags_firefox' 'Existing version, Windows, x86, de'
     Wait-Text $Window 'ApplicationAutomationTags_firefox' '*version tags: x86, de.*'
+    Save-TaskScreenshot $Window 'application-tags'
     Select-ComboValue $Window 'ApplicationLanguage_firefox' 'es-ES'
     Wait-Text $Window 'ApplicationVersionTags_firefox' 'Existing version, Windows, x86, es-ES'
     Select-ComboValue $Window 'ApplicationLanguage_firefox' 'de'
@@ -475,6 +496,7 @@ function Test-OfficeStatus {
         if ($banner.Current.ItemStatus -ne 'Warning' -or $banner.Current.IsOffscreen -or $banner.Current.BoundingRectangle.Height -lt 60) {
             throw "The Office update warning was not prominent and initially visible in $theme mode."
         }
+        Save-TaskScreenshot $Window "office-status-$theme"
     }
     Invoke-Control $Window 'Id' 'OfficeChanges'
     Wait-Text $Window 'OfficeChangesRange' "*Uploaded: 16.0.20625.20206*Online (Current): $online*"
@@ -500,6 +522,7 @@ function Test-OfficeStatus {
     Wait-Text $Window 'OfficeUpdateBanner' 'Office content not created'
     if ((Find-Control $Window 'Id' 'OfficeChanges').Current.IsEnabled) { throw 'A missing Office item enabled changes without a baseline.' }
     Select-ComboValue $Window 'OfficeProfile' 'Default'
+    Wait-Text $Window 'OfficeUpdateBanner' 'Uploaded Office build unknown'
     Set-Field $Window 'OfficeXmlPath' (Join-Path $Root 'missing-office.xml')
     Wait-Text $Window 'OfficeUpdateBanner' 'Refresh Office status'
     Invoke-Control $Window 'Id' 'OfficeStatusRefresh'
@@ -522,7 +545,10 @@ function Start-Window {
         $windows = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $condition)
         foreach ($candidate in $windows) {
             if ($candidate.Current.Name -ne 'DeployR Companion') { continue }
-            if ($null -ne (Find-Control $candidate 'Id' 'ConnectButton')) { return $candidate }
+            if ($null -ne (Find-Control $candidate 'Id' 'ConnectButton')) {
+                Write-Host "LAUNCH: $(Get-Date -Format o) | $($candidate.Current.Name) | PID $($script:process.Id) | $($script:process.Path)"
+                return $candidate
+            }
         }
     }
     $diagnostic = foreach ($candidate in $windows) {
@@ -551,6 +577,24 @@ function Start-Import {
     param($Window)
     Invoke-Control $Window 'Id' 'ImportButton'
     Invoke-DialogAction $Window 'Import selected steps?' 'Scan & import'
+}
+
+function Select-CatalogStep {
+    param($Window, [string]$Search, [string]$Name)
+    Set-Field $Window 'SearchBox' $Search
+    # TextChanged replaces the list after the search field reflects the new value.
+    $list = Find-Control $Window 'Id' 'CatalogList'
+    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)
+    for ($i = 0; $i -lt 50; $i++) {
+        $rows = $list.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)
+        if ($rows.Count -eq 1 -and $rows[0].Current.Name -eq $Name -and -not $rows[0].Current.IsOffscreen) {
+            $rows[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+            Wait-Text $Window 'SelectionText' '1 step(s) selected'
+            return
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "Search for '$Search' did not show exactly one selectable step named '$Name'."
 }
 
 function Test-ConnectionUrlCopy {
@@ -764,6 +808,13 @@ function Get-DeployRMetadata {
             if ($Id) { throw [Net.Http.HttpRequestException]::new('Fixture content not found.', $null, [Net.HttpStatusCode]::NotFound) }
             return
         }
+        $winPEStatus = Join-Path $env:COMPANION_NATIVE_UI_ROOT 'winpe-status.json'
+        if (Test-Path $winPEStatus) {
+            Add-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'winpe-reads.log') $(if ($Id) { "item:$Id" } else { 'list' })
+            $items = @(Get-Content $winPEStatus -Raw | ConvertFrom-Json)
+            if ($Id) { return $items | Where-Object id -eq $Id }
+            return $items
+        }
         $item = Get-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'server-content-item.json') -Raw | ConvertFrom-Json
         if ($Id) {
             $item | Add-Member -NotePropertyName versions -NotePropertyValue @(
@@ -910,6 +961,28 @@ function Invoke-DeployRRestMethod {
         @{ id = [guid]::NewGuid().ToString(); contentItemId = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; versionNo = 1; status = 'Active'; tags = @('production') }
         @{ id = [guid]::NewGuid().ToString(); contentItemId = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; versionNo = 2; status = 'In_Development'; tags = @() }
     ) | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $root 'server-content-versions.json')
+    if ($WinPEOnly) {
+        # HP has a current and an older Companion-published version, Dell was added by hand, and Panasonic is missing until Refresh.
+        $winPEItems = @(
+            @{
+                id = '6a1c1d1e-1111-4a4a-9a9a-000000000001'; name = 'Driver Pack - HP - WinPE'
+                contentItemType = 'Folder'; contentItemPurpose = 'DriverPack'
+                versions = @(
+                    @{ versionNo = 1; status = 1; contentSize = 900; lastModifiedDate = 1765000000; driverManufacturer = 'HP'; driverModel = 'WinPE'
+                        description = 'WinPE HP driver pack 3.30; source: https://hpia.hpcloud.hp.com/downloads/driverpackcatalog/fixture-330.exe' }
+                    @{ versionNo = 2; status = 0; contentSize = 1000; lastModifiedDate = '2026-12-10T15:30:00Z'; driverManufacturer = 'HP'; driverModel = 'WinPE'
+                        description = 'WinPE HP driver pack 3.40; source: https://hpia.hpcloud.hp.com/downloads/driverpackcatalog/fixture-340.exe' }
+                )
+            }
+            @{
+                id = '6a1c1d1e-1111-4a4a-9a9a-000000000002'; name = 'Driver Pack - Dell - WinPE'
+                contentItemType = 'Folder'; contentItemPurpose = 'DriverPack'
+                versions = @(@{ versionNo = 1; status = 'Active'; contentSize = 500; lastModifiedDate = ''; driverManufacturer = 'Dell'; driverModel = 'WinPE'
+                    description = 'Dell WinPE drivers imported by hand' })
+            }
+        )
+        ConvertTo-Json -InputObject $winPEItems -Depth 10 | Set-Content (Join-Path $root 'winpe-status.json')
+    }
     @{ stepDefinitions = @(
         @{ id = $definitionId; name = $step.name; description = 'Installs a fixture utility for browsing WMI.'; jsonFile = 'StepDefJSONs/first.json'; referencedContentItems = @() },
         @{ id = '753771ea-0a3b-4e34-9931-301e0971c3c3'; name = 'Other fixture'; jsonFile = 'StepDefJSONs/second.json'; referencedContentItems = @() }
@@ -940,6 +1013,7 @@ function Invoke-DeployRRestMethod {
 
     $window = Start-Window
     Wait-Text $window 'VersionText' '*Client:*Module: 9.8.7*'
+    if (-not $BackupOnly) { Write-Host "MOCK: $($fixtureSettings.server) | DeployR.Utility 9.8.7 | isolated settings and data" }
     if ($ContentDeleteOnly) {
         Invoke-Control $window 'Id' 'ConnectButton'
         Wait-Text $window 'ConnectionText' 'Connected to https://example.test:7281*'
@@ -965,15 +1039,34 @@ function Invoke-DeployRRestMethod {
         return
     }
     if ($PowerShellGuideOnly) {
+        if ($null -ne (Find-Control $window 'Id' 'PowerShellConsoleButton') -or $null -ne (Find-Control $window 'Id' 'PowerShellGuidePanel')) {
+            throw 'The separate console button or side panel is still present.'
+        }
+        Save-TaskScreenshot $window 'home'
         Invoke-Control $window 'Id' 'PowerShellGuideToggle'
         Assert-PowerShellCatalogActionsParse
         Wait-Text $window 'PowerShellGuideText' '*Get-DeployRMetadata -Type ContentItem*'
         Assert-PowerShellGuideParses $window
+        $guide = Get-GuideWindow
+        Invoke-Control $window 'Id' 'PowerShellGuideToggle'
+        Save-TaskScreenshot $guide 'powershell-examples'
+        if ((Get-GuideWindow).Current.NativeWindowHandle -ne $guide.Current.NativeWindowHandle) { throw 'PowerShell did not reuse the open window.' }
+        Write-Host "PASS: one PowerShell button opens and reuses the Examples window (PID $($guide.Current.ProcessId))"
         Invoke-Control $window 'Id' 'ConnectButton'
         Wait-Text $window 'ConnectionText' 'Connected to https://example.test:7281*'
+        # New commands bring the Live tab forward until the person picks a tab themselves.
+        $null = Wait-LiveText $window '*Connect-DeployR*Read-Host*MaskInput*Get-DeployRMetadata -Type StepDefinition*Completed.*'
+        Save-TaskScreenshot $guide 'powershell-live'
+        Write-Host 'PASS: mock Connect brings Live forward with a masked prompt, step inventory and Completed result'
+        Select-Navigation $window 'Id' 'ConsoleExamplesTab'
+        Wait-Text $window 'PowerShellGuideText' '*Recent action equivalents*- Connect*'
         Wait-Text $window 'PowerShellGuideText' '*Read-Host*MaskInput*'
         Assert-PowerShellGuideParses $window
-        if ((Find-Control $window 'Id' 'PowerShellGuideText').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -like '*fixture-ui-passcode*') {
+        # WinUI text boxes store line breaks as a bare carriage return.
+        $guideText = (Find-Control $window 'Id' 'PowerShellGuideText').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -replace "`r`n?", "`n"
+        $connectEntry = [regex]::Match($guideText, '(?s)# \d{2}:\d{2}:\d{2} - Connect\n(.*?)(?=\n# \d{2}:\d{2}:\d{2} - |\z)').Groups[1].Value
+        if ([regex]::Matches($connectEntry, 'Connect-DeployR').Count -ne 1) { throw 'The Connect example repeats the connection commands.' }
+        if ($guideText -like '*fixture-ui-passcode*') {
             throw 'The PowerShell guide exposed the mock passcode.'
         }
         Select-Navigation $window 'Id' 'ServerStepsNav'
@@ -996,8 +1089,11 @@ function Invoke-DeployRRestMethod {
         Wait-Text $window 'PowerShellGuideText' '*Get-Command -Module DeployR.Utility*'
         Select-Navigation $window 'Name' 'Settings'
         Wait-Text $window 'PowerShellGuideText' '*HKLM:*DeployR*GeneralSettings*'
+        Select-ComboValue $window 'ThemeBox' 'Light'
+        Wait-ComboSelection $window 'ThemeBox' 'Light'
         Select-Navigation $window 'Id' 'ScriptsNav'
         Wait-Text $window 'PowerShellGuideText' '*Scripts are not currently imported*'
+        Save-TaskScreenshot $guide 'powershell-examples-light'
         Select-Navigation $window 'Id' 'ServerContentNav'
         Wait-Text $window 'ServerCount' '1 of 1 server item(s)'
         Assert-PowerShellGuideParses $window
@@ -1006,10 +1102,69 @@ function Invoke-DeployRRestMethod {
         $serverList.FindFirst([Windows.Automation.TreeScope]::Descendants, $itemCondition).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
         Wait-Text $window 'PowerShellGuideText' "*Get-DeployRMetadata -Type ContentItem -Id 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'*"
         Invoke-Control $window 'Id' 'PowerShellGuideCopy'
-        if ((Get-Clipboard -Raw) -like '*fixture-ui-passcode*') { throw 'Copying the guide exposed the mock passcode.' }
-        Invoke-Control $window 'Id' 'PowerShellGuideClose'
-        Wait-HiddenControl $window 'PowerShellGuidePanel'
-        Write-Host 'PASS: section-aware PowerShell examples, live command history, copy, and credential redaction'
+        $copied = Get-Clipboard -Raw
+        if ($copied -notlike '*Get-DeployRMetadata -Type ContentItem -Id*' -or $copied -like '*fixture-ui-passcode*') {
+            throw 'Copy did not provide the selected content example without the mock passcode.'
+        }
+        if ($null -eq (Find-Control $window 'Id' 'ConsoleLiveTab')) { throw 'The PowerShell window has no Live tab.' }
+        (Get-GuideWindow).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+        for ($i = 0; $i -lt 50 -and $null -ne (Get-GuideWindow); $i++) { Start-Sleep -Milliseconds 100 }
+        if ($null -ne (Get-GuideWindow)) { throw 'The PowerShell window did not close.' }
+        Write-Host 'PASS: Examples follows page and content selection, shows Connect once, and copies the selected example without the passcode'
+        # Reopening after commands have run starts on the Live tab.
+        Invoke-Control $window 'Id' 'PowerShellGuideToggle'
+        $null = Wait-LiveText $window '*Connect-DeployR*Get-DeployRMetadata -Type BootImage*Get-DeployRMetadata -Type ContentItem*'
+        Write-Host 'PASS: reopening starts on Live with the previous connection, boot and content inventory'
+
+        # Create a new fixture step, then simulate the server denying an overwrite.
+        '[]' | Set-Content (Join-Path $root 'server-steps.json')
+        Select-Navigation $window 'Id' 'StepsNav'
+        Select-CatalogStep $window 'WMI' 'WMI Explorer fixture'
+        Save-TaskScreenshot $window 'step-definitions'
+        Start-Import $window
+        Wait-Text $window 'ActivityBox' '*Import complete.*Created: 1*'
+        $null = Wait-LiveText $window '*Invoke-WebRequest*first.json*Import-DeployRStepDefinition*Completed.*'
+        Save-TaskScreenshot (Get-GuideWindow) 'powershell-import'
+        $scroll = (Find-Control $window 'Id' 'ConsoleScroll').GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
+        for ($i = 0; $i -lt 30 -and $scroll.Current.VerticalScrollPercent -lt 99.9; $i++) { Start-Sleep -Milliseconds 100 }
+        if ($scroll.Current.VerticalScrollPercent -lt 99.9) { throw "Follow stopped at $($scroll.Current.VerticalScrollPercent)% instead of the import result." }
+        Write-Host "PASS: Follow reached the latest import result ($($scroll.Current.VerticalScrollPercent)%)"
+        Invoke-Control $window 'Id' 'ConsoleCopyScript'
+        $scriptText = Get-Clipboard -Raw
+        $errors = $null
+        [void][System.Management.Automation.Language.Parser]::ParseInput($scriptText, [ref]$null, [ref]$errors)
+        if ($errors.Count -or $scriptText -like '*fixture-ui-passcode*' -or
+            $scriptText -notlike '*Connect-DeployR*Read-Host*MaskInput*Invoke-WebRequest*Import-DeployRStepDefinition*') {
+            throw 'The copied Live script did not parse or did not contain the expected redacted commands.'
+        }
+        Write-Host 'PASS: mock step import, download and creation in Live; copied script parses with a masked prompt'
+        $step | ConvertTo-Json | Set-Content (Join-Path $root 'server-steps.json')
+        'forbidden' | Set-Content (Join-Path $root 'forbidden')
+        Start-Import $window
+        Invoke-DialogAction $window 'Overwrite matching GUID?' 'Overwrite'
+        Wait-Text $window 'ConnectionText' '*Import forbidden (403)'
+        $null = Wait-LiveText $window '*Set-DeployRMetadata -Type StepDefinition*Failed:*403*'
+        if ((Get-Content (Join-Path $root 'writes.log') -Raw).Trim() -ne "create:$definitionId") { throw 'Unexpected mock server writes.' }
+        Save-TaskScreenshot (Get-GuideWindow) 'powershell-denied'
+        Write-Host 'PASS: simulated 403 appears as Failed in Live; only the successful create was written'
+        Toggle-Checkbox $window 'ConsoleCommandsOnly'
+        $filtered = Wait-LiveText $window '*PS> Set-DeployRMetadata -Type StepDefinition*'
+        if ($filtered -match '(^|[\r\n])\s*#') { throw 'Commands only retained comments or results.' }
+        Save-TaskScreenshot (Get-GuideWindow) 'powershell-filtered'
+        Invoke-Control $window 'Id' 'ConsoleClear'
+        $empty = Wait-LiveText $window '*Waiting for an operation*'
+        if ($empty -like '*PS> *') { throw 'Clear retained commands.' }
+        Invoke-Control $window 'Id' 'ConsoleCopyScript'
+        $guide = Get-GuideWindow
+        Save-TaskScreenshot $guide 'powershell-empty'
+        for ($i = 0; $i -lt 30; $i++) {
+            $title = Find-Control $guide 'Name' 'No commands yet'
+            if ($null -ne $title -and -not $title.Current.IsOffscreen) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($null -eq $title -or $title.Current.IsOffscreen) { throw 'The empty copy notification was not visible in the PowerShell window.' }
+        Close-Window $window
+        Write-Host 'PASS: Commands only hides comments and results, Clear empties Live, empty copy notifies in the pop-out, and closing Companion exits normally'
         return
     }
     if ($BootCommandOnly) {
@@ -1045,12 +1200,58 @@ function Invoke-DeployRRestMethod {
             [Security.Principal.WindowsBuiltInRole]::Administrator)
         if ((Find-Control $window 'Id' 'WinPEPrepare').Current.IsEnabled -ne $elevated) { throw 'Remote WinPE preparation elevation gate was incorrect.' }
         if ((Find-Control $window 'Id' 'WinPEPublish').Current.IsEnabled) { throw 'Publishing was enabled before preparation.' }
+        Wait-Text $window 'WinPEServerHP' 'Connect to check'
+        Wait-Text $window 'WinPEServerStatus' 'Connect to DeployR to see which WinPE driver packs are already uploaded.'
+        if ((Find-Control $window 'Id' 'WinPEServerRefresh').Current.IsEnabled) { throw 'WinPE server refresh was enabled before connecting.' }
         Invoke-Control $window 'Id' 'ConnectButton'
         Wait-Text $window 'ConnectionText' 'Connected to https://example.test:7281*'
         Wait-Text $window 'WinPEAvailability' '*Remote preparation uses temporary files on this computer under*'
         if ((Find-Control $window 'Id' 'WinPEPrepare').Current.IsEnabled -ne $elevated) { throw 'Remote preparation was not available after connecting.' }
         if ((Find-Control $window 'Id' 'WinPEPublish').Current.IsEnabled) { throw 'Publishing was enabled without a prepared pack.' }
         Write-Host 'PASS: remote WinPE preparation control, elevation and connection gates, and local scratch-path guidance'
+        # Connecting while the page is open checks the server without any download or preparation.
+        Wait-Text $window 'WinPEServerStatus' 'Driver packs on https://example.test:7281 | checked *'
+        Wait-Text $window 'WinPEServerHP' '3.40'
+        Wait-Text $window 'WinPEServerHPDetail' 'Content version 2 | Active | updated *'
+        Wait-Text $window 'WinPEServerHPVersions' '*v1: 3.30 | Deprecated*'
+        Wait-Text $window 'WinPEServerDell' 'Version not recorded'
+        Wait-Text $window 'WinPEServerDellDetail' '*Content version 1 | Active | update date not recorded*Description: Dell WinPE drivers imported by hand*'
+        Wait-Text $window 'WinPEServerPanasonic' 'Not on server'
+        Wait-Text $window 'WinPEServerPanasonicDetail' "No 'Driver Pack - Panasonic - WinPE' content item yet. Publishing creates it."
+        $reads = @(Get-Content (Join-Path $root 'winpe-reads.log'))
+        if (@($reads | Where-Object { $_ -eq 'list' }).Count -ne 1 -or $reads.Count -ne 3) {
+            throw "Expected one content list and two item reads for the WinPE status check. Reads: $($reads -join ', ')"
+        }
+        if ((Test-Path (Join-Path $root 'writes.log')) -or (Test-Path (Join-Path $root 'metadata-writes.log'))) {
+            throw 'The WinPE status check changed the server.'
+        }
+        Save-TaskScreenshot $window 'winpe-server-status'
+        Write-Host 'PASS: connecting on the WinPE page shows the HP, Dell and Panasonic packs already on the server, read-only'
+        Invoke-Control $window 'Id' 'PowerShellGuideToggle'
+        Select-Navigation $window 'Id' 'ConsoleLiveTab'
+        $null = Wait-LiveText $window '*Get-DeployRMetadata -Type ContentItem*Completed.*'
+        Select-Navigation $window 'Id' 'ConsoleExamplesTab'
+        Wait-Text $window 'PowerShellGuideText' "*Get-DeployRDriverPackVersion*WinPEDriverStatus*'Driver Pack - Panasonic - WinPE'*"
+        Assert-PowerShellGuideParses $window
+        Write-Host 'PASS: the WinPE status check shows its PowerShell in the Live and Examples tabs'
+        $panasonic = @{
+            id = '6a1c1d1e-1111-4a4a-9a9a-000000000003'; name = 'Driver Pack - Panasonic - WinPE'
+            contentItemType = 'Folder'; contentItemPurpose = 'DriverPack'
+            versions = @(@{ versionNo = 1; status = 'Active'; contentSize = 700; lastModifiedDate = '2026-12-11T08:00:00Z'; driverManufacturer = 'Panasonic'; driverModel = 'WinPE'
+                description = 'WinPE Panasonic driver pack V6.00; source: https://pc-dl.panasonic.co.jp/public/soft_first/fixture.zip' })
+        }
+        $winPEItems = @(Get-Content (Join-Path $root 'winpe-status.json') -Raw | ConvertFrom-Json) + $panasonic
+        ConvertTo-Json -InputObject $winPEItems -Depth 10 | Set-Content (Join-Path $root 'winpe-status.json')
+        Invoke-Control $window 'Id' 'WinPEServerRefresh'
+        Wait-Text $window 'WinPEServerPanasonic' 'V6.00'
+        Wait-Text $window 'WinPEServerPanasonicDetail' 'Content version 1 | Active | updated *'
+        Wait-Text $window 'WinPEServerHP' '3.40'
+        Write-Host 'PASS: Refresh server status picks up a newly uploaded WinPE driver pack'
+        Invoke-Control $window 'Id' 'DisconnectButton'
+        Wait-Text $window 'WinPEServerHP' 'Connect to check'
+        Wait-Text $window 'WinPEServerPanasonic' 'Connect to check'
+        if ((Find-Control $window 'Id' 'WinPEServerRefresh').Current.IsEnabled) { throw 'WinPE server refresh stayed enabled after disconnecting.' }
+        Write-Host 'PASS: disconnecting clears the WinPE server status'
         return
     }
     if ($BackupOnly) {
@@ -1403,7 +1604,13 @@ public static class CompanionWindowIcon {
             Wait-Text $window 'StifleRConfigStatus' 'Unsaved changes.*'
             if ([IO.File]::ReadAllText($savedStifleRPath) -ne $settingsJson) { throw 'Editing or navigating silently saved a StifleR draft.' }
             foreach ($id in @('StifleRSettingsJson', 'StifleRSaveConfig', 'StifleRVersionMode', 'StifleRVersionStatus', 'StifleRPrepare', 'StifleRPublish')) {
-                if ((Find-Control $window 'Id' $id).Current.IsOffscreen) { throw "Essential StifleR control '$id' is outside the initial viewport." }
+                # Returning to the pane restores the draft before layout finishes. Do not scroll it into view.
+                for ($i = 0; $i -lt 30; $i++) {
+                    $control = Find-Control $window 'Id' $id
+                    if ($null -ne $control -and -not $control.Current.IsOffscreen) { break }
+                    Start-Sleep -Milliseconds 100
+                }
+                if ($null -eq $control -or $control.Current.IsOffscreen) { throw "Essential StifleR control '$id' is outside the initial viewport." }
             }
             Save-TaskScreenshot $window "stifler-client-$theme"
             Select-Navigation $window 'Name' 'Settings'
@@ -1440,18 +1647,9 @@ public static class CompanionWindowIcon {
         Invoke-Control $window 'Id' 'HomeSteps'
         Wait-Text $window 'PageTitle' 'Step definitions'
         if ($null -eq (Find-Control $window 'Id' 'CatalogSourceLink')) { throw 'The step catalog GitHub source link is missing.' }
-        Set-Field $window 'SearchBox' 'browsing WMI'
-        $catalog = Find-Control $window 'Id' 'CatalogList'
-        $catalogItem = $catalog.FindFirst([Windows.Automation.TreeScope]::Descendants,
-            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem))
-        if ($null -eq $catalogItem) { throw 'Step description search did not return the matching item.' }
-        $catalogItem.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Select-CatalogStep $window 'browsing WMI' 'WMI Explorer fixture'
         Wait-Text $window 'CatalogDescription' 'Installs a fixture utility for browsing WMI.'
-        Set-Field $window 'SearchBox' 'Other fixture'
-        $catalogItem = $catalog.FindFirst([Windows.Automation.TreeScope]::Descendants,
-            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem))
-        if ($null -eq $catalogItem) { throw 'Legacy catalog item without a description was not found.' }
-        $catalogItem.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Select-CatalogStep $window 'Other fixture' 'Other fixture'
         Wait-Text $window 'CatalogDescription' 'No description is available in this catalog.*'
         Set-Field $window 'SearchBox' ''
         $headers = @('CONTENT CREATION', 'YOUR DEPLOYR SERVER', 'AUTOMATION',
@@ -1511,6 +1709,8 @@ public static class CompanionWindowIcon {
             [Security.Principal.WindowsBuiltInRole]::Administrator)
         if ((Find-Control $window 'Id' 'WinPEPrepare').Current.IsEnabled -ne $elevated) { throw 'Remote WinPE preparation elevation gate was incorrect.' }
         if ((Find-Control $window 'Id' 'WinPEPublish').Current.IsEnabled) { throw 'WinPE publishing was enabled without a prepared pack or connection.' }
+        Wait-Text $window 'WinPEServerDell' 'Connect to check'
+        if ((Find-Control $window 'Id' 'WinPEServerRefresh').Current.IsEnabled) { throw 'WinPE server refresh was enabled without a connection.' }
         foreach ($name in @('HP', 'Dell', 'Panasonic')) {
             Select-ComboValue $window 'WinPEMake' $name
             Wait-ComboSelection $window 'WinPEMake' $name
@@ -1525,6 +1725,7 @@ public static class CompanionWindowIcon {
             if ((Find-Control $window 'Id' $id).Current.IsEnabled) { throw "Remote product action '$id' was enabled." }
         }
         Wait-Text $window 'ProductZipFolderText' '*ProductZips*Downloads folder*'
+        Save-TaskScreenshot $window 'product-updates'
         if ((Find-Control $window 'Id' 'ProductPreview').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne
             [Windows.Automation.ToggleState]::Off) { throw 'Preview releases must default off.' }
         Invoke-Control $window 'Id' 'ConnectButton'

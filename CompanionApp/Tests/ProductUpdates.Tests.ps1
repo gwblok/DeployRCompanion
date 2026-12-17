@@ -478,7 +478,7 @@ try {
     Assert (([regex]::Matches($workerText, "'ProductCleanup'")).Count -ge 3) 'ProductCleanup must be registered in the ValidateSet, the session allow-list, and the dispatcher.'
     $workerRoot = Join-Path $root 'worker-copy'
     New-Item -ItemType Directory -Path $workerRoot | Out-Null
-    foreach ($name in @('CompanionWorker.ps1', 'CompanionClient.ps1', 'CompanionProductUpdates.ps1')) {
+    foreach ($name in @('CompanionWorker.ps1', 'CompanionClient.ps1', 'CompanionCommandTrace.ps1', 'CompanionProductUpdates.ps1')) {
         Copy-Item -LiteralPath (Join-Path $workerSource $name) -Destination (Join-Path $workerRoot $name)
     }
     # Overrides are appended to the copy so the real dispatcher runs without a registry, server, or network.

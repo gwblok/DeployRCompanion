@@ -14,11 +14,13 @@
     <Compile Include="..\WinUI\ApplicationPackage.cs" Link="ApplicationPackage.cs" />
     <Compile Include="..\WinUI\OfficePackage.cs" Link="OfficePackage.cs" />
     <Compile Include="..\WinUI\WorkerSession.cs" Link="WorkerSession.cs" />
+    <Compile Include="..\WinUI\CommandTrace.cs" Link="CommandTrace.cs" />
     <Compile Include="..\WinUI\DeployRRegistryConnectionReader.cs" Link="DeployRRegistryConnectionReader.cs" />
     <Content Include="..\CompanionWorker.ps1" Link="Worker\CompanionWorker.ps1" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\CompanionTransfer.ps1" Link="Worker\CompanionTransfer.ps1" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\CompanionBackup.ps1" Link="Worker\CompanionBackup.ps1" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\CompanionClient.ps1" Link="Worker\CompanionClient.ps1" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\CompanionCommandTrace.ps1" Link="Worker\CompanionCommandTrace.ps1" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\CompanionProductUpdates.ps1" Link="Worker\CompanionProductUpdates.ps1" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\CompanionStifleRClient.ps1" Link="Worker\CompanionStifleRClient.ps1" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\CompanionWinPEDrivers.ps1" Link="Worker\CompanionWinPEDrivers.ps1" CopyToPublishDirectory="PreserveNewest" />

@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+﻿#Requires -Version 7.0
 
 <#
 .SYNOPSIS
@@ -16,6 +16,7 @@
     the authenticated DeployR session. Failed uploads can leave server metadata.
     WinPE driver-pack actions require an elevated worker, use official vendor
     sources, and publish to the selected DeployR server without rebuilding boot images.
+    The WinPE status check is read-only and does not require administrator rights.
 .PARAMETER Action
     Operation to perform.
 .PARAMETER WorkDirectory
@@ -33,6 +34,9 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-17 - Add the read-only WinPEDriverStatus action that lists the WinPE driver packs already on the server.
+    2026-12-16 - Record the DeployR commands each action runs in commands.log for the app's PowerShell console.
+    2026-12-16 - Record step-definition file downloads, server inventory reads, and content-edit reads in commands.log so failed imports and page loads show what ran.
     2026-12-16 - Pass ZIP and Downloads folders to product checks and add the confirmed ProductCleanup action.
     2026-12-16 - Ignore unparseable or oversized build numbers in Office/application versions and keep a locked temporary image from failing a verified upload.
     2026-12-16 - Delete a confirmed content item after validating its current version list.
@@ -78,7 +82,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Session')]
+    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Session')]
     [string]$Action,
 
     [Parameter(Mandatory)]
@@ -98,7 +102,9 @@ $persistent = $PSBoundParameters.ContainsKey('Session')
 if ($null -eq $Session) { $Session = @{} }
 $passcode = if ($PSBoundParameters.ContainsKey('ConnectionPasscode')) { $ConnectionPasscode } else { $null }
 . (Join-Path $PSScriptRoot 'CompanionClient.ps1')
+. (Join-Path $PSScriptRoot 'CompanionCommandTrace.ps1')
 $logPath = Join-Path $WorkDirectory 'activity.log'
+$commandLogPath = Join-Path $WorkDirectory 'commands.log'
 $resultPath = Join-Path $WorkDirectory 'result.json'
 $headers = @{ 'User-Agent' = 'DeployRCompanionApp'; Accept = 'application/vnd.github+json' }
 $repoRoot = 'https://raw.githubusercontent.com/gwblok/DeployRCompanion/main/StepDefinitions'
@@ -152,7 +158,9 @@ function Save-CompanionFile {
     $destination = Get-LocalPath $Root $safe
     New-Item -ItemType Directory -Path (Split-Path $destination) -Force | Out-Null
     Write-Activity "Downloading $safe"
-    Invoke-WebRequest -Uri "$repoRoot/$(Get-EncodedPath $safe)" -Headers $headers -OutFile $destination -TimeoutSec 300
+    $uri = "$repoRoot/$(Get-EncodedPath $safe)"
+    Write-CommandTrace -Command 'Invoke-WebRequest' -Parameters ([ordered]@{ Uri = $uri; OutFile = $destination }) -Why "Downloads $safe from the Companion GitHub repository."
+    Invoke-WebRequest -Uri $uri -Headers $headers -OutFile $destination -TimeoutSec 300
     return $destination
 }
 
@@ -248,16 +256,20 @@ function Connect-CompanionServer {
     else {
         $Session.Clear()
         Write-Activity "Connecting to $Server."
+        Write-CommandTrace -Command 'Import-Module' -Parameters ([ordered]@{ Name = $ModulePath; Global = [switch]$true }) -Why 'Loads the DeployR.Utility module that ships with the DeployR client.'
         Import-Module -Name $ModulePath -Global -ErrorAction Stop
         if ([string]::IsNullOrWhiteSpace($Passcode)) {
+            Write-CommandTrace -Command 'Connect-DeployR' -Parameters ([ordered]@{ Url = $Server }) -Why 'Signs in to the DeployR server.'
             Connect-DeployR -Url $Server -ErrorAction Stop | Out-Null
         }
         else {
+            Write-CommandTrace -Command 'Connect-DeployR' -Parameters ([ordered]@{ Url = $Server; Passcode = $Passcode }) -Why 'Signs in with the server passcode; the app never shows or saves it.'
             Connect-DeployR -Url $Server -Passcode $Passcode -ErrorAction Stop | Out-Null
         }
     }
     # Check that the retained authentication still works without triggering sign-in again.
     try {
+        Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'StepDefinition' }) -Assign '$stepDefinitions' -Why 'Lists the step definitions on the server; this also confirms the sign-in works.' -Once 'list-StepDefinition'
         $Session.stepDefinitions = @(Get-DeployRMetadata -Type StepDefinition -ErrorAction Stop | Where-Object { $_ })
     }
     catch {
@@ -315,9 +327,11 @@ function Get-CompanionInventory {
         }
         'content' {
             $contentItems = if ($ContentId) {
+                Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem'; Id = $ContentId }) -Assign '$item' -Why 'Reads the selected content item with its versions.'
                 Get-DeployRMetadata -Type ContentItem -Id $ContentId -ErrorAction Stop
             }
             else {
+                Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem' }) -Assign '$contentItems' -Why 'Lists the content items on the server.' -Once 'list-ContentItem'
                 Get-DeployRMetadata -Type ContentItem -ErrorAction Stop
             }
             foreach ($content in @($contentItems | Where-Object { $_ } | Sort-Object name)) {
@@ -343,8 +357,10 @@ function Get-CompanionInventory {
             }
         }
         'boot' {
+            Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'BootImage' }) -PipeTo "Where-Object { `$_.platform -eq 'Windows' -and `$_.architecture -eq 'x64' }" -Assign '$bootImages' -Why 'Lists the x64 Windows boot images.'
             $images = @(Get-DeployRMetadata -Type BootImage -ErrorAction Stop |
                 Where-Object { $_.platform -eq 'Windows' -and $_.architecture -eq 'x64' } | Sort-Object name)
+            Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem' }) -Assign '$contentItems' -Why 'Lists the content items so each boot-image reference can be shown by name.' -Once 'list-ContentItem'
             $contentItems = @(Get-DeployRMetadata -Type ContentItem -ErrorAction Stop | Where-Object { $_ })
             $referenceFields = [ordered]@{
                 certificateContentItem = 'Certificate'
@@ -390,8 +406,10 @@ function Get-CompanionInventory {
 }
 
 function Get-ContentEditTargets {
+    Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem' }) -Assign '$contentItems' -Why 'Lists the content items whose tags and version status can be edited.' -Once 'list-ContentItem'
     foreach ($content in @(Get-DeployRMetadata -Type ContentItem -ErrorAction Stop | Where-Object { $_ } | Sort-Object name)) {
         Write-Activity "Loading editable metadata for $($content.name)."
+        Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem'; Id = [string]$content.id }) -Assign '$item' -Why 'Reads one item with its versions and tags. Companion repeats this for every content item; only the first is shown.' -Once 'edit-item-detail'
         $detail = Get-DeployRMetadata -Type ContentItem -Id $content.id -ErrorAction Stop
         if ([string]$detail.id -ne [string]$content.id) { throw 'The server returned a different content item.' }
         @{ contentId = [string]$detail.id; name = [string]$detail.name; versionNo = $null; status = ''; tags = @($detail.tags | Where-Object { $_ }) }
@@ -436,6 +454,9 @@ function Invoke-ContentMetadataEdit {
             $type = if ($isVersion) { 'ContentItemVersion' } else { 'ContentItem' }
             $lookup = @{ Type = $type; Id = $id.ToString(); ErrorAction = 'Stop' }
             if ($isVersion) { $lookup.Version = $version }
+            $traceLookup = [ordered]@{ Type = $type; Id = $id.ToString() }
+            if ($isVersion) { $traceLookup.Version = $version }
+            Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters $traceLookup -Assign '$object' -Why "Reads the current metadata for $key so the change is applied to fresh data." -Once "get-$key"
             $current = Get-DeployRMetadata @lookup
             if ($null -eq $current -or
                 ($isVersion -and ([string]$current.contentItemId -ne $id.ToString() -or [int]$current.versionNo -ne $version)) -or
@@ -470,6 +491,7 @@ function Invoke-ContentMetadataEdit {
             $errorMessage = ''
             if ($change.changed) {
                 try {
+                    Write-CommandTrace -Command 'Set-DeployRMetadata' -Parameters ([ordered]@{ Type = $change.type; Object = (New-CommandTraceRaw '$object') }) -Why "Saves the edited tags or status for $($change.key). `$object is the item or version read with Get-DeployRMetadata, with the change applied." -Once "set-$($change.key)"
                     Set-DeployRMetadata -Type $change.type -Object $change.object -ErrorAction Stop | Out-Null
                     $lookup = $change.lookup
                     $saved = Get-DeployRMetadata @lookup
@@ -499,6 +521,7 @@ function Invoke-ContentMetadataEdit {
 
 function Update-CompanionContent {
     param([object]$Item)
+    Write-CommandTrace -Command 'Set-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem'; Object = (New-CommandTraceRaw "(Get-Content -LiteralPath $(ConvertTo-CommandTraceValue $Item.sourceFile) -Raw | ConvertFrom-Json)") }) -Why "Updates the metadata of content item '$($Item.name)'."
     Set-DeployRMetadata -Type ContentItem -Object $Item.expected -ErrorAction Stop | Out-Null
     foreach ($version in @($Item.expected.versions)) {
         $folder = Join-Path (Split-Path $Item.sourceFile) "$($Item.id)\$($version.versionNo)"
@@ -506,9 +529,11 @@ function Update-CompanionContent {
         if ($Item.expected.contentItemType -eq 'Folder' -and (Test-Path -LiteralPath $compressed -PathType Leaf)) {
             # The normal update helper captures a new WIM; preserve precompressed companion exports.
             $files = @(Get-ChildItem -LiteralPath $folder -Recurse -File)
+            Write-CommandTrace -Command 'Invoke-DeployRRestMethod' -Parameters ([ordered]@{ RelativeUri = "/v1/ContentItem/$($Item.id)/Versions/$($version.versionNo)/Upload?precompressed=true"; Method = 'POST'; Form = (New-CommandTraceRaw "@{ files = Get-ChildItem -LiteralPath $(ConvertTo-CommandTraceValue $folder) -Recurse -File }") }) -Why "Uploads the already-compressed content for version $($version.versionNo) as is."
             Invoke-DeployRRestMethod -RelativeUri "/v1/ContentItem/$($Item.id)/Versions/$($version.versionNo)/Upload?precompressed=true" -Method POST -Form @{ files = $files } -ErrorAction Stop | Out-Null
         }
         else {
+            Write-CommandTrace -Command 'Update-DeployRContentItemContent' -Parameters ([ordered]@{ ContentId = $Item.id; ContentVersion = $version.versionNo; SourceFolder = $folder }) -Why "Captures and uploads the content for version $($version.versionNo)."
             Update-DeployRContentItemContent -ContentId $Item.id -ContentVersion $version.versionNo -SourceFolder $folder -ErrorAction Stop | Out-Null
         }
     }
@@ -597,10 +622,12 @@ function Get-OfficeContentMatch {
 function Get-ApplicationContentMatch {
     param([string]$Name)
     if ([string]::IsNullOrWhiteSpace($Name)) { throw 'Enter an application name.' }
+    Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem' }) -PipeTo ("Where-Object name -eq " + (ConvertTo-CommandTraceValue $Name)) -Assign '$matches' -Why 'Finds the existing content item with this name.' -Once "match-$Name"
     $matches = @(Get-DeployRMetadata -Type ContentItem -ErrorAction Stop |
         Where-Object { ([string]$_.name).Trim() -eq $Name })
     if ($matches.Count -gt 1) { throw "More than one content item is named '$Name'. Resolve the duplicate names before continuing." }
     if ($matches.Count -eq 0) { return $null }
+    Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem'; Id = [string]$matches[0].id }) -Assign '$item' -Why 'Reads the matching item with its versions.' -Once "item-$($matches[0].id)"
     $item = Get-DeployRMetadata -Type ContentItem -Id ([string]$matches[0].id) -ErrorAction Stop
     if ($null -eq $item -or [string]$item.id -ne [string]$matches[0].id) {
         throw 'The matching application content item could not be read.'
@@ -663,6 +690,7 @@ function New-ApplicationContentImage {
         throw 'The temporary application image must be outside the prepared content folder.'
     }
     Get-Command New-WindowsImage -ErrorAction Stop | Out-Null
+    Write-CommandTrace -Command 'New-WindowsImage' -Parameters ([ordered]@{ CapturePath = $Folder; ImagePath = $ImagePath; Name = 'Folder' }) -Why 'Captures the installer folder into a WIM; DeployR stores folder content as a precompressed image.'
     New-WindowsImage -CapturePath $Folder -ImagePath $ImagePath -Name 'Folder' -ErrorAction Stop | Out-Null
     if (-not (Test-Path -LiteralPath $ImagePath -PathType Leaf) -or (Get-Item -LiteralPath $ImagePath).Length -le 0) {
         throw 'The application content image was not created.'
@@ -732,7 +760,7 @@ if ($Action -eq 'Session') {
         $errorMessage = $null
         $errorKind = $null
         try {
-            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate')) { throw 'Invalid session operation.' }
+            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate')) { throw 'Invalid session operation.' }
             if ($command.resetConnection) { $connection.Clear() }
             $dashboardCredential = $null
             if ($command.dashboardCredentials) {
@@ -840,6 +868,17 @@ try {
             $result = Save-WinPEDriverPack -Make $make -StorageRoot $storageRoot
             $result | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $resultPath -Encoding utf8
             Write-Activity "Prepared $make WinPE pack $($result.version) at $($result.folder)."
+        }
+        'WinPEDriverStatus' {
+            . (Join-Path $PSScriptRoot 'CompanionWinPEDrivers.ps1')
+            $server = Get-ServerUrl ([string]$request.server)
+            if (-not $PSBoundParameters.ContainsKey('ConnectionPasscode')) { $passcode = [Console]::In.ReadLine() }
+            $clientInfo = Get-CompanionClientInfo -ModulePath ([string]$request.modulePath)
+            Connect-CompanionServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
+            $passcode = $null
+            $result = Get-WinPEDriverServerStatus
+            $result | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $resultPath -Encoding utf8
+            Write-Activity "Checked the HP, Dell and Panasonic WinPE driver packs on $server. No server changes made."
         }
         { $_ -in @('WinPEDriverCheck', 'WinPEDriverPublish') } {
             . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
@@ -998,6 +1037,7 @@ try {
             if (-not $PSBoundParameters.ContainsKey('ConnectionPasscode')) { $passcode = [Console]::In.ReadLine() }
             Connect-CompanionServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
             $passcode = $null
+            Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem'; Id = $id.ToString() }) -Assign '$item' -Why 'Reads the item again so nothing changed since you confirmed.'
             $item = Get-DeployRMetadata -Type ContentItem -Id $id.ToString() -ErrorAction Stop
             if ($null -eq $item -or [string]$item.id -ne $id.ToString() -or
                 [string]$item.name -cne [string]$request.name -or -not $item.PSObject.Properties['versions']) {
@@ -1009,6 +1049,7 @@ try {
                 throw 'The content-item versions changed since confirmation. Refresh and review them again. No deletion was requested.'
             }
             Write-Activity "Requesting deletion of content item $($item.name) [$id] and its versions."
+            Write-CommandTrace -Command 'Remove-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem'; Object = (New-CommandTraceRaw '$item') }) -Why "Deletes content item '$($item.name)' and all of its versions. This cannot be undone."
             Remove-DeployRMetadata -Type ContentItem -Object $item -ErrorAction Stop | Out-Null
             Write-Activity 'DeployR accepted the deletion request; checking the item list.'
             try { $remaining = @(Get-DeployRMetadata -Type ContentItem -ErrorAction Stop | Where-Object { [string]$_.id -eq $id.ToString() }) }
@@ -1025,6 +1066,7 @@ try {
             $passcode = $null
             $names = if ($Action -eq 'OfficeStatus') { @([string]$request.name) } else { @($request.names) }
             if ($names.Count -eq 0) { throw 'Select an application to check.' }
+            Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem' }) -Assign '$inventory' -Why 'Lists every content item so the app can find the application by name.' -Once 'list-ContentItem'
             $inventory = @(Get-DeployRMetadata -Type ContentItem -ErrorAction Stop)
             $statuses = @(foreach ($requestedName in $names) {
                 $name = ([string]$requestedName).Trim()
@@ -1033,6 +1075,7 @@ try {
                     Where-Object { ([string]$_.name).Trim() -eq $name })
                 if ($matches.Count -gt 1) { throw "More than one content item is named '$name'. Resolve the duplicate names." }
                 $item = if ($matches.Count) {
+                    Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem'; Id = [string]$matches[0].id }) -Assign '$item' -Why "Reads '$name' with its versions to see which builds are already uploaded." -Once "item-$($matches[0].id)"
                     Get-DeployRMetadata -Type ContentItem -Id $matches[0].id -ErrorAction Stop
                 } else { $null }
                 if ($matches.Count -and ($null -eq $item -or [string]$item.id -ne [string]$matches[0].id)) {
@@ -1231,12 +1274,14 @@ try {
                     New-ApplicationContentImage -Folder $folder -Installer $installer -ImagePath $imagePath
                     if (-not $existing) {
                         Write-Activity "Creating folder-type application '$name' through DeployR."
+                        Write-CommandTrace -Command 'New-DeployRContentItem' -Parameters ([ordered]@{ Name = $name; Description = $itemDescription; Type = 'Folder'; Purpose = 'Application'; Tags = $itemTags }) -Assign '$existing' -Why 'Creates the content item that will hold the application versions.'
                         $existing = New-DeployRContentItem -Name $name -Description $itemDescription -Type Folder -Purpose Application -Tags $itemTags -ErrorAction Stop
                         if (-not $existing.id) { throw 'The server did not return the new content item ID. Check the server before retrying.' }
                     }
                     $id = [string]$existing.id
                     if (-not [guid]::TryParse($id, [ref]([guid]::Empty))) { throw 'The server returned an invalid content item ID.' }
                     if ($scheduled -or $stifleRClient) {
+                        Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem'; Id = $id }) -Assign '$existing' -Why 'Reads the item again to make sure it did not change while the content was prepared.' -Once "reread-$id"
                         $existing = Get-DeployRMetadata -Type ContentItem -Id $id -ErrorAction Stop
                         if ($null -eq $existing -or [string]$existing.id -ne $id -or
                             [string]$existing.contentItemType -notin @('1', 'Folder') -or
@@ -1257,6 +1302,7 @@ try {
                         if ($scheduled -and -not $request.createNewVersion) {
                             Write-Activity "Overwrite requested, but $(@($replacement).Count) content versions exist. Appending a new version instead."
                         }
+                        Write-CommandTrace -Command 'New-DeployRContentItemVersion' -Parameters ([ordered]@{ ContentItemId = $id; Description = $versionDescription; InstallationCommandLine = $installCommand; Tags = $versionTags }) -Assign '$version' -Why 'Adds a new version to the content item.'
                         $version = New-DeployRContentItemVersion -ContentItemId $id -Description $versionDescription `
                             -InstallationCommandLine $installCommand -Tags $versionTags -ErrorAction Stop
                         $versionNumber = [int]$version.versionNo
@@ -1270,8 +1316,10 @@ try {
                         Write-Activity "Overwriting DeployR content version $versionNumber. Existing references will use the new content; its status will be $targetStatusName."
                     }
                     $upload = @{ files = Get-Item -LiteralPath $imagePath -ErrorAction Stop }
+                    Write-CommandTrace -Command 'Invoke-DeployRRestMethod' -Parameters ([ordered]@{ RelativeUri = "/v1/ContentItem/$id/Versions/$versionNumber/Upload?precompressed=true"; Method = 'POST'; Form = (New-CommandTraceRaw "@{ files = Get-Item -LiteralPath $(ConvertTo-CommandTraceValue $imagePath) }") }) -Why 'Uploads the WIM as the content of this version.'
                     Invoke-DeployRRestMethod -RelativeUri "/v1/ContentItem/$id/Versions/$versionNumber/Upload?precompressed=true" `
                         -Method POST -Form $upload -ErrorAction Stop | Out-Null
+                    Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItemVersion'; Id = $id; Version = $versionNumber }) -Assign '$version' -Why 'Reads the version back to confirm the upload.'
                     $version = Get-DeployRMetadata -Type ContentItemVersion -Id $id -Version $versionNumber -ErrorAction Stop
                     if ($null -eq $version) { throw "The uploaded version $versionNumber could not be read back." }
                     if ([int]$version.versionNo -ne $versionNumber -or $version.contentSize -le 0) {
@@ -1281,11 +1329,15 @@ try {
                     $version.status = $targetStatus
                     $version.installationCommandLine = $installCommand
                     $version.tags = @($versionTags)
+                    Write-CommandTrace -Note "Set the version's description, status, install command and tags (status $targetStatusName) on `$version, then save it."
+                    Write-CommandTrace -Command 'Set-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItemVersion'; Object = (New-CommandTraceRaw '$version') }) -Why 'Saves the version metadata.'
                     Set-DeployRMetadata -Type ContentItemVersion -Object $version -ErrorAction Stop | Out-Null
                     $item = Get-DeployRMetadata -Type ContentItem -Id $id -ErrorAction Stop
                     if ($null -eq $item) { throw "The uploaded content item $id could not be read back." }
                     $item.description = $itemDescription
                     $item.tags = @($itemTags)
+                    Write-CommandTrace -Note "Set the item's description and tags on `$item, then save it."
+                    Write-CommandTrace -Command 'Set-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem'; Object = (New-CommandTraceRaw '$item') }) -Why 'Saves the content item metadata.'
                     Set-DeployRMetadata -Type ContentItem -Object $item -ErrorAction Stop | Out-Null
                     $savedItem = Get-DeployRMetadata -Type ContentItem -Id $id -ErrorAction Stop
                     $savedVersion = Get-DeployRMetadata -Type ContentItemVersion -Id $id -Version $versionNumber -ErrorAction Stop
@@ -1640,10 +1692,19 @@ try {
                 Write-Activity "$verb $($item.type) $($item.name) ($($item.id))."
                 if ($itemAction -eq 'Update') {
                     if ($item.type -eq 'ContentItem') { Update-CompanionContent -Item $item }
-                    else { Set-DeployRMetadata -Type StepDefinition -Object $item.expected -ErrorAction Stop | Out-Null }
+                    else {
+                        Write-CommandTrace -Command 'Set-DeployRMetadata' -Parameters ([ordered]@{ Type = 'StepDefinition'; Object = (New-CommandTraceRaw "(Get-Content -LiteralPath $(ConvertTo-CommandTraceValue $item.sourceFile) -Raw | ConvertFrom-Json)") }) -Why "Replaces the existing step definition '$($item.name)' with the downloaded file."
+                        Set-DeployRMetadata -Type StepDefinition -Object $item.expected -ErrorAction Stop | Out-Null
+                    }
                 }
-                elseif ($item.type -eq 'ContentItem') { Import-DeployRContentItem -SourceFile $item.sourceFile -ErrorAction Stop | Out-Null }
-                else { Import-DeployRStepDefinition -SourceFile $item.sourceFile -ErrorAction Stop | Out-Null }
+                elseif ($item.type -eq 'ContentItem') {
+                    Write-CommandTrace -Command 'Import-DeployRContentItem' -Parameters ([ordered]@{ SourceFile = $item.sourceFile }) -Why "Creates the content item '$($item.name)' from the downloaded file."
+                    Import-DeployRContentItem -SourceFile $item.sourceFile -ErrorAction Stop | Out-Null
+                }
+                else {
+                    Write-CommandTrace -Command 'Import-DeployRStepDefinition' -Parameters ([ordered]@{ SourceFile = $item.sourceFile }) -Why "Creates the step definition '$($item.name)' from the downloaded file."
+                    Import-DeployRStepDefinition -SourceFile $item.sourceFile -ErrorAction Stop | Out-Null
+                }
             }
             @{ downloadRoot = $downloadRoot; server = $server; checkedAt = [DateTimeOffset]::UtcNow.ToString('o'); counts = $counts } | ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
             Write-Activity "Import complete. Created: $($counts.Create), updated: $($counts.Update), reused: $($counts.Reuse), skipped: $($counts.Skip). Downloads: $downloadRoot"

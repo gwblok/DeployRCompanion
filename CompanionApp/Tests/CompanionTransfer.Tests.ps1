@@ -8,6 +8,7 @@
     Author: Copilot
     Created: 2026-12-15
     Change History:
+    2026-12-16 - Verify DeployR commands are recorded in commands.log.
     2026-12-15 - Cover transfer dependency discovery, staging, conflicts and failures.
     2026-12-15 - Exercise real export reference shapes, pinned version IDs and WIM names.
     2026-12-15 - Verify built-in dependencies are never exported or imported and destination versions are checked.
@@ -173,6 +174,8 @@ try {
     $inventoryResult = Get-Content -LiteralPath (Join-Path $work 'result.json') -Raw | ConvertFrom-Json
     Assert-True ($inventoryResult.taskSequences.Count -eq 2 -and $inventoryResult.contentItems.Count -eq 1 -and $inventoryResult.stepDefinitions.Count -eq 1) 'worker dispatch and inventory protocol'
     $activity = Get-Content -LiteralPath (Join-Path $work 'activity.log') -Raw
+    $workerTrace = Get-Content -LiteralPath (Join-Path $work 'commands.log') -Raw
+    Assert-True (@($workerTrace -split "`n" | Where-Object { $_ -match 'Get-DeployRMetadata -Type' }).Count -ge 3) 'worker TransferInventory records its DeployR commands'
     foreach ($type in @('TaskSequence', 'ContentItem', 'StepDefinition')) {
         Assert-True ($activity -match "Loading $type inventory" -and $activity -match "Loaded \d+ $type items in") "worker reports $type inventory progress"
     }
@@ -204,8 +207,11 @@ try {
     $global:transferSourceExportMarker = 'different from export file'
     Assert-Throws { New-TransferPlan -Server 'https://source.example' -Items $selected } 'changed during export'
     $global:transferSourceExportMarker = ''
+    $commandLogPath = Join-Path $fixture 'commands.log'
     $prepared = New-TransferPlan -Server 'https://source.example' -Items $selected
-    Assert-True ($prepared.counts.total -eq 4 -and $prepared.counts.dependencies -eq 3) 'recursive dependencies and child task sequence'
+    $traceText = Get-Content -LiteralPath $commandLogPath -Raw
+    Assert-True ($traceText -match 'Export-DeployRContentItem -Id' -and $traceText -match 'Export-DeployRStepDefinition -Id' -and $traceText -match 'Export-DeployRTaskSequence -Id') 'transfer prepare records each DeployR export command'
+    Assert-True ($prepared.counts.total -eq 4 -and $prepared.counts.dependencies -eq 3)     'recursive dependencies and child task sequence'
     $stagedContent = Join-Path (Split-Path $prepared.planPath) "ContentItem\$content\$content"
     Assert-True ((Test-Path (Join-Path $stagedContent "1\$content.wim")) -and (Test-Path (Join-Path $stagedContent "2\$content.wim"))) 'all versions remain WIM files'
     Assert-True ([IO.File]::ReadAllText((Join-Path $stagedContent "1\$content.wim")) -eq 'WIM version 1') 'non-ID export filename renamed without recompression'
@@ -238,6 +244,8 @@ try {
     $preflight = Get-TransferPreflight $loaded 'https://target.example'
     $result = Invoke-TransferApply $loaded 'https://target.example' (New-Choices $preflight) $true
     Assert-True $result.success 'overwrite and dependent imports succeed'
+    $traceText = Get-Content -LiteralPath $commandLogPath -Raw
+    Assert-True ($traceText -match 'Invoke-DeployRRestMethod -RelativeUri' -and $traceText -match 'Import-DeployRTaskSequence|Invoke-DeployRRestMethod -RelativeUri ''/v1/TaskSequence') 'transfer apply records the import commands'
     Assert-True (@($global:transferWrites | Where-Object { $_ -like '*precompressed=true' }).Count -eq 2) 'every WIM version uploaded without recompression'
     Assert-True (-not (Test-Path $prepared.planPath)) 'successful staging removed'
     Assert-True ($global:transferWrites[-1] -eq "TaskSequence/$ts") 'child task sequence imported before parent'

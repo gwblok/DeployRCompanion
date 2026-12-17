@@ -190,6 +190,27 @@ Panasonic drivers from the respective official source. It creates folder-type
 DriverPack content; it does not modify or rebuild boot images. Remote publishing
 requires the connected identity to have content write permission.
 
+**Already on the DeployR server** shows an HP, Dell, and Panasonic card before
+you download anything. Companion checks the connected server when you open the
+page, connect, choose **Refresh server status**, or publish a pack. The check is
+read-only and does not need administrator rights. Each card shows:
+
+- The pack version of the newest Active content version with uploaded files (or
+  the newest uploaded version when none is Active), its content version number,
+  status, and last update.
+- Up to four other versions, for example `v1: 3.30 | Deprecated`.
+- **Not on server** when `Driver Pack - {make} - WinPE` doesn't exist yet,
+  **No content** when no version has uploaded files, or **Check failed** with
+  the reason (for example, duplicate items or an item of the wrong type).
+
+The pack version comes from the description Companion writes when it publishes,
+such as `WinPE HP driver pack 3.40; source: ...`. Versions created another way
+show **Version not recorded** with their description. After you prepare a pack,
+the summary says whether that version is already on the server. This uses the
+last check, and publishing checks the server again before it writes. The cards
+don't compare the server against the vendor's newest online package; **Download
+and prepare drivers** finds that.
+
 1. Select the manufacturer and choose **Download and prepare drivers**. Companion
    discovers and extracts the current vendor package. HP packages use an
    HP-signed extraction executable; driver installation is not run. Preparation
@@ -861,19 +882,58 @@ image. It prompts for the passcode; omit `-Passcode` to use interactive sign-in.
 Running the command changes the server, and the image status should be monitored
 until generation completes.
 
-### PowerShell learning panel
+### PowerShell window: examples and live console
 
-Choose **PowerShell** in the top bar to open the right-hand learning panel.
+Choose **PowerShell** in the top bar to open a separate window, **DeployR Companion -
+PowerShell**, with two tabs. It stays open next to the app, follows the section you are
+on and the app's light or dark theme, and closes with Companion. Messages about the
+window, such as "No commands yet" when copying an empty Live tab, appear in the window
+itself.
+
+#### Examples tab
+
 Changing sections loads standalone examples for that area; actions also append
 relevant PowerShell equivalents as they run. Choose **Copy** to copy the displayed
-examples and recent action history. The panel is a read-only guide, not a terminal:
+examples and recent action history. The tab is a read-only guide, not a terminal:
 copying or viewing commands does not execute them. Review placeholders, permissions,
 target servers, and destructive-operation warnings before running anything.
 
 Passcodes, tokens, and Dashboard credentials are never included. Some workflows
-combine PowerShell with local C# packaging or Dashboard-authenticated APIs; the panel
+combine PowerShell with local C# packaging or Dashboard-authenticated APIs; the tab
 labels these limits rather than claiming its example is the exact code Companion ran.
 Sections that are not implemented show that status instead of inventing an operation.
+
+#### Live tab
+
+The Live tab shows the real PowerShell commands Companion's worker runs, as it runs them.
+Unlike the Examples tab, these are the commands the worker actually executed, so you can
+watch the GUI and learn the DeployR cmdlets at the same time. The window opens on Examples
+until commands have run, then opens on Live; it also switches to Live when commands start
+arriving, until you pick a tab yourself.
+
+Each operation gets a header, then the commands (`PS>` prefix), a short comment on why
+each step happens, and a final `Completed`, `Failed` or `Cancelled` line. Use
+**Commands only** to hide operation headings, explanations, and results in the feed
+and exported script. **Follow** keeps the latest result in view; turn it off to read
+earlier commands. **Clear** empties the Live tab.
+
+**Copy as script** and **Save as .ps1** turn what the Live tab showed into a script with
+a help header and one sign-in. Review it before running: it repeats the commands but
+not Companion's checks between them, and it may rely on variables set by earlier lines.
+
+Passcodes, tokens and passwords are never shown. The passcode appears as
+`-Passcode (Read-Host 'DeployR passcode' -MaskInput)`, so the script prompts for it.
+
+Limits: the Live tab covers the DeployR cmdlet steps: step-definition downloads and imports,
+server inventory and content-edit reads, application, Office and StifleR client uploads,
+transfer, WinPE driver packs and backup. Reads that repeat per item are shown once with a
+note that they repeat. It does not yet
+show steps that are C# only or not DeployR cmdlets: Office WIM capture, Dashboard API
+uploads, MSI and signature checks, and product upgrades; the Examples tab covers those with
+illustrative snippets. The SQLite backup appears as a
+note because it has no cmdlet. A transfer uses one worker per server, so the Live tab
+shows both servers' commands, each after its own `Connect-DeployR` line. It keeps
+the latest 3,000 lines and clears when Companion closes.
 
 ### Activate versions and bulk-edit content metadata
 

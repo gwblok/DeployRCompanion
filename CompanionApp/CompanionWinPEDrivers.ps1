@@ -19,11 +19,16 @@
     Author: Copilot
     Created: 2026-12-15
     Change History:
+    2026-12-17 - Report which HP, Dell and Panasonic WinPE driver packs and versions are already on the server, without changing it.
+    2026-12-16 - Record the driver-pack publish commands for the app's PowerShell console.
     2026-12-16 - Accept HP extraction exit code 1168 after validating the extracted driver tree.
     2026-12-16 - Tolerate ZIP files listed before their folders, reject encoded path separators in Panasonic file names, and keep a locked temporary folder from failing a staged pack.
     2026-12-16 - Support remote publishing using locally staged WinPE driver content.
     2026-12-15 - Add safe vendor discovery, local staging, and guarded DeployR publishing for WinPE driver packs.
 #>
+
+# Loaded here so the script also works when dot-sourced on its own; the trace is skipped when no log path is set.
+if (-not (Get-Command Write-CommandTrace -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'CompanionCommandTrace.ps1') }
 
 
 function Get-WinPEDriverContentName {
@@ -723,16 +728,27 @@ function Assert-WinPEDriverDeployRItem {
 }
 
 function Get-WinPEDriverCurrentState {
-    param([Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic')][string]$Make)
+    param(
+        [Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic')][string]$Make,
+        # The status scan lists content items once for all makes. Publishing omits this so it always reads the current list.
+        [AllowEmptyCollection()][object[]]$Inventory
+    )
     $Make = @('HP', 'Dell', 'Panasonic') | Where-Object { $_ -ieq $Make } | Select-Object -First 1
     if (-not $Make) { throw 'Supported WinPE driver-pack makes are HP, Dell, and Panasonic.' }
     $name = Get-WinPEDriverContentName -Make $Make
-    $matches = @(Get-DeployRMetadata -Type ContentItem -ErrorAction Stop |
-        Where-Object { [string]$_.name -ieq $name })
+    if ($PSBoundParameters.ContainsKey('Inventory')) {
+        $matches = @($Inventory | Where-Object { [string]$_.name -ieq $name })
+    }
+    else {
+        Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem' }) -PipeTo ("Where-Object name -eq " + (ConvertTo-CommandTraceValue $name)) -Assign '$matches' -Why "Looks for the existing '$name' driver-pack content item." -Once "match-$name"
+        $matches = @(Get-DeployRMetadata -Type ContentItem -ErrorAction Stop |
+            Where-Object { [string]$_.name -ieq $name })
+    }
     if ($matches.Count -gt 1) { throw "Duplicate DeployR content items are named '$name'. Resolve the duplicates before continuing." }
     if ($matches.Count -eq 0) {
         return @{ id = ''; latestVersion = 0; versions = @(); item = $null; stateToken = (Get-WinPEDriverStateToken -Name $name -Item $null) }
     }
+    Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem'; Id = [string]$matches[0].id }) -Assign '$item' -Why 'Reads the item with its versions to find the latest driver-pack version.' -Once "item-$($matches[0].id)"
     $item = Get-DeployRMetadata -Type ContentItem -Id ([string]$matches[0].id) -ErrorAction Stop
     if ($null -eq $item -or [string]$item.id -cne [string]$matches[0].id) {
         throw "The matching '$name' content item could not be read."
@@ -762,6 +778,67 @@ function Get-WinPEDriverPublishCheck {
     param([Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic')][string]$Make)
     $state = Get-WinPEDriverCurrentState -Make $Make
     return @{ make = $Make; id = $state.id; latestVersion = $state.latestVersion; versions = @($state.versions); stateToken = $state.stateToken }
+}
+
+function Get-WinPEDriverPackVersionFromDescription {
+    param([AllowEmptyString()][string]$Description, [Parameter(Mandatory)][string]$Make)
+    # Matches the description Invoke-WinPEDriverPublish writes; manually created versions return an empty string.
+    $match = [regex]::Match($Description, "^WinPE $([regex]::Escape($Make)) driver pack (?<version>[A-Za-z0-9._ -]{1,80}?); source: ",
+        [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    if ($match.Success) { return $match.Groups['version'].Value.Trim() }
+    return ''
+}
+
+function ConvertTo-WinPEDriverStatusName {
+    param([AllowNull()][object]$Status)
+    # DeployR.Utility's DeployRStatus enum: Active = 0, Deprecated = 1, In_Development = 2.
+    $names = @{ '0' = 'Active'; '1' = 'Deprecated'; '2' = 'In_Development' }
+    $text = [string]$Status
+    if ($names.ContainsKey($text)) { return $names[$text] }
+    return $text
+}
+
+function ConvertTo-WinPEDriverIsoDate {
+    param([AllowNull()][object]$Value)
+    if ($Value -is [datetime] -or $Value -is [DateTimeOffset]) { return $Value.ToString('o') }
+    $text = [string]$Value
+    $seconds = 0L
+    # DeployR may return Unix seconds; other client versions return ISO dates.
+    if ($text -and [long]::TryParse($text, [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$seconds)) {
+        try { return [DateTimeOffset]::FromUnixTimeSeconds($seconds).ToString('o') }
+        catch { return $text }
+    }
+    return $text
+}
+
+function Get-WinPEDriverServerStatus {
+    # Read-only. Each make is checked separately so one bad item does not hide the others.
+    Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem' }) -Assign '$inventory' -Why 'Lists every content item once to look for the HP, Dell and Panasonic WinPE driver packs.' -Once 'list-ContentItem'
+    $inventory = @(Get-DeployRMetadata -Type ContentItem -ErrorAction Stop | Where-Object { $null -ne $_ })
+    $packs = foreach ($make in @('HP', 'Dell', 'Panasonic')) {
+        $name = Get-WinPEDriverContentName -Make $make
+        try {
+            $state = Get-WinPEDriverCurrentState -Make $make -Inventory $inventory
+            $versions = @(@($state.item.versions) | Where-Object { $null -ne $_ } | Sort-Object { [int]$_.versionNo } -Descending | ForEach-Object {
+                [ordered]@{
+                    versionNo = [int]$_.versionNo
+                    status = ConvertTo-WinPEDriverStatusName $_.status
+                    packVersion = Get-WinPEDriverPackVersionFromDescription -Description ([string]$_.description) -Make $make
+                    description = [string]$_.description
+                    lastModifiedDate = ConvertTo-WinPEDriverIsoDate $_.lastModifiedDate
+                    contentSize = [long]$_.contentSize
+                }
+            })
+            [ordered]@{
+                make = $make; name = $name; exists = ($state.id.Length -gt 0); id = $state.id
+                latestVersion = $state.latestVersion; versions = $versions; error = ''
+            }
+        }
+        catch {
+            [ordered]@{ make = $make; name = $name; exists = $false; id = ''; latestVersion = 0; versions = @(); error = $_.Exception.Message }
+        }
+    }
+    return [ordered]@{ packs = @($packs) }
 }
 
 function Invoke-WinPEDriverPublish {
@@ -797,6 +874,7 @@ function Invoke-WinPEDriverPublish {
     $name = Get-WinPEDriverContentName -Make $Make
     try {
         # Capture first. A local preparation or WIM error must not create server metadata.
+        Write-CommandTrace -Command 'New-WindowsImage' -Parameters ([ordered]@{ CapturePath = $Folder; ImagePath = $ImagePath; Name = 'Folder' }) -Why 'Captures the prepared driver folder into a WIM, which DeployR stores as precompressed content.'
         New-WindowsImage -CapturePath $Folder -ImagePath $ImagePath -Name 'Folder' -ErrorAction Stop | Out-Null
         if (-not (Test-Path -LiteralPath $ImagePath -PathType Leaf) -or (Get-Item -LiteralPath $ImagePath).Length -le 0) {
             throw 'The precompressed WinPE driver image was not created.'
@@ -819,10 +897,12 @@ function Invoke-WinPEDriverPublish {
         $item = $state.item
         if (-not $item) {
             $writeStarted = $true
+            Write-CommandTrace -Command 'New-DeployRContentItem' -Parameters ([ordered]@{ Name = $name; Description = "Generated by DeployR Companion from the official $Make WinPE x64 driver pack."; Type = 'Folder'; Purpose = 'DriverPack' }) -Assign '$item' -Why 'Creates the driver-pack content item the first time.'
             $item = New-DeployRContentItem -Name $name -Description "Generated by DeployR Companion from the official $Make WinPE x64 driver pack." `
                 -Type Folder -Purpose DriverPack -ErrorAction Stop
             if (-not $item.id) { throw 'DeployR did not return the new driver-pack content item ID.' }
             $contentId = [string]$item.id
+            Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem'; Id = $contentId }) -Assign '$item' -Why 'Reads the new item back.'
             $item = Get-DeployRMetadata -Type ContentItem -Id $contentId -ErrorAction Stop
             if ($null -eq $item) { throw 'The newly created WinPE driver-pack content item could not be read back.' }
             Assert-WinPEDriverDeployRItem -Item $item -Name $name
@@ -838,6 +918,7 @@ function Invoke-WinPEDriverPublish {
         if ($shouldAppend) {
             $expectedNext = $state.latestVersion + 1
             $writeStarted = $true
+            Write-CommandTrace -Command 'New-DeployRContentItemVersion' -Parameters ([ordered]@{ ContentItemId = $contentId; Description = "WinPE $Make driver pack $Version; source: $SourceUrl"; DriverManufacturer = $Make; DriverModel = 'WinPE' }) -Assign '$createdVersion' -Why 'Adds a new version for this driver-pack build.'
             $createdVersion = New-DeployRContentItemVersion -ContentItemId $contentId `
                 -Description "WinPE $Make driver pack $Version; source: $SourceUrl" `
                 -DriverManufacturer $Make -DriverModel 'WinPE' -ErrorAction Stop
@@ -853,8 +934,10 @@ function Invoke-WinPEDriverPublish {
 
         $upload = @{ files = Get-Item -LiteralPath $ImagePath -ErrorAction Stop }
         $writeStarted = $true
+        Write-CommandTrace -Command 'Invoke-DeployRRestMethod' -Parameters ([ordered]@{ RelativeUri = "/v1/ContentItem/$contentId/Versions/$versionNumber/Upload?precompressed=true"; Method = 'POST'; Form = (New-CommandTraceRaw "@{ files = Get-Item -LiteralPath $(ConvertTo-CommandTraceValue $ImagePath) }") }) -Why 'Uploads the WIM as the content of this version.'
         Invoke-DeployRRestMethod -RelativeUri "/v1/ContentItem/$contentId/Versions/$versionNumber/Upload?precompressed=true" `
             -Method POST -Form $upload -ErrorAction Stop | Out-Null
+        Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItemVersion'; Id = $contentId; Version = $versionNumber }) -Assign '$uploaded' -Why 'Reads the version back to confirm the upload.'
         $uploaded = Get-DeployRMetadata -Type ContentItemVersion -Id $contentId -Version $versionNumber -ErrorAction Stop
         if ($null -eq $uploaded -or [int]$uploaded.versionNo -ne $versionNumber -or [long]$uploaded.contentSize -le 0) {
             throw "DeployR upload for $contentId version $versionNumber could not be confirmed; Active status was not applied."
@@ -870,6 +953,8 @@ function Invoke-WinPEDriverPublish {
         $uploaded.driverModel = 'WinPE'
         $uploaded.tags = @($versionTags)
         $uploaded.status = 0
+        Write-CommandTrace -Note "Set `$uploaded.description, driverManufacturer ('$Make'), driverModel ('WinPE') and status 0 (Active), then save it."
+        Write-CommandTrace -Command 'Set-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItemVersion'; Object = (New-CommandTraceRaw '$uploaded') }) -Why 'Marks the version Active and records the driver manufacturer and model.'
         Set-DeployRMetadata -Type ContentItemVersion -Object $uploaded -ErrorAction Stop | Out-Null
 
         $savedItem = Get-DeployRMetadata -Type ContentItem -Id $contentId -ErrorAction Stop

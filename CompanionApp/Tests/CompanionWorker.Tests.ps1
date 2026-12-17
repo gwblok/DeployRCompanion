@@ -12,6 +12,7 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-16 - Verify inventory reads, editable-content reads, and step-definition downloads appear in commands.log.
     2026-12-16 - Test confirmed content deletion, stale versions, and rejected deletion.
     2026-12-16 - Verify boot-image generation status uses DeployR's lastGeneratedStatus field.
     2026-12-10 - Initial worker integration tests.
@@ -267,6 +268,14 @@ function Invoke-DeployRRestMethod {
         }
     }
 
+    # The PowerShell window shows each run's commands.log; reads and downloads must appear there too.
+    function Assert-TracedCommand {
+        param([string]$Name, [string]$Pattern)
+        $commands = @(Get-Content -LiteralPath (Join-Path $root $Name 'commands.log') -ErrorAction SilentlyContinue |
+            ForEach-Object { $_ | ConvertFrom-Json } | Where-Object kind -eq 'Command' | ForEach-Object text)
+        if (-not ($commands | Where-Object { $_ -like $Pattern })) { throw "The $Name run did not trace '$Pattern'. Traced: $($commands -join ' | ')" }
+    }
+
     # Inventory must reuse authentication, exclude built-ins, and never write metadata.
     $inventorySession = @{}
     @(
@@ -291,6 +300,7 @@ function Invoke-DeployRRestMethod {
     $inventoryRequest.section = 'content'
     $inventory = Invoke-FixtureOperation -Name 'inventory-content' -Action Inventory -Request $inventoryRequest -Session $inventorySession
     if ($inventory.items.Count -ne 1 -or $inventory.items[0].id -ne $contentId) { throw 'Content inventory was not returned.' }
+    Assert-TracedCommand 'inventory-content' '$contentItems = Get-DeployRMetadata -Type ContentItem'
     $taggedContent = $contentMetadata | ConvertTo-Json -Depth 10 | ConvertFrom-Json
     $taggedContent.tags = @('item-tag', 'shared')
     $taggedContent.versions[0] | Add-Member -NotePropertyName tags -NotePropertyValue @('version-tag', 'stable')
@@ -305,6 +315,7 @@ function Invoke-DeployRRestMethod {
     if ($detail -notlike '*Content item tags: item-tag, shared*' -or
         $firstVersion.status -ne 'Active' -or ($firstVersion.tags -join ',') -ne 'version-tag,stable' -or
         $secondVersion.status -ne 'Draft' -or $secondVersion.tags.Count -ne 0) { throw 'Full content-item tags and individual version tags were not shown.' }
+    Assert-TracedCommand 'inventory-content-tags' "`$item = Get-DeployRMetadata -Type ContentItem -Id '$contentId'"
     $taggedContent.tags = $null
     $taggedContent | ConvertTo-Json -Depth 10 | Set-Content "$env:COMPANION_TEST_LOG.existing"
     $inventory = Invoke-FixtureOperation -Name 'inventory-content-no-tags' -Action Inventory -Request $inventoryRequest -Session $inventorySession
@@ -383,6 +394,8 @@ function Invoke-DeployRRestMethod {
     $inventoryRequest.section = 'boot'
     $inventory = Invoke-FixtureOperation -Name 'inventory-boot' -Action Inventory -Request $inventoryRequest -Session $inventorySession
     if ($inventory.items.Count -ne 1 -or $inventory.items[0].references.Count -ne 5) { throw 'Boot inventory did not return one Windows x64 image and its five reference slots.' }
+    Assert-TracedCommand 'inventory-boot' '$bootImages = Get-DeployRMetadata -Type BootImage | Where-Object *'
+    Assert-TracedCommand 'inventory-boot' '$contentItems = Get-DeployRMetadata -Type ContentItem'
     if ($inventory.items[0].details -notlike '*Status: Pending*' -or
         $inventory.items[0].details -notlike '*Last generation status: Generating...*') {
         throw 'Boot inventory did not report both the image state and the current generation status.'
@@ -454,6 +467,8 @@ function Invoke-DeployRRestMethod {
     $beforeEdits = @(Get-Content $env:COMPANION_TEST_LOG).Count
     $editable = Invoke-FixtureOperation -Name 'editable-inventory' -Action EditInventory -Request $editBase -Session $editSession
     if ($editable.targets.Count -ne 3) { throw 'The editor must expose item tags and both explicit version rows.' }
+    Assert-TracedCommand 'editable-inventory' '$contentItems = Get-DeployRMetadata -Type ContentItem'
+    Assert-TracedCommand 'editable-inventory' "`$item = Get-DeployRMetadata -Type ContentItem -Id '$contentId'"
     Assert-NoFixtureWrites -Since $beforeEdits
     $editRequest = $editBase.Clone()
     $editRequest.confirmed = $true
@@ -528,6 +543,7 @@ function Invoke-DeployRRestMethod {
     $before = @(Get-Content $env:COMPANION_TEST_LOG).Count
     $scan = Invoke-FixtureOperation -Name 'scan-guid' -Action Preflight -Request $request -Session $policySession
     Assert-NoFixtureWrites -Since $before
+    Assert-TracedCommand 'scan-guid' 'Invoke-WebRequest -Uri ''https://*/StepDefJSONs/*'' -OutFile *'
     if (@($scan.items | Where-Object { $_.id -eq $stepIds[0] -and $_.action -eq 'Update' }).Count -ne 1) {
         throw 'The scan did not identify an existing step GUID.'
     }

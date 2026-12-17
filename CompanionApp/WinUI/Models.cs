@@ -108,6 +108,8 @@ public sealed class CompanionDefinition
     public string ReferenceSummary => ReferencedContentItems.Count == 0
         ? "No referenced content"
         : string.Join(", ", ReferencedContentItems.Select(item => item.Name).Distinct());
+    // List rows use ToString as their accessible name; without this, screen readers announce the type name.
+    public override string ToString() => Name;
 }
 
 public sealed class CompanionReference
@@ -130,6 +132,7 @@ public sealed class ServerInventoryItem
     public string Details { get; set; } = "";
     public List<BootContentReference> References { get; set; } = [];
     public List<ContentEditTarget> Versions { get; set; } = [];
+    public override string ToString() => Name;
 }
 
 public sealed class ContentEditTarget
@@ -144,6 +147,7 @@ public sealed class ContentEditTarget
     public string Summary => $"{(VersionNo is null ? "Content item" : Status)} | Tags: {(Tags.Count == 0 ? "None" : string.Join(", ", Tags))}";
     public bool CanActivate => VersionNo is not null && Status != "Active";
     public string AutomationId => $"ContentVersion_{VersionNo}";
+    public override string ToString() => Title;
 }
 
 public sealed class ContentEditInventory

@@ -130,7 +130,6 @@
             <Grid x:Name="MainContentGrid" Margin="24,8,24,16" RowSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="0" />
                 </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -150,6 +149,7 @@
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <Button x:Name="PowerShellGuideToggle" Content="PowerShell" Click="PowerShellGuideToggle_Click"
+                                ToolTipService.ToolTip="Open the PowerShell window: examples for this page and the live commands Companion runs"
                                 AutomationProperties.AutomationId="PowerShellGuideToggle" />
                         <ComboBox x:Name="ServerProfilePicker" PlaceholderText="DeployR server" MinWidth="160" MaxWidth="260"
                                   DisplayMemberPath="Name" SelectionChanged="ServerProfile_Changed"
@@ -278,6 +278,54 @@
                     <ScrollViewer x:Name="WinPEPane" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                         <StackPanel Spacing="16" MaxWidth="1000" HorizontalAlignment="Stretch">
                             <TextBlock x:Name="WinPEAvailability" TextWrapping="Wrap" AutomationProperties.AutomationId="WinPEAvailability" />
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="Already on the DeployR server" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                                        <TextBlock x:Name="WinPEServerStatus" Text="Connect to DeployR to see which WinPE driver packs are already uploaded."
+                                                   TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="WinPEServerStatus" />
+                                    </StackPanel>
+                                    <Button x:Name="WinPEServerRefresh" Grid.Column="1" Content="Refresh server status" VerticalAlignment="Bottom" IsEnabled="False"
+                                            Click="WinPEServerRefresh_Click" AutomationProperties.AutomationId="WinPEServerRefresh" />
+                                </Grid>
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="16"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Text="HP" Style="{ThemeResource CaptionTextBlockStyle}" />
+                                            <TextBlock x:Name="WinPEServerHP" Text="Connect to check" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.AutomationId="WinPEServerHP" />
+                                            <TextBlock x:Name="WinPEServerHPDetail" Text="Driver Pack - HP - WinPE" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="WinPEServerHPDetail" />
+                                            <TextBlock x:Name="WinPEServerHPVersions" TextWrapping="Wrap" FontSize="12" IsTextSelectionEnabled="True"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="WinPEServerHPVersions" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Grid.Column="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="16"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Text="DELL" Style="{ThemeResource CaptionTextBlockStyle}" />
+                                            <TextBlock x:Name="WinPEServerDell" Text="Connect to check" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.AutomationId="WinPEServerDell" />
+                                            <TextBlock x:Name="WinPEServerDellDetail" Text="Driver Pack - Dell - WinPE" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="WinPEServerDellDetail" />
+                                            <TextBlock x:Name="WinPEServerDellVersions" TextWrapping="Wrap" FontSize="12" IsTextSelectionEnabled="True"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="WinPEServerDellVersions" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Grid.Column="2" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="16"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Text="PANASONIC" Style="{ThemeResource CaptionTextBlockStyle}" />
+                                            <TextBlock x:Name="WinPEServerPanasonic" Text="Connect to check" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.AutomationId="WinPEServerPanasonic" />
+                                            <TextBlock x:Name="WinPEServerPanasonicDetail" Text="Driver Pack - Panasonic - WinPE" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="WinPEServerPanasonicDetail" />
+                                            <TextBlock x:Name="WinPEServerPanasonicVersions" TextWrapping="Wrap" FontSize="12" IsTextSelectionEnabled="True"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="WinPEServerPanasonicVersions" />
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+                            </StackPanel>
                             <Border CornerRadius="10" Padding="20" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                                 <StackPanel Spacing="12">
@@ -1408,33 +1456,6 @@
                                  AutomationProperties.AutomationId="ActivityBox" />
                     </ScrollViewer>
                 </Expander>
-                <Border x:Name="PowerShellGuidePanel" Grid.Column="1" Grid.RowSpan="5" Visibility="Collapsed"
-                        Margin="12,0,0,0" Padding="12" CornerRadius="10"
-                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
-                        AutomationProperties.AutomationId="PowerShellGuidePanel">
-                    <Grid RowSpacing="8">
-                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <TextBlock Text="PowerShell learning panel" FontWeight="SemiBold" VerticalAlignment="Center" />
-                            <Button Grid.Column="1" Content="Copy" Click="PowerShellGuideCopy_Click"
-                                    AutomationProperties.AutomationId="PowerShellGuideCopy" />
-                            <Button Grid.Column="2" Content="Close" Click="PowerShellGuideToggle_Click"
-                                    AutomationProperties.AutomationId="PowerShellGuideClose" />
-                        </Grid>
-                        <TextBlock Grid.Row="1" x:Name="PowerShellGuideStatus"
-                                   Text="Examples are read-only until copied and run. Credentials are never displayed."
-                                   TextWrapping="Wrap" FontSize="12"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                   AutomationProperties.AutomationId="PowerShellGuideStatus" />
-                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
-                            <TextBox x:Name="PowerShellGuideText" IsReadOnly="True" AcceptsReturn="True"
-                                     TextWrapping="NoWrap" FontFamily="Consolas" FontSize="12"
-                                     AutomationProperties.AutomationId="PowerShellGuideText" />
-                        </ScrollViewer>
-                    </Grid>
-                </Border>
             </Grid>
         </NavigationView>
     </Grid>

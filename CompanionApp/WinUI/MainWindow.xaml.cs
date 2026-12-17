@@ -230,6 +230,8 @@ public sealed partial class MainWindow : Window
             await ExecuteAsync(serverSection == "edit" ? RefreshContentEditorAsync : RefreshServerInventoryAsync);
         else if (tag == "office" && connected)
             await ExecuteAsync(RefreshOfficeStatusAsync);
+        else if (tag == "driver-packs" && connected)
+            await ExecuteAsync(RefreshWinPEStatusAsync);
         else if (tag == "applications")
             await ExecuteAsync(RefreshApplicationsAsync);
         else if (tag == "scheduled")
@@ -801,6 +803,7 @@ public sealed partial class MainWindow : Window
             1 => ElementTheme.Light, 2 => ElementTheme.Dark, _ => ElementTheme.Default
         };
         UpdateTitleBarTheme();
+        consoleWindow?.ApplyTheme(Root.RequestedTheme);
     }
 
     private void UpdateTitleBarTheme()
@@ -954,7 +957,7 @@ public sealed partial class MainWindow : Window
         RecordPowerShellAction(action, request);
         if (action is "TransferInventory" or "TransferPrepare")
             ActivityDrawer.IsExpanded = true;
-        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare")
+        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverStatus" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare")
         {
             ConnectionDot.Fill = new SolidColorBrush(Colors.Goldenrod);
             ConnectionText.Text = action switch
@@ -967,7 +970,7 @@ public sealed partial class MainWindow : Window
         var outcome = await worker.RunAsync(action, request, passcode, resetConnection,
             new Progress<string>(text => ActivityBox.Text = text), token, dashboardCredentials);
         resetConnection = false;
-        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare")
+        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverStatus" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare")
         {
             SetConnection(outcome.Completion.Connection);
             if (!outcome.Completion.Success && connected)
@@ -976,7 +979,7 @@ public sealed partial class MainWindow : Window
         if (!outcome.Completion.Success)
         {
             var message = outcome.Completion.ErrorMessage;
-            if (!connected && action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare")
+            if (!connected && action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverStatus" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare")
             {
                 connectionDiagnostic = await ReadFailedConnectionDiagnosticAsync(token);
                 message += $"{Environment.NewLine}{Environment.NewLine}{connectionDiagnostic}";
@@ -1131,6 +1134,7 @@ public sealed partial class MainWindow : Window
         if (OfficePane.Visibility == Visibility.Visible) await RefreshOfficeStatusAsync(token);
         if (ApplicationsPane.Visibility == Visibility.Visible) await RefreshApplicationsAsync(token);
         if (StifleRPane.Visibility == Visibility.Visible) await RefreshStifleRAsync(token);
+        if (WinPEPane.Visibility == Visibility.Visible) await RefreshWinPEStatusAsync(token);
     }
 
     private async void Refresh_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
@@ -1660,6 +1664,7 @@ public sealed partial class MainWindow : Window
             worker.Dispose();
             transferWorker?.Dispose();
             DiscardPreparedWinPE();
+            consoleWindow?.Close();
             allowClose = true;
             Close();
         }

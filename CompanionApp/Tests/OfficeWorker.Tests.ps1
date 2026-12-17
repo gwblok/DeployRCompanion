@@ -449,6 +449,12 @@ function Invoke-DeployRRestMethod {
         $global:officeTest.writes.Count -ne $dashboardWritesBefore) {
         throw 'Passcode-only application upload did not create an isolated, verified in-development version.'
     }
+    $appTrace = Get-Content -LiteralPath (Join-Path $appRun 'commands.log') -Raw
+    if ($appTrace -match 'fixture-passcode' -or $appTrace -notmatch 'Connect-DeployR -Url .* -Passcode \(Read-Host' -or
+        $appTrace -notmatch 'New-DeployRContentItemVersion -ContentItemId' -or $appTrace -notmatch 'Invoke-DeployRRestMethod -RelativeUri' -or
+        $appTrace -notmatch 'Set-DeployRMetadata -Type ContentItemVersion') {
+        throw 'Application upload did not record its DeployR commands without exposing the passcode.'
+    }
     foreach ($sameOrOlder in @('1.2.3', '1.2.2')) {
         $request.applicationVersion = $sameOrOlder
         $request | ConvertTo-Json | Set-Content (Join-Path $appRun 'request.json')
@@ -690,7 +696,7 @@ function Invoke-DeployRRestMethod {
 
     $stifleRWorkerRoot = Join-Path $root 'stifler-worker'
     New-Item -ItemType Directory -Path $stifleRWorkerRoot | Out-Null
-    foreach ($name in @('CompanionWorker.ps1', 'CompanionClient.ps1', 'CompanionProductUpdates.ps1', 'CompanionStifleRClient.ps1')) {
+    foreach ($name in @('CompanionWorker.ps1', 'CompanionClient.ps1', 'CompanionCommandTrace.ps1', 'CompanionProductUpdates.ps1', 'CompanionStifleRClient.ps1')) {
         Copy-Item -LiteralPath (Join-Path (Split-Path $worker) $name) -Destination (Join-Path $stifleRWorkerRoot $name)
     }
     @'

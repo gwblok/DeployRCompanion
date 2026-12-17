@@ -34,12 +34,16 @@
     Created: 2026-12-15
     Change History:
     2026-12-15 - Add isolated server-to-server transfer operations.
+    2026-12-16 - Record the DeployR export and import commands for the app's PowerShell console.
     2026-12-16 - Check the current item for built-in content and report accurately whether a failed item may have changed the destination.
     2026-12-15 - Validate pinned step versions and match installed compressed import layout.
     2026-12-15 - Exclude built-in content and verify destination dependencies without transferring them.
     2026-12-15 - Report inventory and export progress during transfers.
     2026-12-15 - Export verified staged items to a user-selected local folder.
 #>
+
+# Loaded here so the script also works when dot-sourced on its own; the trace is skipped when no log path is set.
+if (-not (Get-Command Write-CommandTrace -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'CompanionCommandTrace.ps1') }
 
 function Get-TransferHash {
     param([string]$Text)
@@ -210,6 +214,7 @@ function Get-TransferInventory {
     foreach ($type in @('TaskSequence', 'ContentItem', 'StepDefinition')) {
         if ($Activity) { & $Activity "Loading $type inventory from the server..." }
         $timer = [Diagnostics.Stopwatch]::StartNew()
+        Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = $type }) -Assign ('$' + $type + 'Items') -Why "Lists every $type on the server for the transfer picker." -Once "list-$type"
         $items = @(Get-DeployRMetadata -Type $type -ErrorAction Stop | Where-Object { $_ })
         $seen = @{}
         $result[$type] = @($items | ForEach-Object {
@@ -440,9 +445,18 @@ function New-TransferPlan {
             New-Item -ItemType Directory -Path $folder -Force | Out-Null
             if ($Activity) { & $Activity "Exporting $key from the source server..." }
             switch ($next.type) {
-                'ContentItem' { Export-DeployRContentItem -Id $next.id -DestinationFolder $folder -Compressed -ErrorAction Stop | Out-Null }
-                'StepDefinition' { Export-DeployRStepDefinition -Id $next.id -DestinationFolder $folder -ErrorAction Stop | Out-Null }
-                'TaskSequence' { Export-DeployRTaskSequence -Id $next.id -DestinationFolder $folder -ErrorAction Stop | Out-Null }
+                'ContentItem' {
+                    Write-CommandTrace -Command 'Export-DeployRContentItem' -Parameters ([ordered]@{ Id = $next.id; DestinationFolder = $folder; Compressed = [switch]$true }) -Why "Exports '$key' with its content, still compressed, from the source server."
+                    Export-DeployRContentItem -Id $next.id -DestinationFolder $folder -Compressed -ErrorAction Stop | Out-Null
+                }
+                'StepDefinition' {
+                    Write-CommandTrace -Command 'Export-DeployRStepDefinition' -Parameters ([ordered]@{ Id = $next.id; DestinationFolder = $folder }) -Why "Exports '$key' from the source server."
+                    Export-DeployRStepDefinition -Id $next.id -DestinationFolder $folder -ErrorAction Stop | Out-Null
+                }
+                'TaskSequence' {
+                    Write-CommandTrace -Command 'Export-DeployRTaskSequence' -Parameters ([ordered]@{ Id = $next.id; DestinationFolder = $folder }) -Why "Exports '$key' from the source server."
+                    Export-DeployRTaskSequence -Id $next.id -DestinationFolder $folder -ErrorAction Stop | Out-Null
+                }
             }
             $file = Join-Path $folder "$($next.id).json"
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Export did not create metadata for $key." }
@@ -685,6 +699,7 @@ function Invoke-TransferImport {
         $content = $json | ConvertFrom-Json
         $uri = if ($Action -eq 'Create') { '/v1/ContentItem' } else { "/v1/ContentItem/$($Item.id)" }
         $method = if ($Action -eq 'Create') { 'POST' } else { 'PUT' }
+        Write-CommandTrace -Command 'Invoke-DeployRRestMethod' -Parameters ([ordered]@{ RelativeUri = $uri; Method = $method; Body = (New-CommandTraceRaw "(Get-Content -LiteralPath $(ConvertTo-CommandTraceValue $File) -Raw)") }) -Why "$(if ($Action -eq 'Create') { 'Creates' } else { 'Updates' }) the metadata of '$($Item.key)' on the target server."
         Invoke-DeployRRestMethod -RelativeUri $uri -Method $method -Body $json -ErrorAction Stop | Out-Null
         foreach ($version in @($content.versions)) {
             $folder = Join-Path (Join-Path (Split-Path -Parent $File) $Item.id) ([string]$version.versionNo)
@@ -692,6 +707,7 @@ function Invoke-TransferImport {
             if ($fileObject.Count -ne 1) { throw "Missing staged content for $($Item.key) version $($version.versionNo)." }
             $uri = "/v1/ContentItem/$($Item.id)/Versions/$($version.versionNo)/Upload"
             if ($content.contentItemType -eq 'Folder') { $uri += '?precompressed=true' }
+            Write-CommandTrace -Command 'Invoke-DeployRRestMethod' -Parameters ([ordered]@{ RelativeUri = $uri; Method = 'POST'; Form = (New-CommandTraceRaw "@{ files = Get-ChildItem -LiteralPath $(ConvertTo-CommandTraceValue $folder) -File }") }) -Why "Uploads the content of version $($version.versionNo) to the target server."
             Invoke-DeployRRestMethod -RelativeUri $uri -Method POST -Form @{ files = $fileObject } -ErrorAction Stop | Out-Null
         }
         Assert-TransferImported $Item $File
@@ -699,13 +715,20 @@ function Invoke-TransferImport {
     }
     if ($Action -eq 'Create') {
         switch ($Item.type) {
-            'StepDefinition' { Import-DeployRStepDefinition -SourceFile $File -ErrorAction Stop | Out-Null }
-            'TaskSequence' { Import-DeployRTaskSequence -SourceFile $File -ErrorAction Stop | Out-Null }
+            'StepDefinition' {
+                Write-CommandTrace -Command 'Import-DeployRStepDefinition' -Parameters ([ordered]@{ SourceFile = $File }) -Why "Creates '$($Item.key)' on the target server."
+                Import-DeployRStepDefinition -SourceFile $File -ErrorAction Stop | Out-Null
+            }
+            'TaskSequence' {
+                Write-CommandTrace -Command 'Import-DeployRTaskSequence' -Parameters ([ordered]@{ SourceFile = $File }) -Why "Creates '$($Item.key)' on the target server."
+                Import-DeployRTaskSequence -SourceFile $File -ErrorAction Stop | Out-Null
+            }
         }
     }
     else {
         # A direct PUT avoids the helper's POST-then-PUT fallback and touches only the reviewed GUID.
         $json = Get-Content -LiteralPath $File -Raw
+        Write-CommandTrace -Command 'Invoke-DeployRRestMethod' -Parameters ([ordered]@{ RelativeUri = "/v1/$($Item.type)/$($Item.id)"; Method = 'PUT'; Body = (New-CommandTraceRaw "(Get-Content -LiteralPath $(ConvertTo-CommandTraceValue $File) -Raw)") }) -Why "Updates '$($Item.key)' on the target server with a direct PUT so only that GUID changes."
         Invoke-DeployRRestMethod -RelativeUri "/v1/$($Item.type)/$($Item.id)" -Method PUT -Body $json -ErrorAction Stop | Out-Null
     }
     Assert-TransferImported $Item $File

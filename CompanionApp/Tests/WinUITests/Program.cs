@@ -699,6 +699,34 @@ try
     recovered = await worker.RunAsync("Connect", request, passcode, false, progress, CancellationToken.None);
     Check(recovered.Completion.Success, "An exited worker could not be replaced.");
     Console.WriteLine("PASS: cancellation during sign-in, explicit reconnect, worker-exit detection and recovery");
+
+    var traceLog = Path.Combine(root, "commands-test.log");
+    await File.WriteAllTextAsync(traceLog,
+        "{\"kind\":\"Command\",\"text\":\"Connect-DeployR -Url 'https://dr.test:7281' -Passcode (Read-Host 'DeployR passcode' -MaskInput)\",\"why\":\"Sign in\",\"time\":\"2026-12-16T10:00:00Z\"}\n" +
+        "{\"kind\":\"Command\",\"text\":\"Get-DeployRMetadata -Type Content\",\"why\":\"\",\"time\":\"2026-12-16T10:00:01Z\"}\n" +
+        "not json\n{\"kind\":\"Note\",\"text\":\"SQLite backup has no cmdlet\",\"why\":\"\",\"time\":\"2026-12-16T10:00:02Z\"}\n" +
+        "{\"kind\":\"Command\",\"text\":\"partial");
+    var traceReader = new CommandTraceReader(traceLog, "Test");
+    var firstRead = traceReader.ReadNew();
+    Check(firstRead.Count == 3 && firstRead[0].Why == "Sign in" && firstRead[2].Kind == "Note",
+        "The trace reader did not return the complete lines only, skipping malformed ones.");
+    await File.AppendAllTextAsync(traceLog, "\",\"why\":\"\",\"time\":\"2026-12-16T10:00:03Z\"}\n");
+    var secondRead = traceReader.ReadNew();
+    Check(secondRead.Count == 1 && secondRead[0].Text == "partial" && traceReader.ReadNew().Count == 0,
+        "The trace reader did not finish a partially written line exactly once.");
+    var generated = CommandTraceScript.Build([.. firstRead, .. secondRead,
+        new CommandTraceEntry(DateTimeOffset.Now, "Command", firstRead[0].Text, "", "Test"),
+        new CommandTraceEntry(DateTimeOffset.Now, "Result", "Completed.", "", "Test")], false, new DateTime(2026, 12, 16));
+    Check(generated.Contains(".SYNOPSIS") && generated.Contains("Created: 2026-12-16") &&
+        generated.Contains("-Passcode (Read-Host 'DeployR passcode' -MaskInput)") &&
+        generated.IndexOf("Connect-DeployR", StringComparison.Ordinal) == generated.LastIndexOf("Connect-DeployR", StringComparison.Ordinal) &&
+        generated.Contains("# Sign in") && generated.Contains("# SQLite backup has no cmdlet") && generated.Contains("# Result: Completed."),
+        "The generated console script was missing its help, passcode prompt, de-duplicated sign-in or comments.");
+    var commandsOnly = CommandTraceScript.Build(firstRead, true, new DateTime(2026, 12, 16));
+    Check(!commandsOnly.Contains("SQLite backup") && !commandsOnly.Contains("# Sign in") && !commandsOnly.Contains("# ---- Test") &&
+        commandsOnly.Contains(firstRead[0].Text) && commandsOnly.Contains("Get-DeployRMetadata -Type Content"),
+        "The commands-only script kept operation comments or dropped commands.");
+    Console.WriteLine("PASS: PowerShell console trace parsing, partial lines and script generation");
 }
 finally
 {

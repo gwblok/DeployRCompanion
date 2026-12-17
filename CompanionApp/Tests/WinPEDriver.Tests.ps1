@@ -13,6 +13,7 @@
     Author: Copilot
     Created: 2026-12-15
     Change History:
+    2026-12-17 - Cover the read-only HP, Dell and Panasonic server status scan.
     2026-12-16 - Cover HP extraction exit codes and driver-tree validation.
     2026-12-16 - Exercise elevated remote worker preparation gating and publishing with local scratch files.
     2026-12-15 - Cover WinPE vendor discovery parsers and guarded publish decisions.
@@ -95,9 +96,12 @@ function global:Get-DeployRMetadata {
     if ($Type -eq 'StepDefinition') { return }
     if ($Type -eq 'ContentItem') {
         if ($Id) {
+            $byId = @($state.items | Where-Object { [string]$_.id -eq $Id } | Select-Object -First 1)
+            if ($byId.Count) { return Copy-TestObject $byId[0] }
             if ($null -eq $state.item -or [string]$state.item.id -ne $Id) { return }
             return Copy-TestObject $state.item
         }
+        $state.lists++
         if ($state.items.Count) { return @($state.items | ForEach-Object { Copy-TestObject $_ }) }
         if ($null -eq $state.item) { return }
         return Copy-TestObject $state.item
@@ -204,6 +208,7 @@ function Set-TestState {
         items = @()
         writes = [Collections.Generic.List[string]]::new()
         captures = 0
+        lists = 0
         mutateDuringCapture = $false
     }
 }
@@ -393,6 +398,65 @@ try {
     $global:WinPEDriverTestState.items = @($wrongType, $duplicate)
     Assert-Throws { Get-WinPEDriverPublishCheck -Make HP } 'Duplicate DeployR content items'
     Write-Host 'PASS: reject wrong item type and duplicate named items'
+
+    function New-StatusItem {
+        param([string]$Make, [object[]]$Versions, [string]$Purpose = 'DriverPack')
+        return [pscustomobject]@{
+            id = [guid]::NewGuid().ToString(); name = "Driver Pack - $Make - WinPE"
+            contentItemType = 'Folder'; contentItemPurpose = $Purpose; tags = @(); versions = @($Versions)
+        }
+    }
+    function New-StatusVersion {
+        param([string]$Make, [int]$Number, [object]$Status, [string]$Description, [object]$Modified, [long]$Size = 1000)
+        return [pscustomobject]@{
+            id = [guid]::NewGuid().ToString(); versionNo = $Number; status = $Status; description = $Description
+            driverManufacturer = $Make; driverModel = 'WinPE'; lastModifiedDate = $Modified; contentSize = $Size; tags = @()
+        }
+    }
+    $hpSource = 'https://ftp.ext.hp.com/pub/softpaq/sp173001-173500/sp173204.exe'
+    $hpItem = New-StatusItem -Make HP -Versions @(
+        (New-StatusVersion -Make HP -Number 1 -Status 'Deprecated' -Description "WinPE HP driver pack 3.30; source: $hpSource" -Modified '1797400000')
+        (New-StatusVersion -Make HP -Number 2 -Status 0 -Description "WinPE HP driver pack 3.40; source: $hpSource" -Modified '2026-12-16T15:04:00Z')
+    )
+    $dellItem = New-StatusItem -Make Dell -Purpose '2' -Versions @(
+        (New-StatusVersion -Make Dell -Number 1 -Status 2 -Description 'Dell WinPE drivers imported by hand' -Modified '' -Size 0)
+    )
+    Set-TestState -Item $null
+    $global:WinPEDriverTestState.items = @($hpItem, $dellItem, [pscustomobject]@{ id = [guid]::NewGuid().ToString(); name = 'Unrelated item' })
+    $status = Get-WinPEDriverServerStatus
+    $hp, $dell, $panasonic = $status.packs
+    Assert-Test (($status.packs.make -join ',') -eq 'HP,Dell,Panasonic' -and $global:WinPEDriverTestState.lists -eq 1 -and
+        $global:WinPEDriverTestState.writes.Count -eq 0) 'The status scan did not list content once, in make order, without writes.'
+    Assert-Test ($hp.exists -and $hp.id -eq $hpItem.id -and $hp.latestVersion -eq 2 -and $hp.error -eq '' -and
+        ($hp.versions.versionNo -join ',') -eq '2,1' -and $hp.versions[0].packVersion -eq '3.40' -and $hp.versions[0].status -eq 'Active' -and
+        $hp.versions[1].packVersion -eq '3.30' -and $hp.versions[1].status -eq 'Deprecated' -and
+        $hp.versions[1].lastModifiedDate -eq [DateTimeOffset]::FromUnixTimeSeconds(1797400000).ToString('o')) 'HP versions, pack versions, statuses or dates were reported incorrectly.'
+    Assert-Test ($dell.exists -and $dell.versions.Count -eq 1 -and $dell.versions[0].packVersion -eq '' -and
+        $dell.versions[0].status -eq 'In_Development' -and $dell.versions[0].contentSize -eq 0 -and
+        $dell.versions[0].description -eq 'Dell WinPE drivers imported by hand') 'A manually described Dell version was reported incorrectly.'
+    Assert-Test (-not $panasonic.exists -and $panasonic.id -eq '' -and $panasonic.versions.Count -eq 0 -and $panasonic.error -eq '') 'A missing Panasonic item was not reported as absent.'
+    $json = [Text.Json.JsonDocument]::Parse(($status | ConvertTo-Json -Depth 10))
+    try {
+        $packsJson = $json.RootElement.GetProperty('packs')
+        Assert-Test ($packsJson[1].GetProperty('versions').ValueKind -eq 'Array' -and $packsJson[1].GetProperty('versions').GetArrayLength() -eq 1 -and
+            $packsJson[2].GetProperty('versions').ValueKind -eq 'Array') 'Single and empty version lists were not serialized as JSON arrays.'
+    }
+    finally { $json.Dispose() }
+    Write-Host 'PASS: status scan reports existing, manually described and missing packs from one content list'
+
+    $wrongPurpose = New-StatusItem -Make HP -Purpose 'Application' -Versions @()
+    $dellCopy = Copy-TestObject $dellItem
+    $dellCopy.id = [guid]::NewGuid().ToString()
+    $panasonicItem = New-StatusItem -Make Panasonic -Versions @(
+        (New-StatusVersion -Make Panasonic -Number 1 -Status 'Active' -Description 'WinPE Panasonic driver pack V6.00; source: https://pc-dl.panasonic.co.jp/x.zip' -Modified '2026-12-16')
+    )
+    Set-TestState -Item $null
+    $global:WinPEDriverTestState.items = @($wrongPurpose, $dellItem, $dellCopy, $panasonicItem)
+    $hp, $dell, $panasonic = (Get-WinPEDriverServerStatus).packs
+    Assert-Test ($hp.error -like '*not the expected folder-type DriverPack*' -and -not $hp.exists -and
+        $dell.error -like '*Duplicate DeployR content items*' -and
+        $panasonic.error -eq '' -and $panasonic.versions[0].packVersion -eq 'V6.00') 'A problem with one make hid or changed the status of the others.'
+    Write-Host 'PASS: status scan reports wrong-type and duplicate items per make'
 
     function Get-WinPEDriverVendorSource {
         param([string]$Make, [string]$TemporaryDirectory)

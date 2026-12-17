@@ -12,13 +12,17 @@ public sealed partial class MainWindow
     private readonly StringBuilder powerShellHistory = new();
     private string currentPageTag = "home";
 
+    private string examplesText = "";
+    private string examplesStatus = "";
+
     private void LoadPowerShellGuidePage(string? tag)
     {
         currentPageTag = tag ?? "home";
         powerShellHistory.Clear();
-        PowerShellGuideText.Text = PowerShellGuideCatalog.ForPage(
+        examplesText = PowerShellGuideCatalog.ForPage(
             currentPageTag, settings.Server, settings.ModulePath, settings.DashboardUrl);
-        PowerShellGuideStatus.Text = "Standalone PowerShell examples for this section. Review placeholders and warnings before running.";
+        examplesStatus = "Standalone PowerShell examples for this section. Review placeholders and warnings before running.";
+        consoleWindow?.SetExamples(examplesText, examplesStatus);
     }
 
     private void RecordPowerShellAction(string action, object request)
@@ -43,30 +47,27 @@ public sealed partial class MainWindow
         powerShellHistory.AppendLine(script.Trim());
         if (powerShellHistory.Length > 30000)
             powerShellHistory.Remove(0, powerShellHistory.Length - 30000);
-        PowerShellGuideText.Text = PowerShellGuideCatalog.ForPage(
+        examplesText = PowerShellGuideCatalog.ForPage(
             currentPageTag, settings.Server, settings.ModulePath, settings.DashboardUrl) +
             Environment.NewLine + Environment.NewLine + "# Recent action equivalents" + Environment.NewLine +
             powerShellHistory;
-        PowerShellGuideText.SelectionStart = PowerShellGuideText.Text.Length;
-        PowerShellGuideText.SelectionLength = 0;
-        PowerShellGuideStatus.Text = "Examples only; Companion's in-app operation is separate. Passcodes, tokens, and Dashboard credentials are omitted.";
+        examplesStatus = "Examples only; the Live tab shows what Companion actually ran. Passcodes, tokens, and Dashboard credentials are omitted.";
+        consoleWindow?.SetExamples(examplesText, examplesStatus);
     }
 
+    private PowerShellConsoleWindow? consoleWindow;
+
+    // One PowerShell window: examples for the current page plus the live commands Companion runs.
     private void PowerShellGuideToggle_Click(object sender, RoutedEventArgs args)
     {
-        var show = PowerShellGuidePanel.Visibility != Visibility.Visible;
-        PowerShellGuidePanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        MainContentGrid.ColumnDefinitions[1].Width = show ? new GridLength(440) : new GridLength(0);
-        if (show && string.IsNullOrWhiteSpace(PowerShellGuideText.Text))
-            LoadPowerShellGuidePage(currentPageTag);
-    }
-
-    private void PowerShellGuideCopy_Click(object sender, RoutedEventArgs args)
-    {
-        var data = new DataPackage();
-        data.SetText(PowerShellGuideText.Text);
-        Clipboard.SetContent(data);
-        Notify("PowerShell examples copied", "Review the target, prerequisites, and comments before running copied commands.", InfoBarSeverity.Success);
+        if (consoleWindow is not null)
+        {
+            consoleWindow.Activate();
+            return;
+        }
+        consoleWindow = new PowerShellConsoleWindow(Root.RequestedTheme, examplesText, examplesStatus);
+        consoleWindow.Closed += (_, _) => consoleWindow = null;
+        consoleWindow.Activate();
     }
 }
 
@@ -108,7 +109,9 @@ internal static class PowerShellGuideCatalog
             "tasks" =>
                 "Get-DeployRTaskSequence | Select-Object id, name",
             "driver-packs" =>
-                "Get-DeployRDriverPack | Select-Object id, name",
+                "Get-DeployRDriverPack | Where-Object name -like 'Driver Pack - * - WinPE' |\n" +
+                "    ForEach-Object { Get-DeployRDriverPackVersion -ContentItemId $_.id -Status Any } |\n" +
+                "    Select-Object name, versionNo, status, description, contentSize",
             "stifler-application" =>
                 "Get-DeployRApplication | Where-Object name -like '*StifleR*' | Select-Object id, name",
             "server-steps" =>
@@ -242,6 +245,11 @@ internal static class PowerShellGuideCatalog
                 "# Use the Dashboard's supported upload/API workflow; do not substitute DeployR Utility calls.",
             "OfficeUpload" => UploadCommand(request, "Office"),
             "StifleRClientUpload" => UploadCommand(request, "StifleR Client"),
+            "WinPEDriverStatus" =>
+                "Get-DeployRDriverPack | Where-Object name -in 'Driver Pack - HP - WinPE', 'Driver Pack - Dell - WinPE', 'Driver Pack - Panasonic - WinPE' |\n" +
+                "    ForEach-Object { Get-DeployRDriverPackVersion -ContentItemId $_.id -Status Any } |\n" +
+                "    Select-Object name, versionNo, status, description, lastModifiedDate, contentSize\n" +
+                "# Read-only. Companion reads the pack version from descriptions it wrote when publishing.",
             "WinPEDriverCheck" =>
                 "Get-DeployRDriverPack | Select-Object id, name, versions",
             "WinPEDriverPrepare" =>
@@ -321,7 +329,7 @@ internal static class PowerShellGuideCatalog
             "TransferPrepare" or "TransferExport" => "This illustrates exporting one content item; Companion also resolves dependencies and requires review before transfer.",
             _ => ""
         };
-        var needsDeployR = action is not ("ProductStatus" or "ProductUpgrade" or "ProductCleanup" or "BackupStatus" or "BackupCreate" or "FullBackupCreate" or
+        var needsDeployR = action is not ("Connect" or "ProductStatus" or "ProductUpgrade" or "ProductCleanup" or "BackupStatus" or "BackupCreate" or "FullBackupCreate" or
             "StifleRClientPrepare" or "WinPEDriverPrepare" or "ServiceStatus" or "OfficeCheck" or "OfficeUpload" or
             "DashboardApplicationUpload" or "ScheduledSave" or "ScheduledEnable" or "ScheduledDisable" or "ScheduledRun" or "ScheduledStop" or "ScheduledDelete" or "ScheduledVerify" or
             "ClientInfo" or "Refresh" or "SetupClient");

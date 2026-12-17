@@ -18,9 +18,13 @@
     Author: Copilot
     Created: 2026-12-15
     Change History:
+    2026-12-16 - Record the backup commands for the app's PowerShell console.
     2026-12-15 - Add local database discovery and confirmed backups.
     2026-12-15 - Add offline DeployR database and incremental content backup.
 #>
+
+# Loaded here so the script also works when dot-sourced on its own; the trace is skipped when no log path is set.
+if (-not (Get-Command Write-CommandTrace -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'CompanionCommandTrace.ps1') }
 
 function Get-BackupContentLocation {
     $settings = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\2Pint Software\DeployR\GeneralSettings' -ErrorAction Stop
@@ -166,9 +170,11 @@ function New-CompanionFullBackup {
         $sqlAccounts += (Get-BackupLocalSqlInstance $deployr.instance).account
     }
     $service = Get-Service -Name 'DeployRService' -ErrorAction Stop
+    Write-CommandTrace -Command 'Get-Service' -Parameters ([ordered]@{ Name = 'DeployRService' }) -Assign '$service' -Why 'DeployRService must be running so built-in content can be identified.'
     if ($service.Status -ne 'Running') { throw 'DeployRService must be running to identify built-in content before the backup.' }
     $dependents = @($service.DependentServices | Where-Object Status -ne 'Stopped')
     if ($dependents.Count) { throw "Stop dependent services first: $($dependents.Name -join ', '). Companion will not force-stop them." }
+    Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem' }) -Assign '$items' -Why 'Lists content so built-in (read-only) items can be left out of the content backup.'
     $items = @(Get-DeployRMetadata -Type ContentItem -ErrorAction Stop)
     $known = @{}
     $builtIn = [System.Collections.Generic.List[string]]::new()
@@ -318,6 +324,7 @@ function Invoke-BackupSQLite {
     $library = Join-Path $env:ProgramFiles '2Pint Software\DeployR\WebServer'
     $native = Join-Path $library 'runtimes\win-x64\native'
     if (-not (Test-Path -LiteralPath (Join-Path $native 'e_sqlite3.dll') -PathType Leaf)) { throw 'The installed DeployR SQLite library was not found.' }
+    Write-CommandTrace -Note 'DeployR SQLite is backed up online with the SQLite library installed beside DeployR (Microsoft.Data.Sqlite BackupDatabase), then checked with PRAGMA integrity_check. This step has no cmdlet; to repeat it by hand, stop DeployRService and copy the .db file instead.'
     $oldPath = $env:PATH
     try {
         $env:PATH = "$native;$oldPath"
@@ -357,8 +364,10 @@ function Invoke-BackupSqlDatabase {
     Import-Module SqlServer -ErrorAction Stop
     $parameters = @{ ServerInstance = $Instance; TrustServerCertificate = $true; ErrorAction = 'Stop' }
     if ($Credential) { $parameters.Credential = $Credential }
+    Write-CommandTrace -Command 'Backup-SqlDatabase' -Parameters ([ordered]@{ ServerInstance = $Instance; TrustServerCertificate = [switch]$true; Database = $Database; BackupFile = $Destination; CopyOnly = [switch]$true; Checksum = [switch]$true; StatementTimeout = 0 }) -Why 'Takes a copy-only, checksummed backup that does not disturb the normal backup chain. Add -Credential if the database needs SQL authentication.'
     Backup-SqlDatabase @parameters -Database $Database -BackupFile $Destination -CopyOnly -Checksum -StatementTimeout 0 | Out-Null
     $escaped = $Destination.Replace("'", "''")
+    Write-CommandTrace -Command 'Invoke-Sqlcmd' -Parameters ([ordered]@{ ServerInstance = $Instance; TrustServerCertificate = [switch]$true; Database = 'master'; Query = "RESTORE VERIFYONLY FROM DISK = N'$escaped' WITH CHECKSUM;"; QueryTimeout = 0; AbortOnError = [switch]$true }) -Why 'Verifies the backup file can be restored without actually restoring it.'
     Invoke-Sqlcmd @parameters -Database 'master' -Query "RESTORE VERIFYONLY FROM DISK = N'$escaped' WITH CHECKSUM;" -QueryTimeout 0 -AbortOnError | Out-Null
     if (-not (Test-Path -LiteralPath $Destination -PathType Leaf) -or (Get-Item -LiteralPath $Destination).Length -eq 0) { throw "SQL backup did not produce a file accessible to Companion: $Destination" }
 }
@@ -390,12 +399,14 @@ function Invoke-BackupStifleR {
     try {
         if ($wasRunning) {
             & $Activity 'Stopping StifleR Server for its offline database backup.'
+            Write-CommandTrace -Command 'Stop-Service' -Parameters ([ordered]@{ Name = 'StifleRServer' }) -Why 'The StifleR database files are only safe to copy while the service is stopped.'
             Stop-Service -Name 'StifleRServer' -ErrorAction Stop
             (Get-Service -Name 'StifleRServer' -ErrorAction Stop).WaitForStatus('Stopped', [TimeSpan]::FromMinutes(5))
         }
         foreach ($database in $Databases) {
             $target = Join-Path $Destination $database.name
             & $Activity "Copying StifleR $($database.name) database."
+            Write-CommandTrace -Command 'Copy-Item' -Parameters ([ordered]@{ LiteralPath = $database.folder; Destination = $target; Recurse = [switch]$true }) -Why "Copies the $($database.name) database folder into the backup."
             Copy-Item -LiteralPath $database.folder -Destination $target -Recurse -ErrorAction Stop
             $copy = Join-Path $target "$($database.name).edb"
             if (-not (Test-Path -LiteralPath $copy -PathType Leaf) -or (Get-Item -LiteralPath $copy).Length -eq 0 -or
@@ -418,6 +429,7 @@ function Invoke-BackupStifleR {
                     $service = Get-Service -Name 'StifleRServer' -ErrorAction Stop
                     if ($service.Status -ne 'Running') {
                         if ($service.Status -eq 'StopPending') { $service.WaitForStatus('Stopped', [TimeSpan]::FromMinutes(5)) }
+                        Write-CommandTrace -Command 'Start-Service' -Parameters ([ordered]@{ Name = 'StifleRServer' }) -Why 'Starts StifleR Server again after its offline backup.'
                         Start-Service -Name 'StifleRServer' -ErrorAction Stop
                         (Get-Service -Name 'StifleRServer' -ErrorAction Stop).WaitForStatus('Running', [TimeSpan]::FromMinutes(5))
                     }

@@ -13,6 +13,7 @@
     <Compile Include="..\..\WinUI\DeployRRegistryConnectionReader.cs" Link="DeployRRegistryConnectionReader.cs" />
     <Compile Include="..\..\WinUI\ServerConnectionDiagnostics.cs" Link="ServerConnectionDiagnostics.cs" />
     <Compile Include="..\..\WinUI\WorkerSession.cs" Link="WorkerSession.cs" />
+    <Compile Include="..\..\WinUI\CommandTrace.cs" Link="CommandTrace.cs" />
     <Compile Include="..\..\WinUI\OfficePackage.cs" Link="OfficePackage.cs" />
     <Compile Include="..\..\WinUI\ApplicationPackage.cs" Link="ApplicationPackage.cs" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
