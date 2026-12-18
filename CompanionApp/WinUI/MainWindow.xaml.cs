@@ -1005,7 +1005,7 @@ public sealed partial class MainWindow : Window
         RecordPowerShellAction(action, request);
         if (action is "TransferInventory" or "TransferPrepare")
             ActivityDrawer.IsExpanded = true;
-        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverStatus" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare")
+        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "OfficeCheck" or "OfficeUpload" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverStatus" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare")
         {
             ConnectionDot.Fill = new SolidColorBrush(Colors.Goldenrod);
             ConnectionText.Text = action switch
@@ -1018,7 +1018,7 @@ public sealed partial class MainWindow : Window
         var outcome = await worker.RunAsync(action, request, passcode, resetConnection,
             new Progress<string>(text => ActivityBox.Text = text), token, dashboardCredentials);
         resetConnection = false;
-        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverStatus" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare")
+        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "OfficeCheck" or "OfficeUpload" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverStatus" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare")
         {
             SetConnection(outcome.Completion.Connection);
             if (!outcome.Completion.Success && connected)
@@ -1027,7 +1027,7 @@ public sealed partial class MainWindow : Window
         if (!outcome.Completion.Success)
         {
             var message = outcome.Completion.ErrorMessage;
-            if (!connected && action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverStatus" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare")
+            if (!connected && action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "OfficeCheck" or "OfficeUpload" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverStatus" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare")
             {
                 connectionDiagnostic = await ReadFailedConnectionDiagnosticAsync(token);
                 message += $"{Environment.NewLine}{Environment.NewLine}{connectionDiagnostic}";
@@ -1392,18 +1392,16 @@ public sealed partial class MainWindow : Window
     private async void OfficeBuild_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
     {
         CaptureSettings();
-        if (string.IsNullOrWhiteSpace(settings.DashboardUrl))
-            throw new InvalidOperationException("Enter the StifleR Dashboard URL in Settings before building an Office application.");
         var name = OfficeName.Text.Trim();
         if (name.Length == 0) throw new InvalidDataException("Enter a DeployR application name.");
         var profileNames = new[] { settings.Office }.Concat(settings.OfficeVariants)
             .Select((office, index) => office.ApplicationName(index)).ToArray();
         if (profileNames.Distinct(StringComparer.OrdinalIgnoreCase).Count() != 4)
             throw new InvalidDataException("Choose different name suffixes so all four Office applications have unique names.");
+        if (!connected) throw new InvalidOperationException("Connect to DeployR before creating an Office application.");
+        var passcode = GetConnectionPasscode();
         var configuration = await ReadOfficeConfigurationAsync(token);
-        var credentials = await PromptDashboardCredentialsAsync();
-        if (credentials is null) return;
-        var match = await RunOperationAsync("OfficeCheck", new { settings.DashboardUrl, name }, token, dashboardCredentials: credentials);
+        var match = await RunOperationAsync("OfficeCheck", new { settings.Server, settings.ModulePath, name }, token, passcode);
         var existingId = match["id"]?.GetValue<string>() ?? throw new InvalidDataException("Office preflight returned no item ID.");
         var availableBuild = await OfficePackage.GetAvailableBuildAsync(configuration, token);
         var uploadedBuildText = match["uploadedBuild"]?.GetValue<string>() ?? "";
@@ -1425,8 +1423,8 @@ public sealed partial class MainWindow : Window
         var answer = await AskAsync("Build and upload Office?",
             $"{target}\n\nAvailable Office build: {availableBuild}." +
             (uploadedBuild is not null ? $" An updated build is available; previously uploaded: {uploadedBuild}." : " No previously uploaded build was identified.") +
-            $"\n\nDownload and run Microsoft's Office Deployment Tool, download the configured Office files, then upload them through {settings.DashboardUrl}. " +
-            $"The download can be several gigabytes. Files will be retained under {officePath}. " +
+            $"\n\nDownload and run Microsoft's Office Deployment Tool, download the configured Office files, then capture and upload them through DeployR at {settings.Server}. " +
+            $"The download can be several gigabytes and local WIM capture requires additional disk space. Files will be retained under {officePath}. " +
             "Silent tool extraction accepts the Office Deployment Tool license. SourcePath and DownloadPath in imported XML are removed so the package uses its local content. " +
             "Any product keys or other settings in the XML will be included in the uploaded content. Server items and versions are not rolled back if an upload fails.",
             existingId.Length == 0 ? "Build and upload" : createNewVersion ? "Add version" : "Overwrite version 1");
@@ -1436,9 +1434,9 @@ public sealed partial class MainWindow : Window
         var folder = await OfficePackage.PrepareAsync(officePath, configuration,
             new Progress<string>(text => ActivityBox.Text = text), token);
         var result = await RunOperationAsync("OfficeUpload",
-            new { settings.DashboardUrl, name, existingId, contentFolder = folder, createNewVersion,
+            new { settings.Server, settings.ModulePath, name, existingId, contentFolder = folder, createNewVersion,
                 itemTags = ApplicationPackage.SplitTags(OfficeItemTags.Text), versionTags = ApplicationPackage.SplitTags(OfficeVersionTags.Text) },
-            token, dashboardCredentials: credentials);
+            token, passcode);
         ClearOfficeStatus();
         Notify(result["skipped"]?.GetValue<bool>() == true ? "Office upload skipped" : "Office application uploaded",
             result["skipped"]?.GetValue<bool>() == true
@@ -1663,36 +1661,6 @@ public sealed partial class MainWindow : Window
             return;
         }
         Notify("Applications processed", $"{plans.Count} application(s) processed. Review and activate uploaded versions in DeployR.", InfoBarSeverity.Success);
-    }
-
-    private async Task<DashboardCredentials?> PromptDashboardCredentialsAsync()
-    {
-        var username = new TextBox { Header = "AD username", PlaceholderText = @"DOMAIN\username or user@domain" };
-        var password = new PasswordBox { Header = "Password" };
-        var fields = new StackPanel { Spacing = 12 };
-        fields.Children.Add(new TextBlock { Text = $"Sign in to {settings.DashboardUrl}. Credentials are not saved.", TextWrapping = TextWrapping.Wrap });
-        fields.Children.Add(username);
-        fields.Children.Add(password);
-        dialogOpen = true;
-        try
-        {
-            var dialog = new ContentDialog
-            {
-                XamlRoot = Root.XamlRoot, RequestedTheme = Root.RequestedTheme,
-                Title = "StifleR Dashboard sign-in", Content = fields,
-                PrimaryButtonText = "Sign in", CloseButtonText = "Cancel",
-                DefaultButton = ContentDialogButton.Close
-            };
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;
-            if (string.IsNullOrWhiteSpace(username.Text) || password.Password.Length == 0)
-                throw new InvalidDataException("Enter an AD username and password.");
-            return new DashboardCredentials(username.Text.Trim(), password.Password);
-        }
-        finally
-        {
-            password.Password = "";
-            dialogOpen = false;
-        }
     }
 
     private async void OpenData_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(_ =>

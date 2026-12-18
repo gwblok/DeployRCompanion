@@ -233,10 +233,7 @@ internal static class PowerShellGuideCatalog
                         "# Import referenced content separately when it is not already present.",
             "OfficeStatus" or "ApplicationStatus" =>
                 $"Get-DeployRApplication | Where-Object name -eq {Quote(name)} | ForEach-Object {{ $_.versions | Select-Object versionNo, status, description, tags }}",
-            "OfficeCheck" =>
-                "# Companion uses the configured StifleR Dashboard API for Office preflight.\n" +
-                "# Dashboard credentials are requested securely and are intentionally not shown here.",
-            "ApplicationCheck" or "StifleRClientCheck" =>
+            "OfficeCheck" or "ApplicationCheck" or "StifleRClientCheck" =>
                 $"Get-DeployRApplication | Where-Object name -eq {Quote(name)} | Select-Object id, name, versions",
             "ApplicationUpload" => UploadCommand(request, "application"),
             "DashboardApplicationUpload" =>
@@ -314,8 +311,7 @@ internal static class PowerShellGuideCatalog
         var note = action switch
         {
             "ApplicationUpload" => "Companion prepares vendor installers and captures the package locally in C#. This shows the DeployR.Utility create/append upload equivalent; version-1 overwrite policy may differ.",
-            "OfficeUpload" => "Office Deployment Tool download and WIM preparation are local Companion steps. This shows a DeployR.Utility publishing example, not the Dashboard API request.",
-            "OfficeCheck" => "Office preflight uses the Dashboard-authenticated endpoint. No credential or token is included in this example.",
+            "OfficeUpload" => "Office Deployment Tool download and WIM preparation are local Companion steps. This shows a DeployR.Utility publishing example; version-1 overwrite policy may differ.",
             "StifleRClientUpload" => "The MSI/settings package is prepared locally first. Review names, install switches, status, and tags before running.",
             "WinPEDriverPublish" => "Driver discovery/extraction is vendor-specific. This example starts from an already prepared driver folder.",
             "ProductUpgrade" => "This is an installer invocation example, not the verified Companion upgrade workflow. Confirm package signature and vendor-specific switches first.",
@@ -330,7 +326,7 @@ internal static class PowerShellGuideCatalog
             _ => ""
         };
         var needsDeployR = action is not ("Connect" or "ProductStatus" or "ProductUpgrade" or "ProductCleanup" or "BackupStatus" or "BackupCreate" or "FullBackupCreate" or
-            "StifleRClientPrepare" or "WinPEDriverPrepare" or "ServiceStatus" or "OfficeCheck" or "OfficeUpload" or
+            "StifleRClientPrepare" or "WinPEDriverPrepare" or "ServiceStatus" or
             "DashboardApplicationUpload" or "ScheduledSave" or "ScheduledEnable" or "ScheduledDisable" or "ScheduledRun" or "ScheduledStop" or "ScheduledDelete" or "ScheduledVerify" or
             "ClientInfo" or "Refresh" or "SetupClient");
         var header = needsDeployR ? Connection(server, modulePath) + "\n\n" : "";

@@ -4,8 +4,8 @@
 .SYNOPSIS
     Tests Office and application content creation and upload.
 .DESCRIPTION
-    Exercises Office uploads with a mock dashboard and application uploads with
-    a mock authenticated DeployR module, including stale checks and new versions.
+    Exercises Office and application uploads with a mock authenticated DeployR
+    module, including stale checks and new versions.
     No server is contacted.
 .EXAMPLE
     pwsh -NoProfile -File .\Tests\OfficeWorker.Tests.ps1
@@ -13,6 +13,7 @@
     Author: Not specified
     Created: 2026-12-12
     Change History:
+    2026-12-18 - Verify Office publishing through DeployR without Dashboard credentials.
     2026-12-17 - Verify interactive application checks and uploads compare the selected architecture/language and still count untagged older uploads.
     2026-12-14 - Verify plain language-code uploads and backward-compatible scheduled matching of legacy tags.
     2026-12-12 - Test Office preflight, upload, and stale-match safeguards.
@@ -118,7 +119,7 @@ function global:Invoke-RestMethod {
         $total = $parts[2].ReadAsStringAsync().GetAwaiter().GetResult()
         $size = $parts[0].Headers.ContentLength
         $global:officeTest.chunks.Add("$filename|$index|$total|$size")
-        if ($global:officeTest.stopLargeFile -and $filename -eq 'content/Office/Data/oversized.dat') {
+        if ($global:officeTest.stopLargeFile -and $filename -eq 'content/oversized.dat') {
             throw 'Reached the first oversized-file chunk.'
         }
         return
@@ -161,88 +162,7 @@ try {
         Set-Content (Join-Path $content 'configuration.xml')
     'nested' | Set-Content (Join-Path $content 'Office\Data\nested.dat')
     'build' | Set-Content (Join-Path $content 'Office\Data\16.0.20625.20206\build.dat')
-    $large = [IO.File]::Create((Join-Path $content 'Office\Data\large.dat'))
-    try { $large.SetLength(32MB + 3) } finally { $large.Dispose() }
     $credential = [pscredential]::new('domain\fixture', (ConvertTo-SecureString 'fixture' -AsPlainText -Force))
-    $session = @{}
-    $request = @{ dashboardUrl = 'https://example.test/Dashboard'; name = 'Office'; existingId = ''; contentFolder = $content
-        itemTags = @('item-only'); versionTags = @('version-only') }
-    $run = Join-Path $root 'run'
-    New-Item -ItemType Directory -Path $run | Out-Null
-    $request | ConvertTo-Json | Set-Content (Join-Path $run 'request.json')
-    & $worker -Action OfficeCheck -WorkDirectory $run -Session $session -DashboardCredential $credential
-    & $worker -Action OfficeUpload -WorkDirectory $run -Session $session -DashboardCredential $credential
-    $result = Get-Content (Join-Path $run 'result.json') -Raw | ConvertFrom-Json
-    if ($result.version -ne 1 -or ($global:officeTest.writes -join ',') -ne 'create,version,start,stop') { throw 'Unexpected creation order.' }
-    if ($global:officeTest.item.description -ne 'Offline Office installation - build 16.0.20625.20206' -or
-        $global:officeTest.versions[1].description -ne $global:officeTest.item.description) { throw 'Build descriptions were not saved.' }
-    foreach ($tag in @('Windows', 'x64', 'en-US', 'fr-FR')) {
-        if ($tag -notin $global:officeTest.item.tags -or $tag -notin $global:officeTest.versions[1].tags) { throw "Missing tag: $tag" }
-    }
-    if ('item-only' -notin $global:officeTest.item.tags -or 'item-only' -in $global:officeTest.versions[1].tags -or
-        'version-only' -notin $global:officeTest.versions[1].tags -or 'version-only' -in $global:officeTest.item.tags) {
-        throw 'Office user tags were not kept separate between item and version.'
-    }
-    foreach ($path in @('content/setup.exe', 'content/configuration.xml', 'content/Office/Data/nested.dat')) {
-        if ($path -notin $global:officeTest.files) { throw "Missing upload path: $path" }
-    }
-    if ('content/Office/Data/large.dat|0|2|33554432' -notin $global:officeTest.chunks -or
-        'content/Office/Data/large.dat|1|2|3' -notin $global:officeTest.chunks) {
-        throw 'A large file was not split into the expected chunks.'
-    }
-    $failed = $false
-    try { & $worker -Action OfficeUpload -WorkDirectory $run -Session $session -DashboardCredential $credential }
-    catch { $failed = $_.Exception.Message -like '*changed since confirmation*' }
-    if (-not $failed -or $global:officeTest.writes.Count -ne 4) { throw 'Stale preflight was not rejected.' }
-    $request.existingId = $result.id
-    $request | ConvertTo-Json | Set-Content (Join-Path $run 'request.json')
-    & $worker -Action OfficeUpload -WorkDirectory $run -Session $session -DashboardCredential $credential
-    $skipped = Get-Content (Join-Path $run 'result.json') -Raw | ConvertFrom-Json
-    if (-not $skipped.skipped -or $global:officeTest.writes.Count -ne 4) { throw 'Identical build was not skipped before writing.' }
-    Rename-Item -LiteralPath (Join-Path $content 'Office\Data\16.0.20625.20206') -NewName '16.0.20625.20205'
-    & $worker -Action OfficeUpload -WorkDirectory $run -Session $session -DashboardCredential $credential
-    $skipped = Get-Content (Join-Path $run 'result.json') -Raw | ConvertFrom-Json
-    if (-not $skipped.skipped -or $global:officeTest.writes.Count -ne 4) { throw 'Older build was not skipped before writing.' }
-    Rename-Item -LiteralPath (Join-Path $content 'Office\Data\16.0.20625.20205') -NewName '16.0.20625.20207'
-    & $worker -Action OfficeUpload -WorkDirectory $run -Session $session -DashboardCredential $credential
-    if ($global:officeTest.versions.Count -ne 1 -or ($global:officeTest.writes -join ',') -ne 'create,version,start,stop,start,stop') {
-        throw 'Default upload did not replace version 1.'
-    }
-    $request.createNewVersion = $true
-    Rename-Item -LiteralPath (Join-Path $content 'Office\Data\16.0.20625.20207') -NewName '16.0.20625.20208'
-    $request | ConvertTo-Json | Set-Content (Join-Path $run 'request.json')
-    & $worker -Action OfficeUpload -WorkDirectory $run -Session $session -DashboardCredential $credential
-    $newResult = Get-Content (Join-Path $run 'result.json') -Raw | ConvertFrom-Json
-    if ($newResult.version -ne 2 -or $global:officeTest.versions.Count -ne 2) { throw 'Optional new version was not created.' }
-    $version2Before = $global:officeTest.versions[2] | ConvertTo-Json -Compress
-    $request.createNewVersion = $false
-    Rename-Item -LiteralPath (Join-Path $content 'Office\Data\16.0.20625.20208') -NewName '16.0.20625.20209'
-    $request | ConvertTo-Json | Set-Content (Join-Path $run 'request.json')
-    & $worker -Action OfficeUpload -WorkDirectory $run -Session $session -DashboardCredential $credential
-    if (($global:officeTest.versions[2] | ConvertTo-Json -Compress) -ne $version2Before) { throw 'Replacing version 1 changed version 2.' }
-    $request | ConvertTo-Json | Set-Content (Join-Path $run 'request.json')
-    $global:officeTest.failUpload = $true
-    Rename-Item -LiteralPath (Join-Path $content 'Office\Data\16.0.20625.20209') -NewName '16.0.20625.20210'
-    $failed = $false
-    try { & $worker -Action OfficeUpload -WorkDirectory $run -Session $session -DashboardCredential $credential }
-    catch { $failed = $_.Exception.Message -like '*Simulated upload failure*' }
-    if (-not $failed -or $global:officeTest.writes[-1] -ne 'start') { throw 'Upload failure was not propagated.' }
-    $global:officeTest.failUpload = $false
-    $global:officeTest.stopLargeFile = $true
-    $oversizedPath = Join-Path $content 'Office\Data\oversized.dat'
-    [IO.File]::WriteAllBytes($oversizedPath, [byte[]]::new(0))
-    # A sparse file exercises the actual 2.9 GB length without allocating 2.9 GB.
-    $sparseResult = & fsutil sparse setflag $oversizedPath 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "Unable to create a sparse test file: $sparseResult" }
-    $oversized = [IO.File]::OpenWrite($oversizedPath)
-    try { $oversized.SetLength(2939026850) } finally { $oversized.Dispose() }
-    $failed = $false
-    try { & $worker -Action OfficeUpload -WorkDirectory $run -Session $session -DashboardCredential $credential }
-    catch { $failed = $_.Exception.Message -like '*Reached the first oversized-file chunk*' }
-    if (-not $failed -or 'content/Office/Data/oversized.dat|0|88|33554432' -notin $global:officeTest.chunks) {
-        throw 'A file larger than 2 GB did not reach its first correctly sized upload chunk.'
-    }
-    Write-Host 'PASS: dashboard Office creation, nested paths, large-file chunks, stale preflight, and upload failures'
     $applicationId = 'a0b0c0d0-0000-0000-0000-000000000001'
     $global:officeTest.application = $true
     $global:officeTest.item = [pscustomobject]@{
@@ -260,6 +180,9 @@ try {
     $applicationFolder = Join-Path $root 'dashboard-application'
     New-Item -ItemType Directory -Path $applicationFolder | Out-Null
     'fixture' | Set-Content (Join-Path $applicationFolder 'installer.msi')
+    New-Item -ItemType Directory -Path (Join-Path $applicationFolder 'nested') | Out-Null
+    $large = [IO.File]::Create((Join-Path $applicationFolder 'nested\large.dat'))
+    try { $large.SetLength(32MB + 3) } finally { $large.Dispose() }
     $dashboardApplicationRun = Join-Path $root 'dashboard-application-run'
     New-Item -ItemType Directory -Path $dashboardApplicationRun | Out-Null
     $dashboardApplicationRequest = @{
@@ -294,6 +217,26 @@ try {
             throw 'Remote application uploads did not normalize legacy tags to plain language codes.'
         }
     }
+    if ('content/nested/large.dat|0|2|33554432' -notin $global:officeTest.chunks -or
+        'content/nested/large.dat|1|2|3' -notin $global:officeTest.chunks) {
+        throw 'Dashboard nested content was not split into the expected chunks.'
+    }
+    $dashboardApplicationRequest.applicationVersion = '1.2.4'
+    $dashboardApplicationRequest | ConvertTo-Json | Set-Content (Join-Path $dashboardApplicationRun 'request.json')
+    $oversizedPath = Join-Path $applicationFolder 'oversized.dat'
+    [IO.File]::WriteAllBytes($oversizedPath, [byte[]]::new(0))
+    $sparseResult = & fsutil sparse setflag $oversizedPath 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "Unable to create a sparse test file: $sparseResult" }
+    $oversized = [IO.File]::OpenWrite($oversizedPath)
+    try { $oversized.SetLength(2939026850) } finally { $oversized.Dispose() }
+    $global:officeTest.stopLargeFile = $true
+    $failed = $false
+    try { & $worker -Action DashboardApplicationUpload -WorkDirectory $dashboardApplicationRun -Session @{} -DashboardCredential $credential }
+    catch { $failureMessage = $_.Exception.Message; $failed = $failureMessage.Contains('oversized-file chunk') }
+    if (-not $failed -or 'content/oversized.dat|0|88|33554432' -notin $global:officeTest.chunks) {
+        throw "A file larger than 2 GB did not reach its first correctly sized Dashboard upload chunk. Error: $failureMessage"
+    }
+    $global:officeTest.stopLargeFile = $false
     Write-Host 'PASS: remote application upload requires Dashboard credentials and uploads through the authenticated Dashboard API'
     $module = Join-Path $root 'MockDeployR.psm1'
     @'
@@ -371,6 +314,82 @@ function Invoke-DeployRRestMethod {
     $global:deployRAppTest.calls.Add("upload:$versionNumber")
 }
 '@ | Set-Content -LiteralPath $module -Encoding utf8
+    $officeRun = Join-Path $root 'office-api-run'
+    New-Item -ItemType Directory -Path $officeRun | Out-Null
+    $officeSession = @{}
+    $officeRequest = @{ server = 'https://example.test:7443'; modulePath = $module; name = 'Office'
+        existingId = ''; contentFolder = $content; itemTags = @('item-only'); versionTags = @('version-only')
+        createNewVersion = $false }
+    $officeRequest | ConvertTo-Json | Set-Content (Join-Path $officeRun 'request.json')
+    $global:deployRAppTest.item = $null
+    $global:deployRAppTest.calls.Clear()
+    & $worker -Action OfficeCheck -WorkDirectory $officeRun -Session $officeSession -ConnectionPasscode 'fixture-passcode'
+    $check = Get-Content (Join-Path $officeRun 'result.json') -Raw | ConvertFrom-Json
+    if ($check.id -or $check.uploadedBuild) { throw 'New Office item preflight returned an existing item.' }
+    & $worker -Action OfficeUpload -WorkDirectory $officeRun -Session $officeSession -ConnectionPasscode 'fixture-passcode'
+    $result = Get-Content (Join-Path $officeRun 'result.json') -Raw | ConvertFrom-Json
+    $officeItem = $global:deployRAppTest.item
+    $officeVersion = $officeItem.versions[0]
+    if ($result.version -ne 1 -or $officeItem.description -ne 'Offline Office installation - build 16.0.20625.20206' -or
+        $officeVersion.description -ne $officeItem.description -or $officeVersion.installationCommandLine -ne 'setup.exe /configure configuration.xml' -or
+        $global:deployRAppTest.calls -notcontains 'upload:1') {
+        throw 'DeployR Office creation did not upload and describe the prepared package.'
+    }
+    foreach ($tag in @('Windows', 'x64', 'en-US', 'fr-FR')) {
+        if ($tag -notin $officeItem.tags -or $tag -notin $officeVersion.tags) { throw "Missing Office tag: $tag" }
+    }
+    if ('item-only' -notin $officeItem.tags -or 'item-only' -in $officeVersion.tags -or
+        'version-only' -notin $officeVersion.tags -or 'version-only' -in $officeItem.tags) {
+        throw 'Office item and version tags were not kept separate.'
+    }
+    $failed = $false
+    try { & $worker -Action OfficeUpload -WorkDirectory $officeRun -Session $officeSession -ConnectionPasscode 'fixture-passcode' }
+    catch { $failed = $_.Exception.Message -like '*changed since confirmation*' }
+    if (-not $failed) { throw 'A stale Office preflight was not rejected.' }
+    $officeRequest.existingId = $result.id
+    $officeRequest | ConvertTo-Json | Set-Content (Join-Path $officeRun 'request.json')
+    $global:deployRAppTest.calls.Clear()
+    & $worker -Action OfficeUpload -WorkDirectory $officeRun -Session $officeSession -ConnectionPasscode 'fixture-passcode'
+    $skipped = Get-Content (Join-Path $officeRun 'result.json') -Raw | ConvertFrom-Json
+    if (-not $skipped.skipped -or $global:deployRAppTest.calls.Count) { throw 'An equal Office build was not skipped without writes.' }
+    $officeItem.tags += 'existing-item'
+    $officeVersion.tags += 'existing-version'
+    Rename-Item -LiteralPath (Join-Path $content 'Office\Data\16.0.20625.20206') -NewName '16.0.20625.20207'
+    & $worker -Action OfficeUpload -WorkDirectory $officeRun -Session $officeSession -ConnectionPasscode 'fixture-passcode'
+    if ($global:deployRAppTest.calls -notcontains 'upload:1' -or
+        'existing-item' -notin $global:deployRAppTest.item.tags -or
+        'existing-version' -notin $global:deployRAppTest.item.versions[0].tags) {
+        throw 'Office overwrite did not preserve existing tags.'
+    }
+    $officeRequest.createNewVersion = $true
+    $officeRequest | ConvertTo-Json | Set-Content (Join-Path $officeRun 'request.json')
+    Rename-Item -LiteralPath (Join-Path $content 'Office\Data\16.0.20625.20207') -NewName '16.0.20625.20208'
+    $previous = $global:deployRAppTest.item.versions[0] | ConvertTo-Json -Compress
+    & $worker -Action OfficeUpload -WorkDirectory $officeRun -Session $officeSession -ConnectionPasscode 'fixture-passcode'
+    $result = Get-Content (Join-Path $officeRun 'result.json') -Raw | ConvertFrom-Json
+    if ($result.version -ne 2 -or ($global:deployRAppTest.item.versions[0] | ConvertTo-Json -Compress) -ne $previous) {
+        throw 'Office append did not preserve the previous version.'
+    }
+    Rename-Item -LiteralPath (Join-Path $content 'Office\Data\16.0.20625.20208') -NewName '16.0.20625.20209'
+    $versionOne = $global:deployRAppTest.item.versions[0]
+    $global:deployRAppTest.item.versions = @($global:deployRAppTest.item.versions | Where-Object versionNo -ne 1)
+    $officeRequest.createNewVersion = $false
+    $officeRequest | ConvertTo-Json | Set-Content (Join-Path $officeRun 'request.json')
+    $global:deployRAppTest.calls.Clear()
+    $failed = $false
+    try { & $worker -Action OfficeUpload -WorkDirectory $officeRun -Session $officeSession -ConnectionPasscode 'fixture-passcode' }
+    catch { $failed = $_.Exception.Message -like '*Version 1 is missing*' }
+    if (-not $failed -or $global:deployRAppTest.calls.Count) { throw 'Office overwrite did not reject a missing version 1.' }
+    $global:deployRAppTest.item.versions = @($versionOne) + @($global:deployRAppTest.item.versions)
+    $officeRequest.createNewVersion = $true
+    $officeRequest | ConvertTo-Json | Set-Content (Join-Path $officeRun 'request.json')
+    $global:deployRAppTest.calls.Clear()
+    $global:deployRAppTest.addVersionDuringCapture = $true
+    $failed = $false
+    try { & $worker -Action OfficeUpload -WorkDirectory $officeRun -Session $officeSession -ConnectionPasscode 'fixture-passcode' }
+    catch { $failed = $_.Exception.Message -like '*changed during preparation*' }
+    if (-not $failed -or $global:deployRAppTest.calls.Count) { throw 'Office upload ignored a change during WIM capture.' }
+    Write-Host 'PASS: Office API creation, preflight, build checks, tags, overwrite, append, and concurrent-change guard'
     $global:deployRAppTest.item = [pscustomobject]@{
         id = 'a0b0c0d0-0000-0000-0000-000000000001'; name = '7-Zip'; contentItemType = 'Folder'
         contentItemPurpose = 'Application'; description = 'Application version: 1.2.2'; tags = @('existing-item')

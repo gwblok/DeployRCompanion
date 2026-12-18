@@ -12,8 +12,8 @@
     are received through standard input and are not saved. Confirmed metadata edits
     change tags/status on explicitly selected items/versions without uploading
     content or regenerating boot images; partial updates are reported per target.
-    Office uploads use StifleR Dashboard credentials. Application uploads use
-    the authenticated DeployR session. Failed uploads can leave server metadata.
+    Office and application uploads use the authenticated DeployR session.
+    Failed uploads can leave server metadata.
     WinPE driver-pack actions require an elevated worker, use official vendor
     sources, and publish to the selected DeployR server without rebuilding boot images.
     The WinPE status check is read-only and does not require administrator rights.
@@ -28,13 +28,14 @@
     Passcode supplied in memory by session mode. Standalone operations read it
     from standard input when this parameter is omitted.
 .PARAMETER DashboardCredential
-    StifleR Dashboard Windows credential used for Office and remote application uploads.
+    StifleR Dashboard Windows credential used for Dashboard application uploads.
 .EXAMPLE
     pwsh -NoProfile -File .\CompanionWorker.ps1 -Action Refresh -WorkDirectory C:\Temp\CompanionRun
 .NOTES
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-18 - Publish Office content through the connected DeployR API without Dashboard credentials.
     2026-12-17 - Return all selected content-item and version metadata for the details view.
     2026-12-17 - Queue confirmed boot-image regeneration after checking the selected image and its assignments.
     2026-12-17 - Compare interactive application checks and uploads against builds of the selected architecture/language, still counting untagged versions.
@@ -702,6 +703,19 @@ function Get-UploadedApplicationBuild {
     return $builds | Sort-Object -Descending | Select-Object -First 1
 }
 
+function Get-UploadedOfficeItemBuild {
+    param([object]$Item)
+    $builds = @(
+        foreach ($version in @($Item.versions | Where-Object { $_.contentSize -gt 0 })) {
+            foreach ($match in [regex]::Matches([string]$version.description, '\b\d+\.\d+\.\d+\.\d+\b')) {
+                $build = ConvertTo-CompanionVersion $match.Value
+                if ($null -ne $build) { $build }
+            }
+        }
+    )
+    return $builds | Sort-Object -Descending | Select-Object -First 1
+}
+
 function New-ApplicationContentImage {
     param([string]$Folder, [string]$Installer, [string]$ImagePath)
     if (-not [IO.Path]::IsPathFullyQualified($Folder)) { throw 'The prepared application folder must be an absolute path.' }
@@ -1217,7 +1231,8 @@ try {
             }
             $result | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $resultPath -Encoding utf8
         }
-        { $_ -in @('ApplicationCheck', 'ApplicationUpload', 'StifleRClientCheck', 'StifleRClientUpload') } {
+        { $_ -in @('OfficeCheck', 'OfficeUpload', 'ApplicationCheck', 'ApplicationUpload', 'StifleRClientCheck', 'StifleRClientUpload') } {
+            $isOffice = $Action -in @('OfficeCheck', 'OfficeUpload')
             $stifleRClient = $Action -in @('StifleRClientCheck', 'StifleRClientUpload')
             if ($stifleRClient) {
                 . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
@@ -1268,7 +1283,8 @@ try {
                 if ($architecture -notin @('', 'x64', 'x86', 'arm64') -or $language -notin @('', 'en-US', 'de', 'fr', 'es-ES')) {
                     throw 'Invalid application architecture or language.'
                 }
-                $uploadedBuild = Get-UploadedApplicationBuild -Item $existing -Architecture $architecture -Language $language -IncludeUntagged
+                $uploadedBuild = if ($isOffice) { Get-UploadedOfficeItemBuild -Item $existing }
+                    else { Get-UploadedApplicationBuild -Item $existing -Architecture $architecture -Language $language -IncludeUntagged }
             }
             if ($stifleRClient) {
                 $stifleRState = Get-StifleRContentState $existing
@@ -1277,7 +1293,7 @@ try {
             if ($Action -eq 'StifleRClientCheck') {
                 $stifleRState | ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
             }
-            elseif ($Action -eq 'ApplicationCheck') {
+            elseif ($Action -in @('OfficeCheck', 'ApplicationCheck')) {
                 @{ id = if ($existing) { [string]$existing.id } else { '' }; name = $name
                     uploadedBuild = if ($uploadedBuild) { $uploadedBuild.ToString() } else { '' } } |
                     ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
@@ -1288,17 +1304,66 @@ try {
                 $currentId = if ($existing) { [string]$existing.id } else { '' }
                 if ($expectedId -ne $currentId) { throw 'The matching content item changed since confirmation. Review the application again.' }
                 $folder = [string]$request.contentFolder
-                $installer = [string]$request.installerFile
-                if (-not [IO.Path]::IsPathFullyQualified($folder) -or
-                    $installer -ne [IO.Path]::GetFileName($installer) -or
-                    [IO.Path]::GetExtension($installer) -notin @('.exe', '.msi') -or
-                    -not (Test-Path -LiteralPath (Join-Path $folder $installer) -PathType Leaf)) {
-                    throw 'The prepared application installer folder is incomplete.'
+                if ($isOffice) {
+                    $installer = 'setup.exe'
+                    if (-not [IO.Path]::IsPathFullyQualified($folder) -or
+                        -not (Test-Path -LiteralPath (Join-Path $folder $installer) -PathType Leaf) -or
+                        -not (Test-Path -LiteralPath (Join-Path $folder 'configuration.xml') -PathType Leaf) -or
+                        -not (Test-Path -LiteralPath (Join-Path $folder 'Office') -PathType Container)) {
+                        throw 'The prepared Office folder is incomplete.'
+                    }
+                    $builds = @(Get-ChildItem -LiteralPath (Join-Path $folder 'Office\Data') -Directory -ErrorAction Stop |
+                        Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' -and
+                            $null -ne (ConvertTo-CompanionVersion $_.Name) -and
+                            @(Get-ChildItem -LiteralPath $_.FullName -File -Recurse).Count -gt 0 } |
+                        Select-Object -ExpandProperty Name | Sort-Object { [version]$_ } -Unique)
+                    if ($builds.Count -eq 0) { throw 'No downloaded Office build could be identified in Office\Data.' }
+                    $downloadedBuild = [version]$builds[-1]
+                    $xmlSettings = [Xml.XmlReaderSettings]::new()
+                    $xmlSettings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
+                    $xmlSettings.XmlResolver = $null
+                    $reader = [Xml.XmlReader]::Create((Join-Path $folder 'configuration.xml'), $xmlSettings)
+                    try {
+                        $configuration = [Xml.XmlDocument]::new()
+                        $configuration.Load($reader)
+                    }
+                    finally { $reader.Dispose() }
+                    $add = $configuration.SelectSingleNode('/Configuration/Add')
+                    if ($null -eq $add) { throw 'The downloaded Office configuration has no Add element.' }
+                    $architecture = $add.GetAttribute('OfficeClientEdition')
+                    if ($architecture -notin @('32', '64')) { throw 'Office configuration must specify 32-bit or 64-bit architecture for tagging.' }
+                    $languages = @($add.SelectNodes('Product/Language') | ForEach-Object { $_.GetAttribute('ID') } | Sort-Object -Unique)
+                    if ($languages.Count -eq 0 -or @($languages | Where-Object { $_ -notmatch '^[a-zA-Z]{2,3}-[a-zA-Z0-9-]+$' }).Count -gt 0) {
+                        throw 'Office configuration must specify explicit language IDs for tagging.'
+                    }
+                    $platformTags = @('Windows', $(if ($architecture -eq '64') { 'x64' } else { 'x86' })) + $languages
+                    $versionDescription = "Offline Office installation - build $($builds -join ', ')"
+                    $itemDescription = $versionDescription
+                    $installCommand = 'setup.exe /configure configuration.xml'
                 }
-                $versionText = [string]$request.applicationVersion
-                if ($versionText -notmatch '^\d+\.\d+(?:\.\d+){0,2}$') { throw 'Invalid application version.' }
-                $value = [version]$versionText
-                $downloadedBuild = [version]::new($value.Major, $value.Minor, [Math]::Max($value.Build, 0), [Math]::Max($value.Revision, 0))
+                else {
+                    $installer = [string]$request.installerFile
+                    if (-not [IO.Path]::IsPathFullyQualified($folder) -or
+                        $installer -ne [IO.Path]::GetFileName($installer) -or
+                        [IO.Path]::GetExtension($installer) -notin @('.exe', '.msi') -or
+                        -not (Test-Path -LiteralPath (Join-Path $folder $installer) -PathType Leaf)) {
+                        throw 'The prepared application installer folder is incomplete.'
+                    }
+                    $versionText = [string]$request.applicationVersion
+                    if ($versionText -notmatch '^\d+\.\d+(?:\.\d+){0,2}$') { throw 'Invalid application version.' }
+                    $value = [version]$versionText
+                    $downloadedBuild = [version]::new($value.Major, $value.Minor, [Math]::Max($value.Build, 0), [Math]::Max($value.Revision, 0))
+                    $installCommand = [string]$request.installationCommand
+                    if ([string]::IsNullOrWhiteSpace($installCommand)) { throw 'Enter an application installation command.' }
+                    if ([string]$request.architecture -notin @('x64', 'x86', 'arm64')) { throw 'Invalid application architecture.' }
+                    $platformTags = @('Windows', [string]$request.architecture)
+                    if ([string]$request.language) {
+                        if ([string]$request.language -notin @('en-US', 'de', 'fr', 'es-ES')) { throw 'Invalid application language.' }
+                        $platformTags += [string]$request.language
+                    }
+                    $itemDescription = 'Generated by DeployR Companion'
+                    $versionDescription = $versionText
+                }
                 if ($stifleRClient -and $uploadedBuild -and $downloadedBuild -lt $uploadedBuild) {
                     throw 'The prepared StifleR Client is older than the uploaded client. No content was changed.'
                 }
@@ -1308,9 +1373,6 @@ try {
                         ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
                     break
                 }
-                $installCommand = [string]$request.installationCommand
-                if ([string]::IsNullOrWhiteSpace($installCommand)) { throw 'Enter an application installation command.' }
-                if ([string]$request.architecture -notin @('x64', 'x86', 'arm64')) { throw 'Invalid application architecture.' }
                 foreach ($field in @('itemTags', 'versionTags')) {
                     if ($null -ne $request.$field -and @($request.$field | Where-Object { $_ -isnot [string] }).Count -gt 0) {
                         throw 'Application tags must be text values.'
@@ -1319,13 +1381,24 @@ try {
                 if ($null -ne $request.createNewVersion -and $request.createNewVersion -isnot [bool]) {
                     throw 'Create new version must be true or false.'
                 }
-                $platformTags = @('Windows', [string]$request.architecture)
-                if ([string]$request.language) {
-                    if ([string]$request.language -notin @('en-US', 'de', 'fr', 'es-ES')) { throw 'Invalid application language.' }
-                    $platformTags += [string]$request.language
-                }
                 $itemTags = @(ConvertTo-ApplicationTags -Tags ($platformTags + @($request.itemTags)))
                 $versionTags = @(ConvertTo-ApplicationTags -Tags ($platformTags + @($request.versionTags)))
+                if ($isOffice) {
+                    $itemTags = @($platformTags + @($request.itemTags) | Where-Object { $_ } | Sort-Object -Unique)
+                    $versionTags = @($platformTags + @($request.versionTags) | Where-Object { $_ } | Sort-Object -Unique)
+                }
+                if ($isOffice -and $existing) {
+                    $itemTags = @($platformTags + @($request.itemTags) + @($existing.tags) | Where-Object { $_ } | Sort-Object -Unique)
+                    if (-not $request.createNewVersion) {
+                        $priorVersion = @($existing.versions | Where-Object { [int]$_.versionNo -eq 1 } | Select-Object -First 1)
+                        if ($priorVersion.Count -eq 0 -and @($existing.versions).Count -gt 0) {
+                            throw 'Version 1 is missing; select a new version instead. No content was changed.'
+                        }
+                        if ($priorVersion.Count -eq 1) {
+                            $versionTags = @($platformTags + @($request.versionTags) + @($priorVersion[0].tags) | Where-Object { $_ } | Sort-Object -Unique)
+                        }
+                    }
+                }
                 if ($scheduled -or $stifleRClient) {
                     if ($null -eq $request.createNewVersion) { throw 'Scheduled updates require an explicit Append or Overwrite choice.' }
                     $previousVersion = $existing.versions | Where-Object {
@@ -1335,8 +1408,6 @@ try {
                     $itemTags = @(ConvertTo-ApplicationTags -Tags ($platformTags + @($existing.tags)))
                     $versionTags = @(ConvertTo-ApplicationTags -Tags ($platformTags + @($previousVersion.tags)))
                 }
-                $itemDescription = 'Generated by DeployR Companion'
-                $versionDescription = $versionText
                 $imagePath = Join-Path $WorkDirectory 'application-content.wim'
                 $clientLeases = [Collections.Generic.List[IO.FileStream]]::new()
                 try {
@@ -1349,7 +1420,15 @@ try {
                     }
                     # Prepare the WIM before changing server metadata, so local capture failures leave no partial item/version.
                     Write-Activity "Creating a local application WIM for $name before any server changes."
+                    $officeSnapshot = if ($isOffice -and $existing) { $existing | ConvertTo-Json -Depth 30 -Compress } else { '' }
                     New-ApplicationContentImage -Folder $folder -Installer $installer -ImagePath $imagePath
+                    if ($isOffice) {
+                        $current = Get-ApplicationContentMatch -Name $name
+                        $currentSnapshot = if ($current) { $current | ConvertTo-Json -Depth 30 -Compress } else { '' }
+                        if ($officeSnapshot -cne $currentSnapshot) {
+                            throw 'The Office content item changed during preparation. Review it again; no content was uploaded.'
+                        }
+                    }
                     if (-not $existing) {
                         Write-Activity "Creating folder-type application '$name' through DeployR."
                         Write-CommandTrace -Command 'New-DeployRContentItem' -Parameters ([ordered]@{ Name = $name; Description = $itemDescription; Type = 'Folder'; Purpose = 'Application'; Tags = $itemTags }) -Assign '$existing' -Why 'Creates the content item that will hold the application versions.'
@@ -1446,169 +1525,114 @@ try {
                 }
             }
         }
-        { $_ -in @('OfficeCheck', 'OfficeUpload', 'DashboardApplicationUpload') } {
-            $isOffice = $Action.StartsWith('Office')
+        'DashboardApplicationUpload' {
             $dashboard = Get-DashboardBaseUrl ([string]$request.dashboardUrl)
             if ($null -eq $DashboardCredential) { throw 'Enter StifleR Dashboard credentials to continue.' }
             $name = ([string]$request.name).Trim()
             $existing = Get-OfficeContentMatch -Name $name -BaseUrl $dashboard
-            $uploadedBuild = if ($existing) { Get-UploadedOfficeBuild -BaseUrl $dashboard -Id ([string]$existing.id) -Application:(-not $isOffice) } else { $null }
-            if ($Action -eq 'OfficeCheck') {
-                @{ id = if ($existing) { [string]$existing.id } else { '' }; name = $name
-                    uploadedBuild = if ($uploadedBuild) { $uploadedBuild.ToString() } else { '' } } |
+            $uploadedBuild = if ($existing) { Get-UploadedOfficeBuild -BaseUrl $dashboard -Id ([string]$existing.id) -Application } else { $null }
+            $expectedId = [string]$request.existingId
+            $currentId = if ($existing) { [string]$existing.id } else { '' }
+            if ($expectedId -ne $currentId) { throw 'The matching content item changed since confirmation. Review the application again.' }
+            $folder = [string]$request.contentFolder
+            $installer = [string]$request.installerFile
+            if (-not [IO.Path]::IsPathFullyQualified($folder) -or
+                $installer -ne [IO.Path]::GetFileName($installer) -or
+                [IO.Path]::GetExtension($installer) -notin @('.exe', '.msi') -or
+                -not (Test-Path -LiteralPath (Join-Path $folder $installer) -PathType Leaf)) {
+                throw 'The prepared application installer folder is incomplete.'
+            }
+            $versionText = [string]$request.applicationVersion
+            if ($versionText -notmatch '^\d+\.\d+(?:\.\d+){0,2}$') { throw 'Invalid application version.' }
+            $value = [version]$versionText
+            $downloadedBuild = [version]::new($value.Major, $value.Minor, [Math]::Max($value.Build, 0), [Math]::Max($value.Revision, 0))
+            if ($uploadedBuild -and $downloadedBuild -le $uploadedBuild) {
+                Write-Activity "Application version $versionText is not newer than $uploadedBuild. No server changes made."
+                @{ id = $currentId; skipped = $true; contentFolder = $folder } |
                     ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
-                Write-Activity "Application content checked: $name. No server changes made."
+                break
+            }
+            $installCommand = [string]$request.installationCommand
+            if ([string]::IsNullOrWhiteSpace($installCommand)) { throw 'Enter an application installation command.' }
+            if ([string]$request.architecture -notin @('x64', 'x86', 'arm64')) { throw 'Invalid application architecture.' }
+            $officeTags = @('Windows', [string]$request.architecture)
+            if ([string]$request.language) {
+                if ([string]$request.language -notin @('en-US', 'de', 'fr', 'es-ES')) { throw 'Invalid application language.' }
+                $officeTags += [string]$request.language
+            }
+            $itemDescription = 'Generated by DeployR Companion'
+            $versionDescription = $versionText
+            foreach ($field in @('itemTags', 'versionTags')) {
+                if ($null -ne $request.$field -and @($request.$field | Where-Object { $_ -isnot [string] }).Count -gt 0) {
+                    throw 'Application tags must be text values.'
+                }
+            }
+            $itemTags = @($officeTags) + @($request.itemTags | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            $versionTags = @($officeTags) + @($request.versionTags | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            $itemTags = @(ConvertTo-ApplicationTags -Tags $itemTags)
+            $versionTags = @(ConvertTo-ApplicationTags -Tags $versionTags)
+            if ($null -ne $request.createNewVersion -and $request.createNewVersion -isnot [bool]) {
+                throw 'Create new version must be true or false.'
+            }
+            if (-not $existing) {
+                Write-Activity "Creating folder-type application '$name'."
+                $body = @{ name = $name; contentItemType = 1; contentItemPurpose = 1; tags = @(); flags = 0 } | ConvertTo-Json -Compress
+                $existing = Invoke-DashboardRequest -Uri "$dashboard/api/content-items" -Method POST -Body $body
+                if (-not $existing.id) { throw 'The server did not return the new content item ID. Check the server before retrying.' }
+            }
+            $id = [string]$existing.id
+            if (-not [guid]::TryParse($id, [ref]([guid]::Empty))) { throw 'The server returned an invalid content item ID.' }
+            $version = $null
+            if (-not $request.createNewVersion) {
+                try { $version = Invoke-DashboardRequest -Uri "$dashboard/api/content-items/$id/versions/1" }
+                catch {
+                    if ((Get-HttpStatusCode $_.Exception) -ne 404) { throw }
+                }
+            }
+            if ($null -eq $version) {
+                Write-Activity "Creating an in-development version for content item $id."
+                $body = @{ contentItemId = $id; status = 2; installationCommandLine = $installCommand
+                    description = $versionDescription; tags = @() } | ConvertTo-Json -Compress
+                $version = Invoke-DashboardRequest -Uri "$dashboard/api/content-items/versions" -Method POST -Body $body
             }
             else {
-                $expectedId = [string]$request.existingId
-                $currentId = if ($existing) { [string]$existing.id } else { '' }
-                if ($expectedId -ne $currentId) { throw 'The matching content item changed since confirmation. Review the application again.' }
-                $folder = [string]$request.contentFolder
-                if ($isOffice) {
-                    if (-not [IO.Path]::IsPathFullyQualified($folder) -or
-                        -not (Test-Path -LiteralPath (Join-Path $folder 'setup.exe') -PathType Leaf) -or
-                        -not (Test-Path -LiteralPath (Join-Path $folder 'configuration.xml') -PathType Leaf) -or
-                        -not (Test-Path -LiteralPath (Join-Path $folder 'Office') -PathType Container)) {
-                        throw 'The prepared Office folder is incomplete.'
-                    }
-                    $builds = @(Get-ChildItem -LiteralPath (Join-Path $folder 'Office\Data') -Directory -ErrorAction Stop |
-                        Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' -and
-                            @(Get-ChildItem -LiteralPath $_.FullName -File -Recurse).Count -gt 0 } |
-                        Select-Object -ExpandProperty Name | Sort-Object { [version]$_ } -Unique)
-                    if ($builds.Count -eq 0) { throw 'No downloaded Office build could be identified in Office\Data.' }
-                    $downloadedBuild = [version]$builds[-1]
-                    if ($uploadedBuild -and $downloadedBuild -le $uploadedBuild) {
-                        Write-Activity "Downloaded build $downloadedBuild is not newer than uploaded build $uploadedBuild. No server changes made."
-                        @{ id = $currentId; skipped = $true; contentFolder = $folder } |
-                            ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
-                        break
-                    }
-                    $xmlSettings = [Xml.XmlReaderSettings]::new()
-                    $xmlSettings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
-                    $xmlSettings.XmlResolver = $null
-                    $reader = [Xml.XmlReader]::Create((Join-Path $folder 'configuration.xml'), $xmlSettings)
-                    try {
-                        $configuration = [Xml.XmlDocument]::new()
-                        $configuration.Load($reader)
-                    }
-                    finally { $reader.Dispose() }
-                    $add = $configuration.SelectSingleNode('/Configuration/Add')
-                    if ($null -eq $add) { throw 'The downloaded Office configuration has no Add element.' }
-                    $architecture = $add.GetAttribute('OfficeClientEdition')
-                    if ($architecture -notin @('32', '64')) { throw 'Office configuration must specify 32-bit or 64-bit architecture for tagging.' }
-                    $languages = @($add.SelectNodes('Product/Language') | ForEach-Object { $_.GetAttribute('ID') } | Sort-Object -Unique)
-                    if ($languages.Count -eq 0 -or @($languages | Where-Object { $_ -notmatch '^[a-zA-Z]{2,3}-[a-zA-Z0-9-]+$' }).Count -gt 0) {
-                        throw 'Office configuration must specify explicit language IDs for tagging.'
-                    }
-                    $officeTags = @('Windows', $(if ($architecture -eq '64') { 'x64' } else { 'x86' })) + $languages
-                    $versionDescription = "Offline Office installation - build $($builds -join ', ')"
-                    $itemDescription = $versionDescription
-                    $installCommand = 'setup.exe /configure configuration.xml'
-                }
-                else {
-                    $installer = [string]$request.installerFile
-                    if (-not [IO.Path]::IsPathFullyQualified($folder) -or
-                        $installer -ne [IO.Path]::GetFileName($installer) -or
-                        [IO.Path]::GetExtension($installer) -notin @('.exe', '.msi') -or
-                        -not (Test-Path -LiteralPath (Join-Path $folder $installer) -PathType Leaf)) {
-                        throw 'The prepared application installer folder is incomplete.'
-                    }
-                    $versionText = [string]$request.applicationVersion
-                    if ($versionText -notmatch '^\d+\.\d+(?:\.\d+){0,2}$') { throw 'Invalid application version.' }
-                    $value = [version]$versionText
-                    $downloadedBuild = [version]::new($value.Major, $value.Minor, [Math]::Max($value.Build, 0), [Math]::Max($value.Revision, 0))
-                    if ($uploadedBuild -and $downloadedBuild -le $uploadedBuild) {
-                        Write-Activity "Application version $versionText is not newer than $uploadedBuild. No server changes made."
-                        @{ id = $currentId; skipped = $true; contentFolder = $folder } |
-                            ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
-                        break
-                    }
-                    $installCommand = [string]$request.installationCommand
-                    if ([string]::IsNullOrWhiteSpace($installCommand)) { throw 'Enter an application installation command.' }
-                    if ([string]$request.architecture -notin @('x64', 'x86', 'arm64')) { throw 'Invalid application architecture.' }
-                    $officeTags = @('Windows', [string]$request.architecture)
-                    if ([string]$request.language) {
-                        if ([string]$request.language -notin @('en-US', 'de', 'fr', 'es-ES')) { throw 'Invalid application language.' }
-                        $officeTags += [string]$request.language
-                    }
-                    $itemDescription = 'Generated by DeployR Companion'
-                    $versionDescription = $versionText
-                }
-                foreach ($field in @('itemTags', 'versionTags')) {
-                    if ($null -ne $request.$field -and @($request.$field | Where-Object { $_ -isnot [string] }).Count -gt 0) {
-                        throw 'Application tags must be text values.'
-                    }
-                }
-                $itemTags = @($officeTags) + @($request.itemTags | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-                $versionTags = @($officeTags) + @($request.versionTags | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-                if (-not $isOffice) {
-                    $itemTags = @(ConvertTo-ApplicationTags -Tags $itemTags)
-                    $versionTags = @(ConvertTo-ApplicationTags -Tags $versionTags)
-                }
-                if ($null -ne $request.createNewVersion -and $request.createNewVersion -isnot [bool]) {
-                    throw 'Create new version must be true or false.'
-                }
-                if (-not $existing) {
-                    Write-Activity "Creating folder-type application '$name'."
-                    $body = @{ name = $name; contentItemType = 1; contentItemPurpose = 1; tags = @(); flags = 0 } | ConvertTo-Json -Compress
-                    $existing = Invoke-DashboardRequest -Uri "$dashboard/api/content-items" -Method POST -Body $body
-                    if (-not $existing.id) { throw 'The server did not return the new content item ID. Check the server before retrying.' }
-                }
-                $id = [string]$existing.id
-                if (-not [guid]::TryParse($id, [ref]([guid]::Empty))) { throw 'The server returned an invalid content item ID.' }
-                $version = $null
-                if (-not $request.createNewVersion) {
-                    try { $version = Invoke-DashboardRequest -Uri "$dashboard/api/content-items/$id/versions/1" }
-                    catch {
-                        if ((Get-HttpStatusCode $_.Exception) -ne 404) { throw }
-                    }
-                }
-                if ($null -eq $version) {
-                    Write-Activity "Creating an in-development version for content item $id."
-                    $body = @{ contentItemId = $id; status = 2; installationCommandLine = $installCommand
-                        description = $versionDescription; tags = @() } | ConvertTo-Json -Compress
-                    $version = Invoke-DashboardRequest -Uri "$dashboard/api/content-items/versions" -Method POST -Body $body
-                }
-                else {
-                    if ([int]$version.versionNo -ne 1) { throw 'The dashboard returned an unexpected version for the version 1 overwrite.' }
-                    Write-Activity "Replacing version 1 content for $id. Other versions will not be changed."
-                }
-                if ([int]$version.versionNo -le 0) { throw "The server did not return a version number for $id. Check the server before retrying." }
-                if (-not $request.createNewVersion -and [int]$version.versionNo -ne 1) {
-                    throw 'The server created a version other than 1. No content was uploaded; review the item before retrying.'
-                }
-                $endpoint = "$dashboard/api/content-items/$id/versions/$([int]$version.versionNo)"
-                Write-Activity "Uploading application content to $id version $($version.versionNo). The item/version will remain if upload fails."
-                Send-OfficeFolder -Folder $folder -Endpoint $endpoint
-                $uploaded = Invoke-DashboardRequest -Uri $endpoint
-                if ([int]$uploaded.versionNo -ne [int]$version.versionNo -or $uploaded.contentSize -le 0) {
-                    throw "Upload could not be verified for $id version $($version.versionNo). Check the server before retrying."
-                }
-                $uploaded.description = $versionDescription
-                $uploaded.status = 2
-                $uploaded.installationCommandLine = $installCommand
-                $uploaded.tags = @(@($uploaded.tags) + $versionTags | Where-Object { $_ } | Sort-Object -Unique)
-                if (-not $isOffice) { $uploaded.tags = @(ConvertTo-ApplicationTags -Tags $uploaded.tags) }
-                Invoke-DashboardRequest -Uri "$dashboard/api/content-items/versions" -Method PUT -Body ($uploaded | ConvertTo-Json -Depth 30 -Compress) | Out-Null
-                $item = Invoke-DashboardRequest -Uri "$dashboard/api/content-items/$id"
-                $item.description = $itemDescription
-                $item.tags = @(@($item.tags) + $itemTags | Where-Object { $_ } | Sort-Object -Unique)
-                if (-not $isOffice) { $item.tags = @(ConvertTo-ApplicationTags -Tags $item.tags) }
-                Invoke-DashboardRequest -Uri "$dashboard/api/content-items" -Method PUT -Body ($item | ConvertTo-Json -Depth 30 -Compress) | Out-Null
-                $savedItem = Invoke-DashboardRequest -Uri "$dashboard/api/content-items/$id"
-                $savedVersion = Invoke-DashboardRequest -Uri $endpoint
-                if ($savedItem.description -ne $itemDescription -or $savedVersion.description -ne $versionDescription -or [int]$savedVersion.status -ne 2 -or $savedVersion.installationCommandLine -ne $installCommand) {
-                    throw 'Office content uploaded, but the build description or version status could not be verified.'
-                }
-                if (@($itemTags | Where-Object { $_ -notin $savedItem.tags }).Count -gt 0 -or
-                    @($versionTags | Where-Object { $_ -notin $savedVersion.tags }).Count -gt 0) {
-                    throw 'Application content uploaded, but the item/version tags could not be verified.'
-                }
-                @{ id = $id; version = $version.versionNo; contentFolder = $folder } |
-                    ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
-                $contentType = if ($isOffice) { 'Office' } else { 'Application' }
-                Write-Activity "$contentType content uploaded and verified: $id version $($version.versionNo)."
+                if ([int]$version.versionNo -ne 1) { throw 'The dashboard returned an unexpected version for the version 1 overwrite.' }
+                Write-Activity "Replacing version 1 content for $id. Other versions will not be changed."
             }
+            if ([int]$version.versionNo -le 0) { throw "The server did not return a version number for $id. Check the server before retrying." }
+            if (-not $request.createNewVersion -and [int]$version.versionNo -ne 1) {
+                throw 'The server created a version other than 1. No content was uploaded; review the item before retrying.'
+            }
+            $endpoint = "$dashboard/api/content-items/$id/versions/$([int]$version.versionNo)"
+            Write-Activity "Uploading application content to $id version $($version.versionNo). The item/version will remain if upload fails."
+            Send-OfficeFolder -Folder $folder -Endpoint $endpoint
+            $uploaded = Invoke-DashboardRequest -Uri $endpoint
+            if ([int]$uploaded.versionNo -ne [int]$version.versionNo -or $uploaded.contentSize -le 0) {
+                throw "Upload could not be verified for $id version $($version.versionNo). Check the server before retrying."
+            }
+            $uploaded.description = $versionDescription
+            $uploaded.status = 2
+            $uploaded.installationCommandLine = $installCommand
+            $uploaded.tags = @(@($uploaded.tags) + $versionTags | Where-Object { $_ } | Sort-Object -Unique)
+            $uploaded.tags = @(ConvertTo-ApplicationTags -Tags $uploaded.tags)
+            Invoke-DashboardRequest -Uri "$dashboard/api/content-items/versions" -Method PUT -Body ($uploaded | ConvertTo-Json -Depth 30 -Compress) | Out-Null
+            $item = Invoke-DashboardRequest -Uri "$dashboard/api/content-items/$id"
+            $item.description = $itemDescription
+            $item.tags = @(@($item.tags) + $itemTags | Where-Object { $_ } | Sort-Object -Unique)
+            $item.tags = @(ConvertTo-ApplicationTags -Tags $item.tags)
+            Invoke-DashboardRequest -Uri "$dashboard/api/content-items" -Method PUT -Body ($item | ConvertTo-Json -Depth 30 -Compress) | Out-Null
+            $savedItem = Invoke-DashboardRequest -Uri "$dashboard/api/content-items/$id"
+            $savedVersion = Invoke-DashboardRequest -Uri $endpoint
+            if ($savedItem.description -ne $itemDescription -or $savedVersion.description -ne $versionDescription -or [int]$savedVersion.status -ne 2 -or $savedVersion.installationCommandLine -ne $installCommand) {
+                throw 'Application content uploaded, but the build description or version status could not be verified.'
+            }
+            if (@($itemTags | Where-Object { $_ -notin $savedItem.tags }).Count -gt 0 -or
+                @($versionTags | Where-Object { $_ -notin $savedVersion.tags }).Count -gt 0) {
+                throw 'Application content uploaded, but the item/version tags could not be verified.'
+            }
+            @{ id = $id; version = $version.versionNo; contentFolder = $folder } |
+                ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
+            Write-Activity "Application content uploaded and verified: $id version $($version.versionNo)."
         }
         { $_ -in @('Preflight', 'Import') } {
             $server = Get-ServerUrl ([string]$request.server)

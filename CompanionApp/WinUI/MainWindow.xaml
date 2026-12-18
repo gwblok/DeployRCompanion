@@ -1410,7 +1410,7 @@
                                 <StackPanel Spacing="8">
                                     <TextBlock Text="Application upload authentication" FontWeight="SemiBold" />
                                     <TextBlock x:Name="ApplicationUploadAuthText"
-                                               Text="Application uploads use the authenticated DeployR connection, locally or remotely. Remote administration must allow the client address, and the connection must have permission to create and update content. A successful connection does not verify upload permission. Office uploads still use Dashboard credentials."
+                                               Text="Application and Office uploads use the authenticated DeployR connection, locally or remotely. Remote administration must allow the client address, and the connection must have permission to create and update content. A successful connection does not verify upload permission."
                                                TextWrapping="Wrap" />
                                     <HyperlinkButton Content="Official 2Pint DeployR product documentation"
                                                      NavigateUri="https://documentation.2pintsoftware.com/deployr"
@@ -1476,7 +1476,7 @@
                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                                 <StackPanel Spacing="8">
                                     <TextBlock Text="Your DeployR and StifleR servers" FontWeight="SemiBold" />
-                                    <TextBlock Text="The DeployR server URL is used for connection checks, client downloads, inventory, and content operations, including application uploads. Office uploads use the StifleR Dashboard URL. Allow the configured hostnames and ports in Settings."
+                                    <TextBlock Text="The DeployR server URL is used for connection checks, client downloads, inventory, and content operations, including application and Office uploads. Allow the configured hostnames and ports in Settings."
                                                TextWrapping="Wrap" />
                                 </StackPanel>
                             </Border>

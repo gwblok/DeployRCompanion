@@ -58,6 +58,7 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-18 - Verify Office review uses the connected DeployR server without a Dashboard URL or sign-in.
     2026-12-17 - Verify startup connection and independent product checks with a delayed mock worker.
     2026-12-17 - Verify grouped bulk-edit selection, review, filtering, and all-version updates.
     2026-12-17 - Verify server inventory searches reset when navigating between sections.
@@ -551,6 +552,9 @@ function Test-OfficeStatus {
     $onlineText = (Find-Control $Window 'Id' 'OfficeOnlineStatus').Current.Name
     $online = [version]([regex]::Match($onlineText, '\d+\.\d+\.\d+\.\d+').Value)
     if ($online -le [version]'16.0.20625.20206') { throw 'The focused Office fixture requires a newer online build.' }
+    Select-Navigation $Window 'Name' 'Settings'
+    Set-Field $Window 'DashboardBox' ''
+    Select-Navigation $Window 'Id' 'OfficeNav'
     foreach ($theme in @('Light', 'Dark')) {
         Select-Navigation $Window 'Name' 'Settings'
         Select-ComboValue $Window 'ThemeBox' $theme
@@ -585,6 +589,8 @@ function Test-OfficeStatus {
     Select-ComboValue $Window 'OfficeProfile' 'Variant 1'
     Wait-Text $Window 'OfficeUpdateBanner' 'Office content not created'
     if ((Find-Control $Window 'Id' 'OfficeChanges').Current.IsEnabled) { throw 'A missing Office item enabled changes without a baseline.' }
+    Invoke-Control $Window 'Id' 'OfficeBuildButton'
+    Invoke-DialogAction $Window 'Build and upload Office?' 'Cancel'
     Select-ComboValue $Window 'OfficeProfile' 'Default'
     Wait-Text $Window 'OfficeUpdateBanner' 'Uploaded Office build unknown'
     Set-Field $Window 'OfficeXmlPath' (Join-Path $Root 'missing-office.xml')
@@ -2505,8 +2511,8 @@ public static class CompanionWindowIcon {
     $originalContent | Set-Content (Join-Path $root 'server-content-item.json')
     $originalVersions | Set-Content (Join-Path $root 'server-content-versions.json')
     Invoke-Control $window 'Id' 'OfficeBuildButton'
-    Invoke-DialogAction $window 'StifleR Dashboard sign-in' 'Cancel'
-    if (Test-Path (Join-Path $root 'writes.log')) { throw 'Cancelling Office sign-in made a server write.' }
+    Invoke-DialogAction $window 'Build and upload Office?' 'Cancel'
+    if (Test-Path (Join-Path $root 'writes.log')) { throw 'Cancelling Office review made a server write.' }
     @{
         id = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; name = 'Firefox'
         contentItemType = 'Folder'; contentItemPurpose = 'Application'; lastModifiedDate = 1797210152

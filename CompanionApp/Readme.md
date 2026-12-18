@@ -730,10 +730,10 @@ see [Version and Companion updates](#version-and-companion-updates). All support
 is provided by the community. Log issues on [GitHub](https://github.com/gwblok/DeployRCompanion/issues);
 ask for help in [r/DeployR](https://www.reddit.com/r/DeployR) or the
 [2Pint community on WinAdmins Discord](https://discord.gg/winadmins). DeployR and StifleR Dashboard hosts are environment-specific and are shown by
-the URLs configured in **Settings**. Application uploads use the authenticated
+the URLs configured in **Settings**. Application and Office uploads use the authenticated
 DeployR API locally and remotely. Remote administration must allow the client's
 server-observed address, and the connection must have permission to create and
-update content. Office uploads use the StifleR Dashboard.
+update content.
 Office setup and downloaded installers can contact additional CDN endpoints; use the
 linked Microsoft 365 endpoint list and your
 organization's network logs for the complete allowlist. URLs embedded in
@@ -830,13 +830,13 @@ existing bulk content editor for tag-only changes to already-current content.
 ### Build an offline Office application
 
 The **Office** page downloads the current Microsoft Office Deployment Tool (ODT),
-uses it to download Office files, and uploads a folder-type Application through
-the StifleR Dashboard. You need internet access, enough local space for the
-download, server space for packaging, and a dashboard account permitted to
-create and upload content. Office downloads can be several gigabytes.
+uses it to download Office files, captures them as a WIM locally, and uploads a
+folder-type Application through the connected DeployR API. You need internet
+access, enough local space for both the download and WIM, server storage, and
+DeployR permission to create and upload content. Office downloads can be several
+gigabytes.
 
-1. In **Settings**, enter the HTTPS StifleR Dashboard URL for the intended
-   DeployR server, for example `https://server.example:9000/Dashboard`. Optionally
+1. Connect to the intended DeployR server. In **Settings**, optionally
    configure that server's **SourceRepo**. Otherwise the working folder is
    `%ProgramData%\DeployRCompanion\Office`. Files are retained
    in a unique subfolder for each attempt, including failed or cancelled attempts.
@@ -886,19 +886,18 @@ create and upload content. Office downloads can be several gigabytes.
    or changes server content; it uses `learn.microsoft.com` only when selected.
    Use **Refresh status** after changing the name, channel, or XML path, or after
    an upload. Missing build/date metadata is shown as unknown/not recorded, and
-   lookup failures are explicitly displayed. This read-only check uses your
-   connected DeployR API session, not the independently configured Dashboard
-   upload destination; ensure both settings refer to the intended server.
-3. Choose **Review and build Office application** and enter your dashboard AD
-   credentials when prompted. Credentials are not saved. By default, uploads
+   lookup failures are explicitly displayed. This read-only check and the upload
+   both use the connected DeployR API session.
+3. Choose **Review and build Office application**. No Dashboard credentials are
+   required. By default, uploads
    overwrite version 1 (or create it if missing), leaving other versions unchanged.
    Check **Create a new version instead of overwriting version 1** to retain
    version 1 and upload a new version. If the name already exists,
    review its ID and explicitly confirm the selected operation. Duplicate names
    and existing items that are not folder-type Applications are rejected.
 4. Confirm the download and upload. The app verifies the ODT's Microsoft signature,
-   extracts it silently, runs `setup.exe /download`, and uploads the folder's
-   files. The server creates the WIM; the app does not capture one locally.
+   extracts it silently, runs `setup.exe /download`, captures the folder as a
+   WIM locally, and uploads it through DeployR.
    Silent ODT extraction accepts the ODT license. The separate
    Office installation license setting is controlled by the configuration XML.
 5. In **Your DeployR server > Content items**, review and activate the new
@@ -928,9 +927,8 @@ chosen target during an upload. Imported configurations must specify
 an architecture and explicit language IDs for tagging. Existing server items are
 not renamed automatically.
 
-The dashboard URL selects the server receiving the Office application independently
-of the DeployR API connection. Confirm it points to the intended environment.
-Office page selections are saved as they change and restored the next time the
+The connected DeployR server receives the Office application. Office page
+selections are saved as they change and restored the next time the
 app opens, including the optional XML path. Clear that path to use the page's
 settings instead of the imported XML.
 
@@ -1030,7 +1028,7 @@ Limits: the Live tab covers the DeployR cmdlet steps: step-definition downloads 
 server inventory and content-edit reads, application, Office and StifleR client uploads,
 transfer, WinPE driver packs and backup. Reads that repeat per item are shown once with a
 note that they repeat. It does not yet
-show steps that are C# only or not DeployR cmdlets: Office WIM capture, Dashboard API
+show steps that are C# only or not DeployR cmdlets: Office Deployment Tool download, Dashboard API
 uploads, MSI and signature checks, and product upgrades; the Examples tab covers those with
 illustrative snippets. The SQLite backup appears as a
 note because it has no cmdlet. A transfer uses one worker per server, so the Live tab
