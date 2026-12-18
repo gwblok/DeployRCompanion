@@ -1463,9 +1463,13 @@ public sealed partial class MainWindow : Window
     private async void ApplicationsBuild_Click(object sender, RoutedEventArgs args) =>
         await ExecuteAsync(token => BuildApplicationsAsync(applicationCards.Where(card => card.Selected.IsChecked == true).ToArray(), token));
 
+    private static string ApplicationErrorSummary(IEnumerable<string> names) =>
+        string.Join("\n", names.Distinct(StringComparer.Ordinal).Select(name => $"App ({name}) has an error; details are on its card."));
+
     private async Task RefreshApplicationsAsync(CancellationToken token)
     {
-        var errors = new List<string>();
+        var applicationErrors = new HashSet<string>(StringComparer.Ordinal);
+        string? serverError = null;
         JsonArray? inventory = null;
         foreach (var card in applicationCards)
         {
@@ -1486,7 +1490,7 @@ public sealed partial class MainWindow : Window
             catch (Exception exception) when (!token.IsCancellationRequested && exception is not WorkerUnavailableException)
             {
                 foreach (var card in applicationCards) card.ServerStatus.Text = "DeployR: Lookup failed";
-                errors.Add(exception.Message);
+                serverError = exception.Message;
             }
         }
         foreach (var card in applicationCards)
@@ -1515,8 +1519,8 @@ public sealed partial class MainWindow : Window
             {
                 // One malformed item must not leave the remaining cards on "Checking...".
                 item = null;
-                card.ServerStatus.Text = "DeployR: Lookup failed";
-                errors.Add($"{card.Definition.Name}: {exception.Message}");
+                card.ServerStatus.Text = $"DeployR: Lookup failed - {exception.Message}";
+                applicationErrors.Add(card.Definition.Name);
             }
             try
             {
@@ -1531,10 +1535,14 @@ public sealed partial class MainWindow : Window
             {
                 card.OnlineStatus.Text = $"Online: Lookup failed - {exception.Message}";
                 card.State.Text = "Lookup failed";
-                errors.Add($"{card.Definition.Name}: {exception.Message}");
+                applicationErrors.Add(card.Definition.Name);
             }
         }
-        if (errors.Count > 0) throw new InvalidOperationException(string.Join("\n", errors));
+        var summary = ApplicationErrorSummary(applicationCards.Where(card => applicationErrors.Contains(card.Definition.Name))
+            .Select(card => card.Definition.Name));
+        if (serverError is not null)
+            throw new InvalidOperationException(serverError + (summary.Length > 0 ? $"\n{summary}" : ""));
+        if (summary.Length > 0) Notify("Application lookup issues", summary, InfoBarSeverity.Warning);
     }
 
     private static string[] ReadApplicationTags(JsonNode? value, string application, string level)
@@ -1558,22 +1566,32 @@ public sealed partial class MainWindow : Window
         var plans = new List<(ApplicationCard Card, ApplicationRelease Release, string Id, ApplicationSettings Settings)>();
         foreach (var card in cards)
         {
-            var options = card.Capture();
-            var release = await ApplicationPackage.GetReleaseAsync(card.Definition, options, token);
-            var match = await RunOperationAsync("ApplicationCheck",
-                new
-                {
-                    settings.Server, settings.ModulePath, name = card.Definition.Name, architecture = options.Architecture,
-                    language = card.Definition.Localized ? options.Language : ""
-                }, token, passcode);
-            var id = match["id"]?.GetValue<string>() ?? throw new InvalidDataException("Application preflight returned no item ID.");
-            var previous = match["uploadedBuild"]?.GetValue<string>() ?? "";
-            if (previous.Length > 0 && ApplicationPackage.ParseVersion(release.Version) <= ApplicationPackage.ParseVersion(previous))
+            try
             {
-                card.State.Text = $"Skipped - already at {previous}";
-                continue;
+                var options = card.Capture();
+                var release = await ApplicationPackage.GetReleaseAsync(card.Definition, options, token);
+                var match = await RunOperationAsync("ApplicationCheck",
+                    new
+                    {
+                        settings.Server, settings.ModulePath, name = card.Definition.Name, architecture = options.Architecture,
+                        language = card.Definition.Localized ? options.Language : ""
+                    }, token, passcode);
+                var id = match["id"]?.GetValue<string>() ?? throw new InvalidDataException("Application preflight returned no item ID.");
+                var previous = match["uploadedBuild"]?.GetValue<string>() ?? "";
+                if (previous.Length > 0 && ApplicationPackage.ParseVersion(release.Version) <= ApplicationPackage.ParseVersion(previous))
+                {
+                    card.State.Text = $"Skipped - already at {previous}";
+                    continue;
+                }
+                plans.Add((card, release, id, options));
             }
-            plans.Add((card, release, id, options));
+            catch (Exception exception) when (!token.IsCancellationRequested && exception is not WorkerUnavailableException)
+            {
+                card.State.Text = $"Failed - {exception.Message}";
+                ActivityBox.Text += $"\nERROR: {card.Definition.Name}: {exception.Message}";
+                Notify("Application update issue", $"{ApplicationErrorSummary([card.Definition.Name])}\nReview stopped; no applications were uploaded.", InfoBarSeverity.Warning);
+                return;
+            }
         }
         if (plans.Count == 0)
         {
@@ -1613,11 +1631,15 @@ public sealed partial class MainWindow : Window
             catch (Exception exception) when (!token.IsCancellationRequested && exception is not WorkerUnavailableException)
             {
                 plan.Card.State.Text = $"Failed - {exception.Message}";
-                failures.Add($"{plan.Card.Definition.Name}: {exception.Message}");
+                failures.Add(plan.Card.Definition.Name);
                 ActivityBox.Text += $"\nERROR: {plan.Card.Definition.Name}: {exception.Message}";
             }
         }
-        if (failures.Count > 0) throw new InvalidOperationException(string.Join("\n", failures));
+        if (failures.Count > 0)
+        {
+            Notify("Application update issues", ApplicationErrorSummary(failures), InfoBarSeverity.Warning);
+            return;
+        }
         Notify("Applications processed", $"{plans.Count} application(s) processed. Review and activate uploaded versions in DeployR.", InfoBarSeverity.Success);
     }
 

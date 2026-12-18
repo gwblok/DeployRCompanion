@@ -29,6 +29,8 @@
     Verify independent source and destination connections and conflict review without importing.
 .PARAMETER ApplicationTagsOnly
     Verify visible automation-required version tags, selector changes, and server-tag refresh behavior.
+.PARAMETER ApplicationLookupOnly
+    Verify individual lookup and update errors remain on their cards with a concise warning.
 .PARAMETER OfficeStatusOnly
     Verify noticeable Office comparison banners and official release notes without publishing content.
 .PARAMETER WinPEOnly
@@ -46,6 +48,7 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-17 - Verify application-specific lookup and update details and concise warning summaries.
     2026-12-17 - Verify enrollment-token omission is visible and does not fail transfers.
     2026-12-17 - Verify boot-image regeneration confirmation, cancellation and selected-image request.
     2026-12-17 - Verify the title bar shows the build version.
@@ -127,6 +130,7 @@ param(
     [switch]$BackupOnly,
     [switch]$TransferOnly,
     [switch]$ApplicationTagsOnly,
+    [switch]$ApplicationLookupOnly,
     [switch]$OfficeStatusOnly,
     [switch]$WinPEOnly,
     [switch]$BootCommandOnly,
@@ -160,9 +164,18 @@ $data = Join-Path $root 'DeployRCompanion'
 $originalProgramData = $env:ProgramData
 $originalFixture = $env:COMPANION_NATIVE_UI_ROOT
 $originalSettingsKey = $env:DEPLOYRCOMPANION_TEST_SETTINGS_KEY
+$originalHttpsProxy = $env:HTTPS_PROXY
+$originalNoProxy = $env:NO_PROXY
 $process = $null
+$proxyGuard = $null
 $env:ProgramData = $root
 $env:COMPANION_NATIVE_UI_ROOT = $root
+if ($ApplicationLookupOnly) {
+    $proxyGuard = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::InterNetwork, [Net.Sockets.SocketType]::Stream, [Net.Sockets.ProtocolType]::Tcp)
+    $proxyGuard.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Loopback, 0))
+    $env:HTTPS_PROXY = "http://127.0.0.1:$($proxyGuard.LocalEndPoint.Port)"
+    $env:NO_PROXY = 'product-details.mozilla.org,api.github.com,download.videolan.org'
+}
 # The app normally keeps settings in HKLM; this per-run HKCU key keeps the tests away from the real settings.
 $settingsKey = "Software\2Pint Community\DeployRCompanionTests\$([guid]::NewGuid().ToString('N'))"
 $env:DEPLOYRCOMPANION_TEST_SETTINGS_KEY = $settingsKey
@@ -836,6 +849,7 @@ function Get-DeployRMetadata {
         Get-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'server-steps.json') -Raw | ConvertFrom-Json
     }
     elseif ($Type -eq 'ContentItem') {
+        if (Test-Path (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'application-server-failure')) { throw 'Fixture server inventory failed.' }
         if (Test-Path (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'content-deleted')) {
             if ($Id) { throw [Net.Http.HttpRequestException]::new('Fixture content not found.', $null, [Net.HttpStatusCode]::NotFound) }
             return
@@ -1971,6 +1985,71 @@ public static class CompanionWindowIcon {
         Test-ApplicationTags $window $root
         return
     }
+    if ($ApplicationLookupOnly) {
+        @{
+            id = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; name = 'Firefox'
+            contentItemType = 'Folder'; contentItemPurpose = 'Application'; lastModifiedDate = 'bad-fixture-date'
+            tags = @('fixture')
+        } | ConvertTo-Json | Set-Content (Join-Path $root 'server-content-item.json')
+        Invoke-Control $window 'Id' 'ConnectButton'
+        Wait-Text $window 'ConnectionText' 'Connected to https://example.test:7281*'
+        Open-Applications $window
+        Wait-Text $window 'ApplicationServer_firefox' '*Lookup failed*bad-fixture-date*'
+        Wait-Text $window 'ApplicationOnline_vscode' 'Online: Lookup failed -*'
+        Wait-Text $window 'ApplicationServer_thunderbird' 'DeployR: Not created'
+        Wait-Text $window 'Message' '*App (VS Code) has an error; details are on its card.*'
+        $summary = (Find-Control $window 'Id' 'Message').Current.Name
+        if ($null -eq (Find-Control $window 'Name' 'Application lookup issues') -or
+            $summary -notlike '*App (Firefox) has an error; details are on its card.*' -or
+            $summary -like '*bad-fixture-date*' -or $summary -like '*127.0.0.1*') {
+            throw 'The warning did not summarize affected applications without technical details.'
+        }
+        $itemPath = Join-Path $root 'server-content-item.json'
+        $item = Get-Content -LiteralPath $itemPath -Raw | ConvertFrom-Json
+        $item.lastModifiedDate = 1797210152
+        $item | ConvertTo-Json | Set-Content -LiteralPath $itemPath
+        Invoke-Control $window 'Id' 'ApplicationsRefresh'
+        Wait-Text $window 'ApplicationServer_firefox' 'DeployR: Build unknown*' 90
+        Wait-Text $window 'Message' '*App (VS Code) has an error; details are on its card.*' 90
+        if ((Find-Control $window 'Id' 'Message').Current.Name -like '*App (Firefox)*') {
+            throw 'The warning retained a recovered application.'
+        }
+        'fail' | Set-Content (Join-Path $root 'application-server-failure')
+        Invoke-Control $window 'Id' 'ApplicationsRefresh'
+        Wait-Text $window 'Message' '*Fixture server inventory failed.*' 90
+        if ($null -eq (Find-Control $window 'Name' 'Operation failed')) {
+            throw 'A server-wide inventory error was not reported as an operation failure.'
+        }
+        Remove-Item -LiteralPath (Join-Path $root 'application-server-failure')
+        (Find-Control $window 'Id' 'Application_vscode').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+        Invoke-Control $window 'Id' 'ApplicationBuild_vscode'
+        Wait-Text $window 'ApplicationState_vscode' 'Failed -*127.0.0.1*' 90
+        Wait-Text $window 'Message' '*App (VS Code) has an error; details are on its card.*Review stopped; no applications were uploaded.*' 90
+        if ($null -eq (Find-Control $window 'Name' 'Application update issue')) {
+            throw 'The app-specific preflight error did not show an update warning.'
+        }
+        $applicationRoot = Join-Path $data 'Applications'
+        New-Item -ItemType Directory -Path $applicationRoot -Force | Out-Null
+        $blockedFolders = @('firefox', 'thunderbird' | ForEach-Object { Join-Path $applicationRoot $_ })
+        foreach ($blockedFolder in $blockedFolders) {
+            Set-Content -LiteralPath $blockedFolder -Value 'Prevent installer downloads during this test.'
+        }
+        Toggle-Checkbox $window 'ApplicationSelect_firefox'
+        Toggle-Checkbox $window 'ApplicationSelect_thunderbird'
+        Invoke-Control $window 'Id' 'ApplicationsBuild'
+        Invoke-DialogAction $window 'Create/update applications?' 'Download and upload'
+        Wait-Text $window 'ApplicationState_firefox' 'Failed -*' 90
+        Wait-Text $window 'ApplicationState_thunderbird' 'Failed -*' 90
+        Wait-Text $window 'Message' '*App (Firefox) has an error; details are on its card.*App (Thunderbird) has an error; details are on its card.*' 90
+        if ($null -eq (Find-Control $window 'Name' 'Application update issues')) {
+            throw 'The app-specific update error did not show an update warning.'
+        }
+        foreach ($blockedFolder in $blockedFolders) { Remove-Item -LiteralPath $blockedFolder -Force }
+        if (Test-Path (Join-Path $root 'writes.log')) { throw 'Application lookup made a server write.' }
+        Close-Window $window
+        Write-Host 'PASS: app lookup failures show a concise warning and details on the affected cards'
+        return
+    }
     if ($ServerProfilesOnly) {
         Test-ConnectionUrlCopy $window
         Test-ServerProfiles $window
@@ -2472,6 +2551,9 @@ finally {
     $env:ProgramData = $originalProgramData
     $env:COMPANION_NATIVE_UI_ROOT = $originalFixture
     $env:DEPLOYRCOMPANION_TEST_SETTINGS_KEY = $originalSettingsKey
+    $env:HTTPS_PROXY = $originalHttpsProxy
+    $env:NO_PROXY = $originalNoProxy
+    if ($proxyGuard) { $proxyGuard.Dispose() }
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($settingsKey, $false)
     Remove-EmptySettingsKey 'Software\2Pint Community\DeployRCompanionTests'
     Remove-EmptySettingsKey 'Software\2Pint Community'

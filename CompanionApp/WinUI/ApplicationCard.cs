@@ -10,9 +10,10 @@ public sealed class ApplicationCard
     public ApplicationDefinition Definition { get; }
     public ApplicationRelease? Release { get; set; }
     public CheckBox Selected { get; }
-    public TextBlock ServerStatus { get; } = new() { Text = "DeployR: Connect to check", TextWrapping = TextWrapping.Wrap };
-    public TextBlock OnlineStatus { get; } = new() { Text = "Online: Refresh to check", TextWrapping = TextWrapping.Wrap };
-    public TextBlock State { get; } = new() { Text = "Not checked", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+    public TextBlock ServerStatus { get; } = new() { Text = "DeployR: Connect to check", TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+    public TextBlock OnlineStatus { get; } = new() { Text = "Online: Refresh to check", TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+    public TextBlock State { get; } = new() { Text = "Not checked", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+        TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     public Button Build { get; } = new() { Content = "Review and create/update", IsEnabled = false };
     private readonly ComboBox architecture;
     private readonly ComboBox language;

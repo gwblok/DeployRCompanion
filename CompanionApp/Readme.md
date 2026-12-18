@@ -753,6 +753,10 @@ in the separate 2Pint-DeployR repository; that script is not executed by the app
    version, and whether it is missing, current, or needs an update. Online checks
    query vendor metadata without downloading installers; they also work while
    disconnected. Unknown uploaded versions and failed lookups are shown explicitly.
+   Per-application lookup errors appear on the affected cards; a warning above the
+   list identifies those apps without suggesting the entire refresh failed.
+   Update errors are also shown on their cards; a preflight error stops the review
+   before any uploads, while errors after confirmation leave other apps running.
 3. Expand a card to choose its supported architecture, Mozilla language (when
    applicable), and separate **Content item tags** and **Version tags**. These
    fields load the content item's tags and version 1's tags from DeployR; if
