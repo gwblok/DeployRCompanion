@@ -64,13 +64,17 @@ or restarts services. Remote service state is not probed and is labeled unchecke
 
 The prominent **Updates available** card compares installed and online 2Pint
 product versions automatically on startup when running on the selected local
-DeployR server. Remote profiles show an explicit availability explanation, not a
+DeployR server. Companion connects first, then checks product versions independently,
+so slow release feeds do not prevent you from using the connected server. The
+updates card shows when a check is running; product maintenance waits until it
+finishes. Remote profiles show an explicit availability explanation, not a
 misleading zero-update count. Returning Home reuses checked versions; **Refresh
 overview** checks them again and reloads automation reports. **Review updates**
 opens the existing product-update workflow. Checks do not download installers,
 install software, create tasks, or change saved job configurations. They do copy
 newer 2Pint Software product ZIPs from your Downloads folder into Companion's ZIP
-folder; see [Upgrade from a ZIP file](#upgrade-from-a-zip-file).
+folder; see [Upgrade from a ZIP file](#upgrade-from-a-zip-file). A failed check
+remains visible until you retry with **Check versions** or **Refresh overview**.
 
 Navigation uses fixed, non-collapsible section headings:
 
@@ -1486,6 +1490,9 @@ For Scheduled Tasks page/navigation checks that do not create or alter tasks, ru
 `pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1 -ScheduledTasksOnly`.
 For category headings, placeholder pages, and startup/disconnect navigation checks, run
 `pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1 -NavigationOnly`.
+For connection and navigation during a delayed product check, run
+`pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1 -BackgroundProductCheckOnly`.
+This test requires local DeployR registry settings and uses a copied worker and mock server.
 The native test executable also covers isolated automation runs, verification
 gates, overlap prevention, retention, and daily/weekly SYSTEM task definitions;
 worker tests cover GUID binding and safe unattended upload behavior.

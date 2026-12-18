@@ -74,6 +74,9 @@ public sealed partial class MainWindow
 
     private bool installingProducts;
     private bool productCheckIncomplete;
+    private CancellationTokenSource? productCheckCancellation;
+    private Task? productCheckTask;
+    private bool restartProductCheck;
     private string? productRunDirectory;
     private string? downloadsFolder;
 
@@ -114,13 +117,14 @@ public sealed partial class MainWindow
             $"Save 2Pint Software product ZIPs, such as DeployR-1.4.2651.3279.zip, in this folder to upgrade without downloading them again:\n{ProductZipFolder}\n" +
             $"Each version check also copies newer ZIPs from your Downloads folder ({DownloadsFolder}) into it; the Downloads copy is never changed or deleted. " +
             "Save only ZIPs you downloaded from 2Pint Software.";
-        ProductRefresh.IsEnabled = local && !busy;
-        ProductPreview.IsEnabled = local && !busy;
-        ProductUpdatesList.IsEnabled = local && !busy;
+        var checking = productCheckCancellation is not null;
+        ProductRefresh.IsEnabled = local && !busy && !checking;
+        ProductPreview.IsEnabled = local && !busy && !checking;
+        ProductUpdatesList.IsEnabled = local && !busy && !checking;
         ProductOpenZipFolder.IsEnabled = local && !busy;
-        ProductCleanup.IsEnabled = local && !busy && AutomationEnvironment.IsAdministrator;
+        ProductCleanup.IsEnabled = local && !busy && !checking && AutomationEnvironment.IsAdministrator;
         var selected = ProductUpdatesList.SelectedItems.Cast<ProductUpdateRow>().ToArray();
-        ProductUpgrade.IsEnabled = local && !busy && AutomationEnvironment.IsAdministrator &&
+        ProductUpgrade.IsEnabled = local && !busy && !checking && AutomationEnvironment.IsAdministrator &&
             selected.Length > 0 && selected.All(product => product.CanUpgrade);
         ProductLogs.IsEnabled = local && !busy && productRunDirectory is not null;
     }
@@ -134,12 +138,71 @@ public sealed partial class MainWindow
         UpdateHomeStatus();
     }
 
-    private async Task RefreshProductUpdatesAsync(CancellationToken token)
+    private void CancelProductCheck()
+    {
+        restartProductCheck = false;
+        productCheckCancellation?.Cancel();
+    }
+
+    private void StartProductCheck(bool onlyIfNeeded = false)
+    {
+        if (closing) return;
+        try { CaptureSettings(); }
+        catch (InvalidDataException exception)
+        {
+            Notify("Product version check unavailable", exception.Message, InfoBarSeverity.Warning);
+            return;
+        }
+        UpdateProductUpdateActions();
+        UpdateHomeStatus();
+        if (!UsingLocalServer) return;
+        if (onlyIfNeeded && (productCheckIncomplete || ProductUpdatesList.ItemsSource is not null)) return;
+        if (productCheckCancellation is not null)
+        {
+            if (productCheckCancellation.IsCancellationRequested) restartProductCheck = true;
+            return;
+        }
+        var cancellation = new CancellationTokenSource();
+        productCheckCancellation = cancellation;
+        UpdateProductUpdateActions();
+        UpdateHomeStatus();
+        productCheckTask = RunProductCheckAsync(cancellation);
+    }
+
+    private async Task RunProductCheckAsync(CancellationTokenSource cancellation)
+    {
+        try { await RefreshProductUpdatesAsync(cancellation.Token, background: true); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            productCheckIncomplete = true;
+            ProductCheckedAt.Text = $"Version check failed: {exception.Message}";
+            if (!busy && !closing && !Feedback.IsOpen)
+                Notify("Product version check failed", exception.Message, InfoBarSeverity.Warning);
+        }
+        finally
+        {
+            productCheckCancellation = null;
+            cancellation.Dispose();
+            UpdateProductUpdateActions();
+            UpdateHomeStatus();
+            if (restartProductCheck && !closing)
+            {
+                restartProductCheck = false;
+                StartProductCheck();
+            }
+        }
+    }
+
+    private Task RefreshProductUpdatesAsync(CancellationToken token) => RefreshProductUpdatesAsync(token, background: false);
+
+    private async Task RefreshProductUpdatesAsync(CancellationToken token, bool background)
     {
         CaptureSettings();
         ClearProductUpdates();
         if (!UsingLocalServer) return;
         productCheckIncomplete = true;
+        ProductCheckedAt.Text = "Checking installed and online versions...";
         HomeUpdatesSummary.Text = "Checking installed and online versions...";
         try
         {
@@ -148,7 +211,9 @@ public sealed partial class MainWindow
             Directory.CreateDirectory(ProductZipFolder);
             var request = new { server = settings.Server, includePreview = ProductPreview.IsChecked == true, zipFolder = ProductZipFolder, downloadsFolder = DownloadsFolder };
             RecordPowerShellAction("ProductStatus", request);
-            var outcome = await updates.RunAsync("ProductStatus", request, "", true, new Progress<string>(text => ActivityBox.Text = text), token);
+            var outcome = await updates.RunAsync("ProductStatus", request, "", true,
+                new Progress<string>(text => { if (!background) ActivityBox.Text = text; }), token);
+            token.ThrowIfCancellationRequested();
             productRunDirectory = outcome.RunDirectory;
             if (!outcome.Completion.Success)
                 throw new InvalidOperationException($"{outcome.Completion.ErrorMessage}\nLogs: {outcome.RunDirectory}");
@@ -163,8 +228,8 @@ public sealed partial class MainWindow
         finally { UpdateHomeStatus(); }
     }
 
-    private async void ProductRefresh_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(RefreshProductUpdatesAsync);
-    private async void ProductPreview_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(RefreshProductUpdatesAsync);
+    private void ProductRefresh_Click(object sender, RoutedEventArgs args) => StartProductCheck();
+    private void ProductPreview_Click(object sender, RoutedEventArgs args) => StartProductCheck();
     private void ProductSelection_Changed(object sender, SelectionChangedEventArgs args) => UpdateProductUpdateActions();
 
     private async void ProductUpgrade_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>

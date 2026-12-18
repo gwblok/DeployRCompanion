@@ -33,13 +33,15 @@ public sealed partial class MainWindow
         var fromZip = products?.Count(product => product.CanUpgrade && product.Source == "Local ZIP") ?? 0;
         HomeUpdatesSummary.Text = !local
             ? "Available only when Companion is running directly on the selected DeployR server. Remote update checks are not supported."
-            : productCheckIncomplete
-                ? "Version check incomplete. Review the error and activity log, then refresh to retry."
-                : products is null
-                    ? "Versions have not been checked."
-                    : available > 0
-                        ? $"{available} product update(s) available{(fromZip > 0 ? $" ({fromZip} from a local ZIP)" : "")}. Review installed and available versions before upgrading."
-                        : "No updates available for installed products.";
+            : productCheckCancellation is not null && !productCheckCancellation.IsCancellationRequested
+                ? "Checking installed and online versions..."
+                : productCheckIncomplete
+                    ? "Version check incomplete. Review the error and update logs under Product updates, then refresh to retry."
+                    : products is null
+                        ? "Versions have not been checked."
+                        : available > 0
+                            ? $"{available} product update(s) available{(fromZip > 0 ? $" ({fromZip} from a local ZIP)" : "")}. Review installed and available versions before upgrading."
+                            : "No updates available for installed products.";
         HomeUpdatesCheckedAt.Text = local ? ProductCheckedAt.Text : "Connect locally on the server to compare installed and online versions.";
         var attention = new List<string>();
         if (!connected) attention.Add("Connect to your selected server to browse its content and create or update applications.");
@@ -49,7 +51,7 @@ public sealed partial class MainWindow
         if (VersionText.Text.StartsWith("Client unavailable:", StringComparison.Ordinal)) attention.Add(VersionText.Text);
         if (local)
         {
-            if (productCheckIncomplete) attention.Add("The product version check did not complete. Review the error and activity log.");
+            if (productCheckIncomplete && productCheckCancellation is null) attention.Add("The product version check did not complete. Review the error and update logs under Product updates.");
             else if (available > 0) attention.Add($"{available} installed product(s) have updates available. Select Review updates.");
             // A ZIP is still offered when the online check fails, but a newer online release could be missed.
             foreach (var product in products?.Where(product => product.Error.Length == 0 && product.OnlineError.Length > 0) ?? [])
@@ -105,8 +107,8 @@ public sealed partial class MainWindow
             Notify("Home automation refresh failed", exception.Message, InfoBarSeverity.Error);
         }
         UpdateHomeStatus();
-        if (checkUpdates || ProductUpdatesList.ItemsSource is null)
-            await RefreshProductUpdatesAsync(token);
+        if (checkUpdates || (ProductUpdatesList.ItemsSource is null && !productCheckIncomplete))
+            StartProductCheck();
     }
 
     private async void HomeRefresh_Click(object sender, RoutedEventArgs args) =>

@@ -128,13 +128,13 @@ public sealed partial class MainWindow : Window
             if (File.Exists(store.CatalogPath)) LoadCatalog(store.CatalogPath);
             await ReadClientInfoAsync(token);
         });
-        if (HomePane.Visibility == Visibility.Visible)
-            await ExecuteAsync(token => RefreshHomeAsync(token));
         var startupWarnings = new[] { registryWarning, passcodeWarning }.Where(message => message is not null);
         if (startupWarnings.Any())
             Notify("Startup warning", string.Join(Environment.NewLine + Environment.NewLine, startupWarnings), InfoBarSeverity.Warning);
         if (UsingLocalServer || (AutoConnectBox.IsEnabled && AutoConnectBox.IsChecked == true))
             await ExecuteAsync(token => ConnectToDeployRAsync(token));
+        if (HomePane.Visibility == Visibility.Visible)
+            await ExecuteAsync(token => RefreshHomeAsync(token), clearFeedback: false);
     }
 
     private void StifleRNavigationIcon_Opened(SvgImageSource sender, SvgImageSourceOpenedEventArgs args) =>
@@ -249,7 +249,7 @@ public sealed partial class MainWindow : Window
         else if (tag == "scheduled")
             await RefreshAutomationPageAsync();
         else if (tag == "product-updates")
-            await ExecuteAsync(RefreshProductUpdatesAsync);
+            StartProductCheck(onlyIfNeeded: true);
         else if (tag == "stifler-application")
             await ExecuteAsync(token => RefreshStifleRAsync(token));
         else if (tag == "transfer")
@@ -642,6 +642,7 @@ public sealed partial class MainWindow : Window
         finally { loading = false; }
         InvalidateConnection();
         worker.Stop();
+        CancelProductCheck();
         ClearProductUpdates();
         if (StifleRPane.Visibility == Visibility.Visible) RestoreStifleRConfig();
     }
@@ -892,6 +893,11 @@ public sealed partial class MainWindow : Window
 
     private void ServerUrl_Changed(object sender, TextChangedEventArgs args)
     {
+        if (!loading && !SameServer(ServerBox.Text, settings.Server))
+        {
+            CancelProductCheck();
+            ClearProductUpdates();
+        }
         if (!loading &&
             (IsEmptyUrl(DashboardBox.Text) || (suggestedDashboardUrl is not null && SameServer(DashboardBox.Text, suggestedDashboardUrl))) &&
             SuggestDashboardUrl(ServerBox.Text) is string suggested)
@@ -1100,13 +1106,13 @@ public sealed partial class MainWindow : Window
         UpdateHomeStatus();
     }
 
-    private async Task ExecuteAsync(Func<CancellationToken, Task> operation)
+    private async Task ExecuteAsync(Func<CancellationToken, Task> operation, bool clearFeedback = true)
     {
         if (busy) return;
         using var cancellation = new CancellationTokenSource();
         operationCancellation = cancellation;
         SetBusy(true);
-        Feedback.IsOpen = false;
+        if (clearFeedback) Feedback.IsOpen = false;
         try { await operation(cancellation.Token); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -1742,6 +1748,8 @@ public sealed partial class MainWindow : Window
             if (busy && await AskAsync("Close DeployR Companion?", "Cancel the running operation and close? Already imported items and applied metadata changes will remain.", "Cancel operation & close", "Keep open") != ContentDialogResult.Primary) return;
             if (!await ConfirmDiscardAutomationAsync()) return;
             operationCancellation?.Cancel();
+            CancelProductCheck();
+            if (productCheckTask is not null) await productCheckTask;
             automationTimer?.Stop();
             worker.Dispose();
             transferWorker?.Dispose();

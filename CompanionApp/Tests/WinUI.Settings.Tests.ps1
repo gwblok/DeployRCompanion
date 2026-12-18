@@ -7,7 +7,8 @@
     Requires an interactive Windows desktop, PowerShell 7 in STA mode, and a published x64
     WinUI app. Tests actual native controls, conflict dialogs, theme persistence,
     saved-passcode compatibility, cancellation, and connection status. No real
-    DeployR server is contacted except for read-only local discovery with BackupOnly. Office and application status checks require internet
+    DeployR server is contacted except for read-only local discovery with BackupOnly. BackgroundProductCheckOnly reads
+    the local server URL from the registry but uses a mock server. Office and application status checks require internet
     access to public release metadata; no Office payload or installer is downloaded.
     Temporary settings, the per-run HKCU settings key and mock server data are removed. The published app requires
     administrator rights, so run the tests from an elevated session.
@@ -45,6 +46,9 @@
     Verify inventory searches reset on navigation but remain during refresh.
 .PARAMETER ContentBulkEditOnly
     Verify grouped item and version selection, review, and bulk edits against a mock server.
+.PARAMETER BackgroundProductCheckOnly
+    Verify local auto-connect and navigation while a simulated product check is delayed.
+    Requires local DeployR registry settings; all server operations use a mock module.
 .PARAMETER PowerShellGuideOnly
     Check the Examples and Live tabs, mock imports, script copy, and credential redaction.
     The copy checks replace the clipboard with fixture text.
@@ -54,6 +58,7 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-17 - Verify startup connection and independent product checks with a delayed mock worker.
     2026-12-17 - Verify grouped bulk-edit selection, review, filtering, and all-version updates.
     2026-12-17 - Verify server inventory searches reset when navigating between sections.
     2026-12-17 - Verify compact content details and version information visible without scrolling.
@@ -148,6 +153,7 @@ param(
     [switch]$ContentDetailsOnly,
     [switch]$ServerSearchOnly,
     [switch]$ContentBulkEditOnly,
+    [switch]$BackgroundProductCheckOnly,
     [switch]$PowerShellGuideOnly,
     [string]$ScreenshotDirectory
 )
@@ -847,6 +853,13 @@ $script:authenticated = $false
 function Connect-DeployR {
     [CmdletBinding()] param($Url, $Passcode)
     if (Test-Path (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'connection-rejected')) { throw 'Fixture authentication rejected.' }
+    if (Test-Path (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'local-server')) {
+        if ($Url -ne (Get-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'local-server') -Raw).Trim()) { throw 'Fixture authentication rejected.' }
+        if (Test-Path (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'product-checks.log')) { throw 'The product check started before the connection.' }
+        Add-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'connect.log') 'connect'
+        $script:authenticated = $true
+        return
+    }
     if ($Url -eq 'https://waiting.test:7281') {
         'waiting' | Set-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'waiting')
         Start-Sleep -Seconds 120
@@ -1069,10 +1082,37 @@ function Invoke-DeployRRestMethod {
         modulePath = $module; theme = 'Dark'; alwaysOverwrite = $false; savePasscode = $true
         protectedPasscode = ('fixture-ui-passcode' | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString)
     }
-    if ($BackupOnly) {
-        $localSettings = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\2Pint Software\DeployR\GeneralSettings' -ErrorAction Stop
-        $fixtureSettings.server = [string]$localSettings.ClientURL
-        if (-not $fixtureSettings.server) { throw 'A local DeployR ClientURL is required for BackupOnly.' }
+    if ($BackupOnly -or $BackgroundProductCheckOnly) {
+        $fixtureSettings.server = [string](Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\2Pint Software\DeployR\GeneralSettings' -Name 'ClientURL' -ErrorAction Stop)
+        if (-not $fixtureSettings.server) { throw 'A local DeployR ClientURL is required for this test.' }
+    }
+    if ($BackgroundProductCheckOnly) {
+        $fixtureSettings.server | Set-Content (Join-Path $root 'local-server')
+        $fixtureSettings.defaultServerProfileId = 'local'
+        $fixtureSettings.selectedServerProfileId = 'local'
+        $fixtureSettings.serverProfiles = @(
+            @{ id = 'local'; name = 'Local fixture'; server = $fixtureSettings.server }
+            @{ id = 'remote'; name = 'Remote fixture'; server = 'https://example.test:7281' }
+        )
+        # Replace only the copied worker, never the supplied publish directory or real server.
+        $testPublish = Join-Path $root 'published'
+        Copy-Item -LiteralPath (Split-Path $ExePath) -Destination $testPublish -Recurse
+        $ExePath = Join-Path $testPublish 'DeployRCompanion.exe'
+        @'
+function Get-TwoPintProductStatus {
+    param($Server, $IncludePreview, $ZipFolder, $DownloadsFolder)
+    Add-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'product-checks.log') 'started'
+    while (-not (Test-Path (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'release-product-check'))) {
+        Start-Sleep -Milliseconds 100
+    }
+    $failure = Test-Path (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'fail-product-check')
+    [pscustomobject]@{
+        Id = 'DeployR'; Name = 'DeployR'; InstalledVersion = '1.0'; AvailableVersion = '1.0'
+        Channel = 'Stable'; CanUpgrade = $false
+        Error = if ($failure) { 'Fixture release check failed.' } else { '' }
+    }
+}
+'@ | Set-Content -LiteralPath (Join-Path $testPublish 'Worker\CompanionProductUpdates.ps1')
     }
     if ($TransferOnly) {
         $fixtureSettings.defaultServerProfileId = 'source'
@@ -1098,6 +1138,71 @@ function Invoke-DeployRRestMethod {
     }
     if (-not $dataSecurity.AreAccessRulesProtected -or $usersCanWrite) { throw 'The app did not lock its data folder against writes by Users.' }
     if (-not $BackupOnly) { Write-Host "MOCK: $($fixtureSettings.server) | DeployR.Utility 9.8.7 | isolated settings and data" }
+    if ($BackgroundProductCheckOnly) {
+        Wait-Text $window 'ConnectionText' 'Connected to *'
+        Wait-Text $window 'HomeUpdatesSummary' '*Checking installed and online versions*'
+        for ($i = 0; $i -lt 100 -and -not (Test-Path (Join-Path $root 'product-checks.log')); $i++) { Start-Sleep -Milliseconds 100 }
+        if (-not (Test-Path (Join-Path $root 'product-checks.log'))) { throw 'The background product check did not start.' }
+        if (-not (Find-Control $window 'Id' 'ServerContentNav').Current.IsEnabled) { throw 'Server navigation remained disabled during the product check.' }
+        Select-Navigation $window 'Id' 'ServerContentNav'
+        Wait-Text $window 'PageTitle' 'Your content items'
+        $null = Wait-EnabledControl $window 'Id' 'ServerRefreshButton'
+        Select-Navigation $window 'Id' 'ProductUpdatesNav'
+        Wait-Text $window 'ProductCheckedAt' '*Checking installed and online versions*'
+        (Find-Control $window 'Name' 'Activity & operation log').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+        Wait-Text $window 'ActivityBox' '*'
+        $activity = (Find-Control $window 'Id' 'ActivityBox').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+        Start-Sleep -Seconds 1
+        $foregroundActivity = $activity.Current.Value
+        Start-Sleep -Seconds 1
+        if ($activity.Current.Value -ne $foregroundActivity) { throw 'The background product check replaced the foreground activity log.' }
+        foreach ($id in @('ProductRefresh', 'ProductPreview', 'ProductUpgrade', 'ProductCleanup')) {
+            if ((Find-Control $window 'Id' $id).Current.IsEnabled) { throw "$id was enabled during the product check." }
+        }
+        if (@(Get-Content (Join-Path $root 'product-checks.log')).Count -ne 1) { throw 'Navigating started a duplicate product check.' }
+        Select-ComboValue $window 'ServerProfilePicker' 'Remote fixture'
+        Select-Navigation $window 'Id' 'ProductUpdatesNav'
+        Wait-Text $window 'ProductAvailability' '*Remote updates are not supported*'
+        Wait-Text $window 'ProductCheckedAt' 'Versions have not been checked.'
+        Select-ComboValue $window 'ServerProfilePicker' 'Local fixture'
+        Select-Navigation $window 'Id' 'HomeNav'
+        Wait-Text $window 'HomeUpdatesSummary' '*Checking installed and online versions*'
+        for ($i = 0; $i -lt 100 -and @(Get-Content (Join-Path $root 'product-checks.log')).Count -lt 2; $i++) { Start-Sleep -Milliseconds 100 }
+        if (@(Get-Content (Join-Path $root 'product-checks.log')).Count -ne 2) { throw 'The local check did not restart after switching profiles.' }
+        'release' | Set-Content (Join-Path $root 'release-product-check')
+        Wait-Text $window 'HomeUpdatesSummary' '*No updates available for installed products*'
+        Select-Navigation $window 'Id' 'ProductUpdatesNav'
+        Wait-Text $window 'ProductCheckedAt' 'Last checked:*'
+        Remove-Item -LiteralPath (Join-Path $root 'release-product-check')
+        'fail' | Set-Content (Join-Path $root 'fail-product-check')
+        Invoke-Control $window 'Id' 'ProductRefresh'
+        Wait-Text $window 'ProductCheckedAt' '*Checking installed and online versions*'
+        'release' | Set-Content (Join-Path $root 'release-product-check')
+        Wait-Text $window 'ProductCheckedAt' '*Version check failed:*Fixture release check failed*'
+        Remove-Item -LiteralPath (Join-Path $root 'release-product-check')
+        $checkCount = @(Get-Content (Join-Path $root 'product-checks.log')).Count
+        Select-Navigation $window 'Id' 'HomeNav'
+        Wait-Text $window 'HomeUpdatesSummary' '*Version check incomplete*'
+        Select-Navigation $window 'Id' 'ProductUpdatesNav'
+        Wait-Text $window 'ProductCheckedAt' '*Version check failed:*Fixture release check failed*'
+        if (@(Get-Content (Join-Path $root 'product-checks.log')).Count -ne $checkCount) { throw 'Reviewing the error unexpectedly started another check.' }
+        Invoke-Control $window 'Id' 'ProductRefresh'
+        Wait-Text $window 'ProductCheckedAt' '*Checking installed and online versions*'
+        Close-Window $window
+        'reject' | Set-Content (Join-Path $root 'connection-rejected')
+        $window = Start-Window
+        Wait-Text $window 'HomeUpdatesSummary' '*Checking installed and online versions*'
+        if ($null -eq (Find-Control $window 'Name' 'Operation failed')) { throw 'The startup connection failure was cleared by the Home refresh.' }
+        if ((Find-Control $window 'Id' 'ServerContentNav').Current.IsEnabled) { throw 'Server navigation was enabled after the connection failed.' }
+        Select-Navigation $window 'Name' 'Settings'
+        Set-Field $window 'ServerBox' 'https://example.test:7281'
+        Select-Navigation $window 'Id' 'ProductUpdatesNav'
+        Wait-Text $window 'ProductAvailability' '*Remote updates are not supported*'
+        if ((Find-Control $window 'Id' 'ProductRefresh').Current.IsEnabled) { throw 'Changing the server URL left local product controls enabled.' }
+        Close-Window $window
+        Write-Host 'PASS: connection and navigation precede delayed checks, profile changes cancel stale results, connection and check errors remain visible, and close cancels the worker'
+        return
+    }
     if ($ContentBulkEditOnly) {
         $id = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'
         $groupId = "ContentEditGroup_$id"
