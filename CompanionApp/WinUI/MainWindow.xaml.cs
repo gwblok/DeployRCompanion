@@ -25,6 +25,7 @@ public sealed partial class MainWindow : Window
     private ServerInventoryItem? loadedContentItem;
     private string? serverSection;
     private List<ContentEditTarget> contentEditTargets = [];
+    private List<ContentEditGroup> contentEditGroups = [];
     private CancellationTokenSource? operationCancellation;
     private bool loading = true;
     private bool started;
@@ -177,7 +178,10 @@ public sealed partial class MainWindow : Window
             "troubleshooting" => ("Troubleshooting", "Run troubleshooting and health checks inside Companion."),
             _ => null
         };
-        serverSection = tag?.StartsWith("server-", StringComparison.Ordinal) == true ? tag["server-".Length..] : null;
+        var nextServerSection = tag?.StartsWith("server-", StringComparison.Ordinal) == true ? tag["server-".Length..] : null;
+        if (nextServerSection is not null and not "edit" && nextServerSection != serverSection)
+            ServerSearchBox.Text = "";
+        serverSection = nextServerSection;
         HomePane.Visibility = tag == "home" ? Visibility.Visible : Visibility.Collapsed;
         CatalogPane.Visibility = tag == "steps" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPane.Visibility = tag == "settings" ? Visibility.Visible : Visibility.Collapsed;
@@ -346,6 +350,8 @@ public sealed partial class MainWindow : Window
     {
         ServerDetailName.Text = item.Name;
         ServerDetailId.Text = item.Id;
+        ServerDetailId.Visibility = serverSection == "content" && item.Metadata.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+        ServerDetailStack.Spacing = serverSection == "content" ? 8 : 16;
         ServerDetailText.Text = serverSection == "content" && item.Metadata.Count > 0
             ? ContentMetadataFormatter.Format(item.Metadata, true) : item.Details;
         ServerReferences.ItemsSource = item.References;
@@ -415,7 +421,10 @@ public sealed partial class MainWindow : Window
         var inventory = result.Deserialize<ContentEditInventory>(CompanionJson.Options)
             ?? throw new InvalidDataException("The editable content inventory is invalid.");
         if (inventory.Targets is null || inventory.Targets.Any(target => !Guid.TryParse(target.ContentId, out _) ||
-            target.VersionNo is <= 0 || target.Tags is null))
+            target.VersionNo is <= 0 || target.Tags is null) ||
+            inventory.Targets.GroupBy(target => target.ContentId, StringComparer.OrdinalIgnoreCase).Any(group =>
+                group.Count(target => target.VersionNo is null) != 1 ||
+                group.Where(target => target.VersionNo is not null).GroupBy(target => target.VersionNo).Any(versions => versions.Count() > 1)))
             throw new InvalidDataException("The editable inventory has invalid item or version metadata.");
         contentEditTargets = inventory.Targets;
         FilterContentEditor();
@@ -424,23 +433,26 @@ public sealed partial class MainWindow : Window
     private void FilterContentEditor()
     {
         if (loading) return;
-        ContentEditList.SelectedItems.Clear();
         var query = ContentEditSearch.Text.Trim();
-        ContentEditList.ItemsSource = contentEditTargets.Where(target =>
-            target.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-            target.Summary.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+        contentEditGroups = contentEditTargets.GroupBy(target => target.ContentId, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Any(target => target.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                target.Summary.Contains(query, StringComparison.OrdinalIgnoreCase)))
+            .Select(group => new ContentEditGroup(group.Single(target => target.VersionNo is null),
+                group.Where(target => target.VersionNo is not null))).ToList();
+        foreach (var group in contentEditGroups) group.SelectionChanged += (_, _) => UpdateContentEditSelection();
+        ContentEditList.ItemsSource = contentEditGroups;
         UpdateContentEditSelection();
     }
 
     private void UpdateContentEditSelection()
     {
         if (loading) return;
-        ContentEditCount.Text = $"{ContentEditList.SelectedItems.Count} selected | {ContentEditList.Items.Count} visible item/version row(s)";
-        ContentEditApply.IsEnabled = !busy && connected && ContentEditList.SelectedItems.Count > 0;
+        var selected = contentEditGroups.Sum(group => group.Selections.Count(selection => selection.Selected));
+        ContentEditCount.Text = $"{selected} selected | {contentEditGroups.Count} content item(s) | {contentEditGroups.Sum(group => group.Versions.Count)} version(s)";
+        ContentEditApply.IsEnabled = !busy && connected && selected > 0;
     }
 
     private void ContentEditSearch_Changed(object sender, TextChangedEventArgs args) => FilterContentEditor();
-    private void ContentEditSelection_Changed(object sender, SelectionChangedEventArgs args) => UpdateContentEditSelection();
     private async void ContentEditRefresh_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(RefreshContentEditorAsync);
 
     private async void ActivateVersion_Click(object sender, RoutedEventArgs args)
@@ -451,7 +463,8 @@ public sealed partial class MainWindow : Window
 
     private async void ContentEditApply_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
     {
-        var targets = ContentEditList.SelectedItems.Cast<ContentEditTarget>().ToList();
+        var targets = contentEditGroups.SelectMany(group => group.Selections)
+            .Where(selection => selection.Selected).Select(selection => selection.Target).ToList();
         var status = (string)((ComboBoxItem)ContentEditStatus.SelectedItem).Tag;
         var tagMode = (string)((ComboBoxItem)ContentEditTagMode.SelectedItem).Tag;
         var tags = ContentEditTags.Text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)

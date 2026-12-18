@@ -953,7 +953,8 @@ It provides searchable lists of custom step definitions (excluding
 read-only built-in definitions), content items, and Windows x64 boot images.
 Selecting a content item loads its available metadata and a collapsible section
 for every version, including installation details, attachment information, and
-tags. Active versions open automatically; a single version opens even if inactive.
+tags. The view omits ReadOnly and Flags and shows repeated identifiers and version
+summary fields only once. Active versions open automatically; a single version opens even if inactive.
 Untagged items and versions display **None**.
 Choose **Delete content item** to review the connected server, item, and versions
 before requesting permanent deletion. Companion does not check task sequences, boot
@@ -967,7 +968,8 @@ including assigned versions. Unassigned references show **Not set**; unresolved
 content IDs are identified explicitly. Click an assigned boot-image content
 reference to open and select that content item, including its item and version tags.
 Each page loads live data when opened;
-use **Refresh server** to reload changes made elsewhere. Disconnecting or changing
+use **Refresh server** to reload changes made elsewhere without clearing the current
+search. Searches reset when switching inventory pages. Disconnecting or changing
 connection settings clears these views and disables their navigation entries.
 Boot-image assignments remain read-only. On **x64 boot images**, select an image,
 review its assignments, and choose **Regenerate boot image**. Confirm the server,
@@ -1042,9 +1044,11 @@ items/versions on the connected DeployR server. No content files are uploaded.
    the desired version. Review the confirmation before applying the status change.
 2. For multiple changes, open **Bulk edit content**. This loads full metadata
    for each content item and can take longer on large servers.
-3. Explicitly select **item tags** rows for content-item tags and **vN** rows
-   for version tags/status. No versions are selected automatically. Changing
-   the search filter or refreshing clears the selection.
+3. Use **Item tags** for content-item tags. Expand an item to select individual
+   versions, or choose **Select all versions** without selecting item tags.
+   Searches match item names, statuses, and tags and show all versions of matching
+   items. No versions are selected automatically. Changing the search filter or
+   refreshing clears the selection.
 4. Choose a version status (**Active**, **In development**, **Deprecated**, or
    no change) and/or a tag operation (**Add**, **Remove**, **Replace all**,
    **Clear all**, or no change). Enter tags separated by commas. Status changes

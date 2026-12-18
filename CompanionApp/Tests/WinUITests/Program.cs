@@ -49,11 +49,26 @@ try
         """))
     {
         var metadata = metadataJson.RootElement.EnumerateObject().ToDictionary(property => property.Name, property => property.Value);
-        var details = ContentMetadataFormatter.Format(metadata, false);
-        Check(details.Contains("1720555744") && details.Contains("23639665 B") && details.Contains("None (0)") &&
+        var details = ContentMetadataFormatter.Format(metadata, true);
+        Check(details.Contains("1720555744") && details.Contains("23639665 B") && !details.Contains("Flags:") &&
             details.Contains("Windows, x64") && details.Contains("install /quiet") &&
             details.Contains("\"inner\"") && details.Contains("Missing: N/A"),
             "Content details lost a date, size, tags, command, unknown nested field, or null.");
+        using var compactJson = JsonDocument.Parse("""
+            {"id":"item-id","name":"Item name","readOnly":false,"flags":1,"description":"Item description"}
+            """);
+        var compactDetails = ContentMetadataFormatter.Format(compactJson.RootElement.EnumerateObject()
+            .ToDictionary(property => property.Name, property => property.Value), true);
+        Check(compactDetails == "ID: item-id\nDescription: Item description",
+            "Item details repeated the heading or included hidden fields or excess spacing.");
+        using var versionJson = JsonDocument.Parse("""
+            {"id":"version-id","contentItemId":"item-id","versionNo":1,"status":"Active",
+             "tags":["production"],"readOnly":false,"flags":1,"description":"Version description"}
+            """);
+        var versionDetails = ContentMetadataFormatter.Format(versionJson.RootElement.EnumerateObject()
+            .ToDictionary(property => property.Name, property => property.Value), false);
+        Check(versionDetails == "ID: version-id\nDescription: Version description",
+            "Version details repeated the item ID or version header, or included hidden fields.");
         Check(new ContentEditTarget { Status = "Active", VersionNo = 1 }.IsActive &&
             !new ContentEditTarget { Status = "0", VersionNo = 1 }.CanActivate &&
             !new ContentEditTarget { Status = "In_Development", VersionNo = 1 }.IsActive,
@@ -64,6 +79,23 @@ try
         Check(edgeDetails.Contains("Content item tags: None") && edgeDetails.Contains("9223372036854775807") &&
             edgeDetails.Contains("not-a-date"), "Null tags or invalid dates were not displayed accurately.");
     }
+    var editGroup = new ContentEditGroup(new ContentEditTarget { ContentId = "item" },
+        [new ContentEditTarget { ContentId = "item", VersionNo = 1 }, new ContentEditTarget { ContentId = "item", VersionNo = 2 }]);
+    var selectionChanges = 0;
+    editGroup.SelectionChanged += (_, _) => selectionChanges++;
+    editGroup.SelectAllVersions(true);
+    Check(editGroup.AllVersionsSelected == true && !editGroup.Item.Selected && editGroup.Versions.All(version => version.Selected),
+        "Selecting all versions also selected item tags or missed a version.");
+    editGroup.Versions[0].Selected = false;
+    Check(!editGroup.AllVersionsSelected && editGroup.AllVersionsLabel.Contains("1 of 2 selected") && selectionChanges == 3,
+        "A partial version selection was not reported.");
+    editGroup.Item.Selected = true;
+    editGroup.SelectAllVersions(false);
+    Check(editGroup.Item.Selected && editGroup.AllVersionsSelected == false && editGroup.Versions.All(version => !version.Selected),
+        "Clearing all versions changed item selection or left a version selected.");
+    var emptyEditGroup = new ContentEditGroup(new ContentEditTarget { ContentId = "empty" }, []);
+    Check(!emptyEditGroup.HasVersions && emptyEditGroup.AllVersionsSelected == false,
+        "An item without versions permitted selecting versions.");
     Check(ServerConnectionDiagnostics.Hostname("https://DEPLOYR.example.test:7281", "Profile") == "deployr.example.test",
         "Home did not separate the server hostname from its URL.");
     Check(ServerConnectionDiagnostics.Hostname("", "DeployR") == "DeployR", "An unconfigured server lost its profile fallback.");

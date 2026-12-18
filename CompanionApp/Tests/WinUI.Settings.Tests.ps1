@@ -41,6 +41,10 @@
     Verify content deletion confirmation and cancellation against a mock server.
 .PARAMETER ContentDetailsOnly
     Verify content metadata, version expansion, and activation against a mock server.
+.PARAMETER ServerSearchOnly
+    Verify inventory searches reset on navigation but remain during refresh.
+.PARAMETER ContentBulkEditOnly
+    Verify grouped item and version selection, review, and bulk edits against a mock server.
 .PARAMETER PowerShellGuideOnly
     Check the Examples and Live tabs, mock imports, script copy, and credential redaction.
     The copy checks replace the clipboard with fixture text.
@@ -50,6 +54,9 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-17 - Verify grouped bulk-edit selection, review, filtering, and all-version updates.
+    2026-12-17 - Verify server inventory searches reset when navigating between sections.
+    2026-12-17 - Verify compact content details and version information visible without scrolling.
     2026-12-17 - Verify complete content details and version expansion and activation.
     2026-12-17 - Verify application-specific lookup and update details and concise warning summaries.
     2026-12-17 - Verify enrollment-token omission is visible and does not fail transfers.
@@ -139,6 +146,8 @@ param(
     [switch]$BootCommandOnly,
     [switch]$ContentDeleteOnly,
     [switch]$ContentDetailsOnly,
+    [switch]$ServerSearchOnly,
+    [switch]$ContentBulkEditOnly,
     [switch]$PowerShellGuideOnly,
     [string]$ScreenshotDirectory
 )
@@ -866,6 +875,12 @@ function Get-DeployRMetadata {
             return $items
         }
         $item = Get-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'server-content-item.json') -Raw | ConvertFrom-Json
+        $extraPath = Join-Path $env:COMPANION_NATIVE_UI_ROOT 'server-content-extra.json'
+        if (Test-Path $extraPath) {
+            $extra = Get-Content $extraPath -Raw | ConvertFrom-Json
+            if ($Id -eq $extra.id) { return $extra }
+            if (-not $Id) { return $item, $extra }
+        }
         if ($Id) {
             $item | Add-Member -NotePropertyName versions -NotePropertyValue @(
                 Get-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'server-content-versions.json') -Raw | ConvertFrom-Json
@@ -1083,11 +1098,182 @@ function Invoke-DeployRRestMethod {
     }
     if (-not $dataSecurity.AreAccessRulesProtected -or $usersCanWrite) { throw 'The app did not lock its data folder against writes by Users.' }
     if (-not $BackupOnly) { Write-Host "MOCK: $($fixtureSettings.server) | DeployR.Utility 9.8.7 | isolated settings and data" }
+    if ($ContentBulkEditOnly) {
+        $id = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'
+        $groupId = "ContentEditGroup_$id"
+        $allId = "ContentEditAllVersions_$id"
+        $itemId = "ContentEditItem_$id"
+        $v1Id = "ContentEditVersion_${id}_1"
+        $v2Id = "ContentEditVersion_${id}_2"
+        $otherId = 'c819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'
+        @{
+            id = $otherId; name = 'Other fixture'; tags = @('other')
+            versions = @(@{ id = [guid]::NewGuid().ToString(); contentItemId = $otherId; versionNo = 1; status = 'Deprecated'; tags = @('other') })
+        } | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $root 'server-content-extra.json')
+        Invoke-Control $window 'Id' 'ConnectButton'
+        Wait-Text $window 'ConnectionText' 'Connected to https://example.test:7281*'
+        Select-Navigation $window 'Id' 'ContentEditNav'
+        Wait-Text $window 'ContentEditCount' '0 selected | 2 content item(s) | 3 version(s)'
+        $group = (Wait-EnabledControl $window 'Id' $groupId).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if ($group.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) {
+            throw 'The item did not start collapsed.'
+        }
+        Toggle-Checkbox $window $allId
+        Wait-Text $window 'ContentEditCount' '2 selected*'
+        if ((Find-Control $window 'Id' $itemId).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) {
+            throw 'Selecting all versions selected the item tags.'
+        }
+        if ((Wait-EnabledControl $window 'Id' "ContentEditAllVersions_$otherId").GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) {
+            throw 'Selecting all versions affected another content item.'
+        }
+        Toggle-Checkbox $window $itemId
+        Wait-Text $window 'ContentEditCount' '3 selected*'
+        Toggle-Checkbox $window $itemId
+        Wait-Text $window 'ContentEditCount' '2 selected*'
+        if ($group.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Collapsed) { $group.Expand() }
+        foreach ($versionId in @($v1Id, $v2Id)) {
+            if ((Wait-EnabledControl $window 'Id' $versionId).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::On) {
+                throw "Selecting all versions missed $versionId."
+            }
+        }
+        Toggle-Checkbox $window $v1Id
+        Wait-Text $window 'ContentEditCount' '1 selected*'
+        for ($i = 0; $i -lt 50; $i++) {
+            $allState = (Find-Control $window 'Id' $allId).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+            if ($allState -eq [Windows.Automation.ToggleState]::Off) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($allState -ne [Windows.Automation.ToggleState]::Off) {
+            throw "A partial version selection was not shown on the all-versions checkbox; actual state: $allState."
+        }
+        Wait-Text $window $allId 'Select all versions (1 of 2 selected)'
+        Toggle-Checkbox $window $allId
+        Wait-Text $window 'ContentEditCount' '2 selected*'
+        Toggle-Checkbox $window $allId
+        Wait-Text $window 'ContentEditCount' '0 selected*'
+        foreach ($versionId in @($v1Id, $v2Id)) {
+            if ((Wait-EnabledControl $window 'Id' $versionId).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) {
+                throw "Clearing all versions left $versionId selected."
+            }
+        }
+        Set-Field $window 'ContentEditSearch' 'production'
+        Wait-Text $window 'ContentEditCount' '0 selected | 1 content item(s) | 2 version(s)'
+        $group = (Wait-EnabledControl $window 'Id' $groupId).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if ($group.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Collapsed) { $group.Expand() }
+        $null = Wait-EnabledControl $window 'Id' $v2Id
+        Toggle-Checkbox $window $allId
+        Wait-Text $window 'ContentEditCount' '2 selected*'
+        Select-ComboValue $window 'ContentEditTagMode' 'Add tags'
+        Set-Field $window 'ContentEditTags' 'bulk-all'
+        Invoke-Control $window 'Id' 'ContentEditApply'
+        $textCondition = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text)
+        $review = $null
+        for ($i = 0; $i -lt 100 -and $null -eq $review; $i++) {
+            $review = $window.FindAll([Windows.Automation.TreeScope]::Descendants, $textCondition) |
+                Where-Object { $_.Current.Name -like '*WinPE Driver Pack - v1*WinPE Driver Pack - v2*' -or
+                              $_.Current.Name -like '*WinPE Driver Pack - v2*WinPE Driver Pack - v1*' } | Select-Object -First 1
+            if ($null -eq $review) { Start-Sleep -Milliseconds 100 }
+        }
+        if ($null -eq $review -or $review.Current.Name -like '*WinPE Driver Pack - item tags*') {
+            throw 'The review did not list both versions separately without the unselected item.'
+        }
+        Invoke-DialogAction $window 'Apply content metadata changes?' 'Cancel'
+        if (Test-Path (Join-Path $root 'metadata-writes.log')) { throw 'Cancelling the bulk edit made writes.' }
+        Invoke-Control $window 'Id' 'ContentEditApply'
+        Invoke-DialogAction $window 'Apply content metadata changes?' 'Apply changes'
+        Wait-Text $window 'ContentEditCount' '0 selected | 1 content item(s) | 2 version(s)'
+        Wait-Text $window 'ActivityBox' '*Updated: 2, unchanged: 0, failed: 0.*'
+        $savedItem = Get-Content (Join-Path $root 'server-content-item.json') -Raw | ConvertFrom-Json
+        $savedVersions = @(Get-Content (Join-Path $root 'server-content-versions.json') -Raw | ConvertFrom-Json)
+        if ('bulk-all' -in $savedItem.tags -or @($savedVersions | Where-Object { 'bulk-all' -notin $_.tags }).Count -ne 0) {
+            throw 'The all-version edit changed item tags or failed to update every version.'
+        }
+        Wait-Text $window 'ContentEditCount' '0 selected | 1 content item(s) | 2 version(s)'
+        Select-ComboValue $window 'ContentEditTagMode' 'No tag change'
+        Select-ComboValue $window 'ContentEditStatus' 'Active'
+        Toggle-Checkbox $window $allId
+        Wait-Text $window 'ContentEditCount' '2 selected*'
+        Invoke-Control $window 'Id' 'ContentEditApply'
+        Invoke-DialogAction $window 'Apply content metadata changes?' 'Apply changes'
+        Wait-Text $window 'ActivityBox' '*Updated: 1, unchanged: 1, failed: 0.*'
+        $savedVersions = @(Get-Content (Join-Path $root 'server-content-versions.json') -Raw | ConvertFrom-Json)
+        if (@($savedVersions | Where-Object status -ne 'Active').Count -ne 0) {
+            throw 'The all-version status edit did not activate both versions.'
+        }
+        Wait-Text $window 'ContentEditCount' '0 selected | 1 content item(s) | 2 version(s)'
+        $group = (Wait-EnabledControl $window 'Id' $groupId).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if ($group.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Collapsed) { $group.Expand() }
+        Toggle-Checkbox $window $itemId
+        Toggle-Checkbox $window $v2Id
+        Wait-Text $window 'ContentEditCount' '2 selected*'
+        Select-ComboValue $window 'ContentEditStatus' 'In development'
+        Select-ComboValue $window 'ContentEditTagMode' 'Add tags'
+        Set-Field $window 'ContentEditTags' 'mixed-tag'
+        Invoke-Control $window 'Id' 'ContentEditApply'
+        Invoke-DialogAction $window 'Apply content metadata changes?' 'Apply changes'
+        Wait-Text $window 'ContentEditCount' '0 selected | 1 content item(s) | 2 version(s)'
+        Wait-Text $window 'ActivityBox' '*Updated: 2, unchanged: 0, failed: 0.*'
+        $savedItem = Get-Content (Join-Path $root 'server-content-item.json') -Raw | ConvertFrom-Json
+        $savedVersions = @(Get-Content (Join-Path $root 'server-content-versions.json') -Raw | ConvertFrom-Json)
+        if ('mixed-tag' -notin $savedItem.tags -or
+            'mixed-tag' -notin ($savedVersions | Where-Object versionNo -eq 2).tags -or
+            ($savedVersions | Where-Object versionNo -eq 2).status -ne 'In_Development' -or
+            'mixed-tag' -in ($savedVersions | Where-Object versionNo -eq 1).tags -or
+            ($savedVersions | Where-Object versionNo -eq 1).status -ne 'Active') {
+            throw 'The item and selected-version edit changed the wrong metadata.'
+        }
+        Write-Host 'PASS: grouped bulk-edit selection, filtering, confirmation, and all-version updates'
+        return
+    }
+    if ($ServerSearchOnly) {
+        Invoke-Control $window 'Id' 'ConnectButton'
+        Wait-Text $window 'ConnectionText' 'Connected to https://example.test:7281*'
+        Select-Navigation $window 'Id' 'ServerContentNav'
+        Wait-Text $window 'ServerCount' '1 of 1 server item(s)'
+        Set-Field $window 'ServerSearchBox' 'WinPE Driver Pack'
+        Wait-Text $window 'ServerCount' '1 of 1 server item(s)'
+        $contentPath = Join-Path $root 'server-content-item.json'
+        $content = Get-Content $contentPath -Raw | ConvertFrom-Json
+        $content.name = 'Different name'
+        $content | ConvertTo-Json | Set-Content $contentPath
+        Invoke-Control $window 'Id' 'ServerRefreshButton'
+        Wait-Text $window 'ServerCount' 'No items match your search.'
+        Wait-Text $window 'ServerSearchBox' 'WinPE Driver Pack'
+        $content.name = 'WinPE Driver Pack'
+        $content | ConvertTo-Json | Set-Content $contentPath
+        Invoke-Control $window 'Id' 'ServerRefreshButton'
+        Wait-Text $window 'ServerCount' '1 of 1 server item(s)'
+        Wait-Text $window 'ServerSearchBox' 'WinPE Driver Pack'
+        Select-Navigation $window 'Id' 'ServerBootNav'
+        Wait-Text $window 'ServerSearchBox' ''
+        Wait-Text $window 'ServerDetailText' '*Relative path: Content/Boot/winpe_amd64.wim*'
+        Set-Field $window 'ServerSearchBox' 'no matching boot image'
+        Wait-Text $window 'ServerCount' 'No items match your search.'
+        Select-Navigation $window 'Id' 'ServerStepsNav'
+        Wait-Text $window 'ServerSearchBox' ''
+        Wait-Text $window 'ServerCount' '1 of 1 server item(s)'
+        Set-Field $window 'ServerSearchBox' 'no matching step'
+        Wait-Text $window 'ServerCount' 'No items match your search.'
+        Select-Navigation $window 'Id' 'ServerContentNav'
+        Wait-Text $window 'ServerSearchBox' ''
+        Wait-Text $window 'ServerCount' '1 of 1 server item(s)'
+        Set-Field $window 'ServerSearchBox' 'WinPE Driver Pack'
+        Select-Navigation $window 'Id' 'HomeNav'
+        Wait-Text $window 'PageTitle' 'Home'
+        Select-Navigation $window 'Id' 'ServerContentNav'
+        Wait-Text $window 'ServerSearchBox' ''
+        Wait-Text $window 'ServerCount' '1 of 1 server item(s)'
+        Write-Host 'PASS: server inventory searches reset on navigation and persist on refresh'
+        return
+    }
     if ($ContentDetailsOnly) {
         @{
             id = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; name = 'WinPE Driver Pack'
             contentItemType = 'Folder'; contentItemPurpose = 'Drivers'; tags = @('WinPE', 'Drivers')
-            createdDate = 1720555744; futureField = @{ nested = 'item-extra' }
+            description = 'Generated by DeployR Companion'; versionsCount = 2
+            createdDate = 1720555744; lastModifiedDate = 1797569600
+            readOnly = $false; flags = 0; futureField = @{ nested = 'item-extra' }
         } | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $root 'server-content-item.json')
         $versions = @(
             @{ id = [guid]::NewGuid().ToString(); contentItemId = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; versionNo = 1
@@ -1104,6 +1290,13 @@ function Invoke-DeployRRestMethod {
         $itemCondition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)
         $serverList.FindFirst([Windows.Automation.TreeScope]::Descendants, $itemCondition).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
         Wait-Text $window 'ServerDetailText' '*item-extra*'
+        $detailText = (Find-Control $window 'Id' 'ServerDetailText').Current.Name
+        $duplicateId = Find-Control $window 'Id' 'ServerDetailId'
+        if ([regex]::Matches($detailText, 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab').Count -ne 1 -or
+            $detailText -match '(?im)^(Name|Read Only|Flags):' -or
+            ($null -ne $duplicateId -and -not $duplicateId.Current.IsOffscreen)) {
+            throw 'The item details displayed a duplicate ID or name, ReadOnly, or Flags.'
+        }
         Wait-Text $window 'ContentVersion_1' 'Active | Tags: production'
         Wait-Text $window 'ContentVersion_2' 'In_Development | Tags: None'
         $active = (Find-Control $window 'Id' 'ContentVersionExpander_1').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
@@ -1126,6 +1319,11 @@ function Invoke-DeployRRestMethod {
         if ((Get-Content (Join-Path $root 'metadata-writes.log')) -ne 'version:2') { throw 'Activation did not update only version 2.' }
         $versions[1].status = 'In_Development'
         ConvertTo-Json -InputObject @($versions[1]) -Depth 10 | Set-Content (Join-Path $root 'server-content-versions.json')
+        $itemPath = Join-Path $root 'server-content-item.json'
+        $singleItem = Get-Content $itemPath -Raw | ConvertFrom-Json
+        $singleItem.versionsCount = 1
+        $singleItem.futureField = 'item-extra'
+        $singleItem | ConvertTo-Json -Depth 10 | Set-Content $itemPath
         Invoke-Control $window 'Id' 'ServerRefreshButton'
         Wait-Text $window 'ServerDetailText' 'Read-only information from your connected DeployR server.'
         Wait-Text $window 'ServerCount' '1 of 1 server item(s)'
@@ -1137,7 +1335,20 @@ function Invoke-DeployRRestMethod {
             throw 'A single inactive version should open automatically.'
         }
         Wait-Text $window 'ContentVersionDetails_2' '*install /quiet*'
-        Write-Host 'PASS: full content details, version expansion, and activation'
+        $scroll = Find-Control $window 'Id' 'ServerDetailScroll'
+        $scrollPattern = $scroll.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
+        if ($scrollPattern.Current.VerticallyScrollable) {
+            $scrollPattern.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll, 0)
+        }
+        Start-Sleep -Milliseconds 200
+        $versionBounds = (Find-Control $window 'Id' 'ContentVersionDetails_2').Current.BoundingRectangle
+        $scrollBounds = $scroll.Current.BoundingRectangle
+        if ($versionBounds.Top + 12 -gt $scrollBounds.Bottom -or $versionBounds.Top -lt $scrollBounds.Top) {
+            throw "Version information is not visible at the top of the details pane. Version top: $($versionBounds.Top); viewport: $($scrollBounds.Top)-$($scrollBounds.Bottom)."
+        }
+        Select-Navigation $window 'Id' 'ServerBootNav'
+        Wait-Text $window 'ServerDetailId' '00000003-0000-0000-0000-000000000001'
+        Write-Host 'PASS: compact content details, visible version information, version expansion, and activation'
         return
     }
     if ($ContentDeleteOnly) {
@@ -2326,19 +2537,11 @@ public static class CompanionWindowIcon {
     ($fixtureVersions | Where-Object versionNo -eq 2).status = 'In_Development'
     ConvertTo-Json -InputObject $fixtureVersions -Depth 10 | Set-Content (Join-Path $root 'server-content-versions.json')
     Select-Navigation $window 'Id' 'ContentEditNav'
-    Wait-Text $window 'ContentEditCount' '0 selected | 3 visible item/version row(s)'
-    $editList = Find-Control $window 'Id' 'ContentEditList'
-    # Rows can be listed before their titles reach UI Automation; wait for both target rows before selecting them.
-    $targetRows = @()
-    for ($i = 0; $i -lt 50 -and $targetRows.Count -lt 2; $i++) {
-        $targetRows = @($editList.FindAll([Windows.Automation.TreeScope]::Descendants, $itemCondition) |
-            Where-Object { $_.Current.Name -in @('WinPE Driver Pack - item tags', 'WinPE Driver Pack - v2') })
-        if ($targetRows.Count -lt 2) { Start-Sleep -Milliseconds 100 }
-    }
-    if ($targetRows.Count -ne 2) { throw 'The bulk-edit rows for the item and version 2 did not appear.' }
-    foreach ($row in $targetRows) {
-        $row.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).AddToSelection()
-    }
+    Wait-Text $window 'ContentEditCount' '0 selected | 1 content item(s) | 2 version(s)'
+    $editId = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'
+    Toggle-Checkbox $window "ContentEditItem_$editId"
+    (Find-Control $window 'Id' "ContentEditGroup_$editId").GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Toggle-Checkbox $window "ContentEditVersion_${editId}_2"
     Wait-Text $window 'ContentEditCount' '2 selected*'
     Select-ComboValue $window 'ContentEditStatus' 'Active'
     Select-ComboValue $window 'ContentEditTagMode' 'Add tags'

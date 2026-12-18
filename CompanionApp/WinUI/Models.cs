@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -159,10 +160,87 @@ public sealed class ContentEditTarget
     public override string ToString() => Title;
 }
 
+public sealed class ContentEditSelection(ContentEditTarget target) : INotifyPropertyChanged
+{
+    private bool selected;
+    public ContentEditTarget Target { get; } = target;
+    public bool Selected
+    {
+        get => selected;
+        set
+        {
+            if (selected == value) return;
+            selected = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Selected)));
+        }
+    }
+    public string AutomationId => Target.VersionNo is null
+        ? $"ContentEditItem_{Target.ContentId}"
+        : $"ContentEditVersion_{Target.ContentId}_{Target.VersionNo}";
+    public event PropertyChangedEventHandler? PropertyChanged;
+}
+
+public sealed class ContentEditGroup : INotifyPropertyChanged
+{
+    public ContentEditGroup(ContentEditTarget item, IEnumerable<ContentEditTarget> versions)
+    {
+        Item = new ContentEditSelection(item);
+        Versions = versions.Select(version => new ContentEditSelection(version)).ToList();
+        foreach (var selection in Selections) selection.PropertyChanged += Selection_PropertyChanged;
+    }
+
+    public ContentEditSelection Item { get; }
+    public List<ContentEditSelection> Versions { get; }
+    public IEnumerable<ContentEditSelection> Selections => new[] { Item }.Concat(Versions);
+    public bool HasVersions => Versions.Count > 0;
+    public bool AllVersionsSelected
+    {
+        get => HasVersions && Versions.All(version => version.Selected);
+        set => SelectAllVersions(value);
+    }
+    public string AllVersionsLabel
+    {
+        get
+        {
+            var selected = Versions.Count(version => version.Selected);
+            return selected > 0 && selected < Versions.Count
+                ? $"Select all versions ({selected} of {Versions.Count} selected)"
+                : $"Select all versions ({Versions.Count})";
+        }
+    }
+    public string AutomationId => $"ContentEditGroup_{Item.Target.ContentId}";
+    public string AllVersionsAutomationId => $"ContentEditAllVersions_{Item.Target.ContentId}";
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public event EventHandler? SelectionChanged;
+
+    public void SelectAllVersions(bool selected)
+    {
+        foreach (var version in Versions) version.Selected = selected;
+    }
+
+    private void Selection_PropertyChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AllVersionsSelected)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AllVersionsLabel)));
+        SelectionChanged?.Invoke(this, EventArgs.Empty);
+    }
+}
+
 public static class ContentMetadataFormatter
 {
     public static string Format(IReadOnlyDictionary<string, JsonElement> metadata, bool item) =>
-        string.Join("\n\n", metadata.Select(field => $"{Label(field.Key, item)}: {FormatValue(field.Key, field.Value)}"));
+        string.Join("\n", metadata
+            .Where(field => !IsRedundant(field.Key, item))
+            .Select(field => $"{Label(field.Key, item)}: {FormatValue(field.Key, field.Value)}"));
+
+    private static bool IsRedundant(string key, bool item) =>
+        key.Equals("readOnly", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("flags", StringComparison.OrdinalIgnoreCase) ||
+        (item && key.Equals("name", StringComparison.OrdinalIgnoreCase)) ||
+        (!item && (key.Equals("contentItemId", StringComparison.OrdinalIgnoreCase) ||
+            key.Equals("versionNo", StringComparison.OrdinalIgnoreCase) ||
+            key.Equals("status", StringComparison.OrdinalIgnoreCase) ||
+            key.Equals("tags", StringComparison.OrdinalIgnoreCase)));
 
     private static string Label(string key, bool item) => key switch
     {
@@ -202,8 +280,6 @@ public static class ContentMetadataFormatter
             if (bytes >= 1024) return $"{bytes / 1024d:0.##} KB ({bytes} B)";
             return $"{bytes} B";
         }
-        if (key == "flags" && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var flags) && flags == 0)
-            return "None (0)";
         if (value.ValueKind == JsonValueKind.String)
             return value.GetString() is { Length: > 0 } text ? text : "N/A";
         if (value.ValueKind == JsonValueKind.Array)

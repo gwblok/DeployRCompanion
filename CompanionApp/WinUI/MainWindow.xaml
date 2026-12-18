@@ -899,10 +899,11 @@
                                 </ListView>
                             </Border>
                             <Border Grid.Column="1" CornerRadius="12" Padding="20" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
-                                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                                    <StackPanel Spacing="16">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" AutomationProperties.AutomationId="ServerDetailScroll">
+                                    <StackPanel x:Name="ServerDetailStack" Spacing="16">
                                         <TextBlock x:Name="ServerDetailName" Text="Select an item" Style="{ThemeResource SubtitleTextBlockStyle}" TextWrapping="Wrap" />
-                                        <TextBlock x:Name="ServerDetailId" FontFamily="Consolas" FontSize="12" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                        <TextBlock x:Name="ServerDetailId" FontFamily="Consolas" FontSize="12" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                                   AutomationProperties.AutomationId="ServerDetailId" />
                                         <TextBlock x:Name="ServerDetailText" Text="Read-only information from your connected DeployR server."
                                                    TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="ServerDetailText" />
                                         <Button x:Name="DeleteContentButton" Content="Delete content item..." Visibility="Collapsed"
@@ -962,22 +963,47 @@
                             <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" />
                             <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <TextBlock Text="Select item rows to edit item tags, and version rows to edit version tags/status. No versions are selected automatically."
+                        <TextBlock Text="Select item tags separately from versions. Expand an item to choose versions, or select all its versions at once."
                                    TextWrapping="Wrap" />
                         <Grid Grid.Row="1" ColumnSpacing="12">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <TextBox x:Name="ContentEditSearch" PlaceholderText="Search name, status, or tags (changing search clears selection)"
+                            <TextBox x:Name="ContentEditSearch" PlaceholderText="Search items, status, or tags (changing search clears selection)"
                                      TextChanged="ContentEditSearch_Changed" AutomationProperties.AutomationId="ContentEditSearch" />
                             <Button x:Name="ContentEditRefresh" Grid.Column="1" Content="Refresh editable content" Click="ContentEditRefresh_Click" />
                         </Grid>
-                        <ListView x:Name="ContentEditList" Grid.Row="2" SelectionMode="Multiple" IsMultiSelectCheckBoxEnabled="True"
-                                  SelectionChanged="ContentEditSelection_Changed" AutomationProperties.AutomationId="ContentEditList">
+                        <ListView x:Name="ContentEditList" Grid.Row="2" SelectionMode="None" HorizontalContentAlignment="Stretch"
+                                  AutomationProperties.AutomationId="ContentEditList">
                             <ListView.ItemTemplate>
                                 <DataTemplate>
-                                    <StackPanel Spacing="4" Margin="4,8">
-                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                        <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" FontSize="12" />
-                                    </StackPanel>
+                                    <Expander HorizontalAlignment="Stretch" Margin="0,0,0,8"
+                                              AutomationProperties.AutomationId="{Binding AutomationId}">
+                                        <Expander.Header>
+                                            <StackPanel Spacing="4">
+                                                <TextBlock Text="{Binding Item.Target.Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <TextBlock Text="{Binding Item.Target.Summary}" TextWrapping="Wrap" FontSize="12" />
+                                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                                    <CheckBox Content="Item tags" IsChecked="{Binding Item.Selected, Mode=TwoWay}"
+                                                              AutomationProperties.AutomationId="{Binding Item.AutomationId}" />
+                                                    <CheckBox Content="{Binding AllVersionsLabel}" IsChecked="{Binding AllVersionsSelected, Mode=TwoWay}"
+                                                              IsEnabled="{Binding HasVersions}"
+                                                              AutomationProperties.AutomationId="{Binding AllVersionsAutomationId}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Expander.Header>
+                                        <ItemsControl ItemsSource="{Binding Versions}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <CheckBox IsChecked="{Binding Selected, Mode=TwoWay}" HorizontalAlignment="Stretch"
+                                                              AutomationProperties.AutomationId="{Binding AutomationId}">
+                                                        <StackPanel Spacing="4">
+                                                            <TextBlock Text="{Binding Target.Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                            <TextBlock Text="{Binding Target.Summary}" TextWrapping="Wrap" FontSize="12" />
+                                                        </StackPanel>
+                                                    </CheckBox>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </Expander>
                                 </DataTemplate>
                             </ListView.ItemTemplate>
                         </ListView>
