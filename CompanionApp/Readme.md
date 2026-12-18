@@ -1114,6 +1114,19 @@ switch to a version-named test folder. Close the app before rebuilding; the scri
 refuses to overwrite the executable in use. `-SkipRelease` can be run repeatedly
 within the same hour and leaves existing release ZIPs untouched.
 
+If NuGet is temporarily unreachable, `-SkipRestore` publishes using existing
+restore assets for both projects:
+
+```powershell
+.\Build-WinUI.ps1 -SkipRelease -SkipRestore
+```
+
+This requires a successful restore for the current SDK, project dependencies,
+and `win-x64` runtime. It does not check for updated dependencies or NuGet
+vulnerability advisories. Restore normally when NuGet becomes available, especially
+after SDK or dependency changes; a failed restore may also need to be rerun before
+`-SkipRestore` can work.
+
 To build a release ZIP while updating that same test folder:
 
 ```powershell

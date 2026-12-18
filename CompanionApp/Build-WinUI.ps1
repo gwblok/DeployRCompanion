@@ -4,8 +4,8 @@
 .SYNOPSIS
     Publishes the portable x64 WinUI 3 edition of DeployR Companion.
 .DESCRIPTION
-    Requires Windows x64, a .NET 10 SDK, and NuGet access. Restores build packages
-    and publishes the .NET and Windows App SDK runtimes beside the executable.
+    Requires Windows x64 and a .NET 10 SDK. Normally restores build packages from
+    NuGet and publishes the .NET and Windows App SDK runtimes beside the executable.
     Includes dependency license/notice files and creates a versioned ZIP under
     WinUI\releases. The version uses local time and permits one release per hour.
     Use SkipRelease for repeatable test builds in the same publish folder.
@@ -21,6 +21,9 @@
 .PARAMETER SkipRelease
     Publish the complete test build without creating a release ZIP. Allows repeated
     builds within the same hour while preserving existing release archives.
+.PARAMETER SkipRestore
+    Use existing restore assets for both projects instead of contacting NuGet.
+    Requires a successful restore for the current SDK, dependencies, and win-x64.
 .PARAMETER Publish
     After creating the release ZIP, create the GitHub release v<version> in
     gwblok/DeployRCompanion on the current commit and attach the ZIP. The release
@@ -34,11 +37,14 @@
 .EXAMPLE
     .\Build-WinUI.ps1 -SkipRelease
 .EXAMPLE
+    .\Build-WinUI.ps1 -SkipRelease -SkipRestore
+.EXAMPLE
     .\Build-WinUI.ps1 -Publish
 .NOTES
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-18 - Allow an explicit offline publish using previously restored project assets.
     2026-12-17 - Build the runner as DeployRCompanion.Runner and remove DeployRMarket.Runner files left by older builds.
     2026-12-17 - Support -Publish from the GitHub Actions release workflow (GH_TOKEN and job summary).
     2026-12-17 - Add -Publish to release the ZIP on GitHub, where the app checks for updates.
@@ -60,6 +66,7 @@ param(
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'WinUI\artifacts\win-x64'),
     [string]$DotNetPath,
     [switch]$SkipRelease,
+    [switch]$SkipRestore,
     [switch]$Publish
 )
 
@@ -118,7 +125,8 @@ $sdks = & $DotNetPath --list-sdks
 if ($LASTEXITCODE -ne 0 -or -not ($sdks -match '^10\.')) { throw 'Install a .NET 10 SDK before building the WinUI app.' }
 
 # Bundle the native and managed runtimes; keep the worker scripts alongside the EXE.
-& $DotNetPath publish (Join-Path $PSScriptRoot 'WinUI\DeployRCompanion.WinUI.csproj') -c Release -p:Platform=x64 "-p:Version=$buildVersion" -r win-x64 --self-contained true -o $OutputDirectory --nologo
+[string[]]$restoreArguments = if ($SkipRestore) { '--no-restore' }
+& $DotNetPath publish (Join-Path $PSScriptRoot 'WinUI\DeployRCompanion.WinUI.csproj') -c Release -p:Platform=x64 "-p:Version=$buildVersion" -r win-x64 --self-contained true -o $OutputDirectory --nologo @restoreArguments
 if ($LASTEXITCODE -ne 0) { throw 'The WinUI publish failed. Review the build output above.' }
 # Builds before 2026-12-17 named the runner DeployRMarket.Runner. Publishing does not clear the output folder,
 # so remove those files to keep them out of the release ZIP.
@@ -126,7 +134,7 @@ $runnerOutput = Join-Path $OutputDirectory 'Runner'
 if (Test-Path -LiteralPath $runnerOutput -PathType Container) {
     Get-ChildItem -LiteralPath $runnerOutput -Filter 'DeployRMarket.Runner.*' -File | Remove-Item -Force
 }
-& $DotNetPath publish (Join-Path $PSScriptRoot 'AutomationRunner\DeployRCompanion.Runner.csproj') -c Release "-p:Version=$buildVersion" -r win-x64 --self-contained true -o $runnerOutput --nologo
+& $DotNetPath publish (Join-Path $PSScriptRoot 'AutomationRunner\DeployRCompanion.Runner.csproj') -c Release "-p:Version=$buildVersion" -r win-x64 --self-contained true -o $runnerOutput --nologo @restoreArguments
 if ($LASTEXITCODE -ne 0) { throw 'The automation runner publish failed. Review the build output above.' }
 foreach ($file in @('DeployRCompanion.exe', 'DeployRCompanion.pri', 'Worker\CompanionWorker.ps1', 'Worker\CompanionTransfer.ps1', 'Worker\CompanionBackup.ps1', 'Worker\CompanionClient.ps1', 'Worker\CompanionCommandTrace.ps1', 'Worker\CompanionProductUpdates.ps1', 'Worker\CompanionStifleRClient.ps1', 'Worker\CompanionWinPEDrivers.ps1', 'Migrate-CompanionData.ps1', 'Runner\DeployRCompanion.Runner.exe', 'Runner\Worker\CompanionWorker.ps1', 'Runner\Worker\CompanionClient.ps1', 'Runner\Worker\CompanionCommandTrace.ps1', 'Runner\Worker\CompanionTransfer.ps1', 'Runner\Worker\CompanionBackup.ps1', 'Runner\Worker\CompanionProductUpdates.ps1', 'Runner\Worker\CompanionStifleRClient.ps1', 'Runner\Worker\CompanionWinPEDrivers.ps1')) {
     if (-not (Test-Path -LiteralPath (Join-Path $OutputDirectory $file) -PathType Leaf)) { throw "Publish is missing '$file'." }
