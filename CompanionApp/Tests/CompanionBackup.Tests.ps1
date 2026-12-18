@@ -12,6 +12,7 @@
     Author: Copilot
     Created: 2026-12-15
     Change History:
+    2026-12-17 - Verify editable enrollment-token content is excluded from full backups.
     2026-12-17 - Verify StifleR path expansion, built-in SQL account SIDs and pending database cleanup.
     2026-12-15 - Verify backup output, local SQL restrictions and StifleR restart behavior.
     2026-12-15 - Verify isolated full backups, built-in exclusions, changed files and service recovery.
@@ -203,7 +204,8 @@ try {
     $global:fullRoot = Join-Path $fixture 'full-backups'
     $custom = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
     $builtIn = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
-    foreach ($id in @($custom, $builtIn)) {
+    $enrollmentToken = '00000000-0000-0000-0000-000000000007'
+    foreach ($id in @($custom, $builtIn, $enrollmentToken)) {
         New-Item -ItemType Directory -Path (Join-Path $global:fullSource "Content\$id") -Force | Out-Null
         [IO.File]::WriteAllText((Join-Path $global:fullSource "Content\$id\payload.txt"), "payload $id")
     }
@@ -213,7 +215,8 @@ try {
     function Get-DeployRMetadata {
         [CmdletBinding()] param([string]$Type)
         if ($Type -ne 'ContentItem') { throw 'Unexpected metadata request.' }
-        return @([pscustomobject]@{ id = $custom; readOnly = $false }, [pscustomobject]@{ id = $builtIn; readOnly = $true })
+        return @([pscustomobject]@{ id = $custom; readOnly = $false }, [pscustomobject]@{ id = $builtIn; readOnly = $true },
+            [pscustomobject]@{ id = $enrollmentToken; readOnly = $false })
     }
     $global:mockDeployRState = 'Running'
     $global:mockDeployRStops = 0
@@ -254,12 +257,17 @@ try {
     $full = New-CompanionFullBackup @fullArgs
     Assert-True (Test-Path -LiteralPath (Join-Path $full.folder "ContentRoot\Content\$custom\payload.txt")) 'full backup includes custom content'
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $full.folder "ContentRoot\Content\$builtIn"))) 'full backup excludes built-in content'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $full.folder "ContentRoot\Content\$enrollmentToken"))) 'full backup excludes editable enrollment-token content'
     Assert-True ((Test-Path -LiteralPath (Join-Path $full.folder 'Database\DeployR.db')) -and
         -not (Test-Path -LiteralPath (Join-Path $full.folder 'ContentRoot\DeployR.db'))) 'database is copied separately rather than as a live content file'
     Assert-True ($global:mockDeployRStops -eq 1 -and $global:mockDeployRStarts -eq 1 -and $global:mockDeployRState -eq 'Running') 'full backup restarts DeployR'
     [IO.File]::WriteAllText((Join-Path $global:fullSource "Content\$custom\payload.txt"), 'updated custom content')
     $full = New-CompanionFullBackup @fullArgs
     Assert-True ([IO.File]::ReadAllText((Join-Path $full.folder "ContentRoot\Content\$custom\payload.txt")) -eq 'updated custom content') 'subsequent Robocopy updates changed content'
+    $oldTokenFolder = Join-Path $full.folder "ContentRoot\Content\$enrollmentToken"
+    New-Item -ItemType Directory -Path $oldTokenFolder -Force | Out-Null
+    Assert-Throws { New-CompanionFullBackup @fullArgs } 'already exists in the backup'
+    Remove-Item -LiteralPath $oldTokenFolder -Force
     $logFailureArgs = $fullArgs.Clone()
     $logFailureArgs.Activity = { param($message) if ($message -like 'Restarting*') { throw 'Mock log failure' } }
     Assert-Throws { New-CompanionFullBackup @logFailureArgs } 'Mock log failure'

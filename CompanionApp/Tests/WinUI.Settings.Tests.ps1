@@ -46,6 +46,7 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-17 - Verify enrollment-token omission is visible and does not fail transfers.
     2026-12-17 - Verify boot-image regeneration confirmation, cancellation and selected-image request.
     2026-12-17 - Verify the title bar shows the build version.
     2026-12-17 - Wait for the bulk-edit rows to be exposed by title before selecting them, and for the Office profile selector after a selection.
@@ -939,13 +940,14 @@ function Get-DeployRMetadata {
 if (-not $script:server) { throw 'Fixture authentication was lost.' }
 if ($Type -eq 'ContentItem') {
     $custom = [pscustomobject]@{ id = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; name = 'Content fixture'; readOnly = $false }
+    $enrollmentToken = [pscustomobject]@{ id = '00000000-0000-0000-0000-000000000007'; name = 'DeployR Entra ID join bulk enrollment token'; readOnly = $false }
     $builtIn = [pscustomobject]@{
         id = '00000000-0000-0000-0000-000000000002'; name = 'DeployR Windows content'; readOnly = $true
         versions = @(@{ id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; versionNo = 1
             hash = if ($script:server -eq 'https://destination.test:7281') { 'destination' } else { 'source' } })
     }
     $items = if ($script:server -eq 'https://destination.test:7281' -and
-        (Test-Path (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'destination-missing-builtin'))) { @($custom) } else { @($custom, $builtIn) }
+        (Test-Path (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'destination-missing-builtin'))) { @($custom, $enrollmentToken) } else { @($custom, $builtIn, $enrollmentToken) }
     if ($Id) { return $items | Where-Object id -eq $Id }
     return $items
 }
@@ -957,6 +959,8 @@ $item = [pscustomobject]@{
            else { 'Destination fixture' }
     versions = @(@{ versionNo = 1; options = @(@{
         name = 'content'; type = 'Content'; defaultValue = '00000000-0000-0000-0000-000000000002:1'
+    }, @{
+        name = 'token'; type = 'Content'; defaultValue = '00000000-0000-0000-0000-000000000007:1'
     }) })
     readOnly = ($script:server -eq 'https://destination.test:7281' -and
                 (Test-Path (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'destination-readonly')))
@@ -1367,6 +1371,7 @@ function Invoke-DeployRRestMethod {
         $exportRoot = Join-Path $root 'local-exports'
         Set-Field $window 'TransferFolderPath' $exportRoot
         Invoke-Control $window 'Id' 'TransferReview'
+        Wait-Text $window 'TransferConfirmationText' '*Not exported: enrollment token*'
         Invoke-DialogAction $window 'Confirm local export' 'Export'
         for ($i = 0; $i -lt 200; $i++) {
             $exports = @(Get-ChildItem -LiteralPath $exportRoot -Directory -ErrorAction SilentlyContinue)
@@ -1423,6 +1428,7 @@ function Invoke-DeployRRestMethod {
         Wait-Text $window 'TransferSummary' '1 selected*'
         Select-Navigation $window 'Id' 'TransferContentSection'
         if ($null -ne (Find-Control $list 'Name' 'DeployR Windows content')) { throw 'Built-in content appeared in the source selection list.' }
+        if ($null -ne (Find-Control $list 'Name' 'DeployR Entra ID join bulk enrollment token')) { throw 'The enrollment token appeared in the source selection list.' }
         $contentCondition = [Windows.Automation.AndCondition]::new(
             [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Content fixture'),
             [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::CheckBox))
@@ -1449,6 +1455,7 @@ function Invoke-DeployRRestMethod {
         Invoke-Control $window 'Id' 'TransferReview'
         Invoke-DialogAction $window 'Review destination conflict' 'Skip'
         Wait-Text $window 'TransferConfirmationText' '*1 available built-in reference(s) hidden*'
+        Wait-Text $window 'TransferConfirmationText' '*Not transferred: DeployR Entra ID join bulk enrollment token*'
         if ((Find-Control $window 'Id' 'TransferConfirmationText').Current.Name -like '*Use destination built-in:*') {
             throw 'An available built-in reference was displayed while hidden.'
         }
@@ -1491,6 +1498,8 @@ function Invoke-DeployRRestMethod {
         $activity.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
         Wait-Text $window 'ActivityBox' "*Applied: StepDefinition/$definitionId*"
         Wait-Text $window 'ActivityBox' '*Reused: ContentItem/00000000-0000-0000-0000-000000000002*'
+        Wait-Text $window 'ActivityBox' '*NotTransferred: ContentItem/00000000-0000-0000-0000-000000000007*Enrollment tokens are not exported or transferred*'
+        if ($null -eq (Find-Control $window 'Name' 'Transfer complete')) { throw 'The transfer was not shown as successful.' }
         Wait-Text $window 'TransferSourceName' '*example.test:7281*Connected*'
         if (@(Get-Content (Join-Path $root 'writes.log')).Count -ne 1 -or
             (Get-Content (Join-Path $root 'transferred-step.json') -Raw | ConvertFrom-Json).name -ne 'Source fixture') {

@@ -204,7 +204,15 @@ are also flagged for review, because only one of them could be created; skip the
 or cancel and rename them on the source. Built-in (read-only) step definitions and content
 items are not exported or imported. When custom items reference them, Companion
 checks the destination for the required IDs and pinned versions without comparing
-their content; missing built-ins or versions block their dependents. Skipping a
+their content; missing built-ins, items not marked read-only, or missing versions
+block their dependents. The DeployR Entra enrollment-token item is an exception:
+its content is never exported or transferred, and Companion does not block dependent
+items based on its absence or read-only status. DeployR may still reject an import
+if it requires a missing reference. The task sequence retains the reference; configure
+the token separately on the destination if enrollment is needed. Full backups also
+exclude the token's content folder. If a single-file source has no hash and DeployR generates
+one during import, Companion verifies it against the staged file's SHA-256.
+Skipping a
 dependency blocks its dependents. References generated dynamically by scripts
 cannot be discovered reliably and must be checked separately.
 

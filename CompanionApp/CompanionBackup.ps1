@@ -18,6 +18,7 @@
     Author: Copilot
     Created: 2026-12-15
     Change History:
+    2026-12-17 - Exclude enrollment-token content even when it is marked editable.
     2026-12-17 - Expand StifleR database paths, map built-in SQL service accounts and remove a failed run's pending database copy.
     2026-12-16 - Record the backup commands for the app's PowerShell console.
     2026-12-15 - Add local database discovery and confirmed backups.
@@ -196,7 +197,7 @@ function New-CompanionFullBackup {
             throw 'DeployR returned incomplete or duplicate content metadata; built-in content cannot be identified safely.'
         }
         $known[$id.ToString()] = $true
-        if ($item.readOnly) { $builtIn.Add($id.ToString()) }
+        if ($item.readOnly -or (Test-TransferEnrollmentToken 'ContentItem' $id.ToString())) { $builtIn.Add($id.ToString()) }
     }
     if ($known.Count -eq 0) { throw 'DeployR returned no content metadata; built-in content cannot be identified safely.' }
     $content = Join-Path $contentRoot 'Content'
