@@ -76,6 +76,7 @@ public sealed partial class MainWindow : Window
         SettingsStore.SelectServerProfile(settings, settings.DefaultServerProfileId);
         worker = new WorkerSession(Path.Combine(AppContext.BaseDirectory, "Worker", "CompanionWorker.ps1"), store.DataRoot);
         InitializeComponent();
+        InitializeHelp();
         ShowCompanionVersion();
         LoadPowerShellGuidePage("home");
         StifleRInstallCommand.Text = StifleRCommand;
@@ -177,6 +178,7 @@ public sealed partial class MainWindow : Window
             ShowAutomationList();
         }
         LoadPowerShellGuidePage(tag);
+        SelectHelpPage(tag);
         (string Title, string Description)? placeholder = tag switch
         {
             "scripts" => ("Scripts", "Import reusable scripts into your DeployR environment."),

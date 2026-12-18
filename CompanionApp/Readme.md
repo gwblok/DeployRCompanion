@@ -45,6 +45,17 @@ multi-select catalog, a selected-step details pane, native conflict dialogs, and
 a collapsible activity drawer. Expanded navigation reserves room for the logo
 and full DeployR name; navigation still collapses at smaller window widths.
 
+Select **Help** in the top bar to open the app-wide guide on the right. It stays
+open while you navigate and moves to the current page's section; scroll to read
+other sections. The button stays in the same position, and the guide overlays the
+page when the available width is narrow. Select **Close** or **Help** to dismiss
+it. Information buttons beside selected controls offer a brief explanation, a link
+to the relevant guide section, and related official documentation. The guide is
+included with Companion and works offline; documentation links open in a browser.
+Information buttons include passcodes, step definitions, boot-image regeneration,
+and product upgrades; the upgrade help links to both Community and Enterprise
+documentation.
+
 The executable, taskbar, and title bar use the supplied DeployR Companion artwork.
 The bundled Windows icon includes multiple sizes for display scaling.
 The title bar and sidebar also show a transparent version of the supplied logo:
@@ -865,8 +876,9 @@ gigabytes.
    configure that server's **SourceRepo**. Otherwise the working folder is
    `%ProgramData%\DeployRCompanion\Office`. Files are retained
    in a unique subfolder for each attempt, including failed or cancelled attempts.
-2. Open **Applications > Office**. Choose **Default**, **Variant 1**, **Variant 2**, or
-   **Variant 3** from **Office Apps**, then choose
+2. Open **Applications > Office**. Select **Help** for the guide, or the information
+   button beside **Office configuration** for profile guidance. Choose **Default**, **Variant 1**, **Variant 2**, or
+   **Variant 3** from **Office configuration**, then choose
    a Microsoft 365 suite, optional Visio, Project, and Access Runtime products,
    architecture, update channel, primary language, and any additional language
    IDs. Select app-exclusion checkboxes and the display, license acceptance, and
@@ -1526,6 +1538,8 @@ For Scheduled Tasks page/navigation checks that do not create or alter tasks, ru
 `pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1 -ScheduledTasksOnly`.
 For category headings, placeholder pages, and startup/disconnect navigation checks, run
 `pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1 -NavigationOnly`.
+For the shared guide, contextual links, and narrow-window navigation, run
+`pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1 -HelpOnly`.
 For connection and navigation during a delayed product check, run
 `pwsh -STA -NoProfile -File .\Tests\WinUI.Settings.Tests.ps1 -BackgroundProductCheckOnly`.
 This test requires local DeployR registry settings and uses a copied worker and mock server.

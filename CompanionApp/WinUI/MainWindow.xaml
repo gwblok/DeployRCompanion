@@ -46,12 +46,19 @@
                 <NavigationViewItem Content="Step definitions" Tag="steps" AutomationProperties.AutomationId="StepsNav">
                     <NavigationViewItem.Icon><SymbolIcon Symbol="Library" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="ApplicationsNavigationItem" Content="Applications" Tag="applications" AutomationProperties.AutomationId="ApplicationsNav">
+                <NavigationViewItem x:Name="ApplicationsNavigationItem" Content="Applications" SelectsOnInvoked="False"
+                                    AutomationProperties.AutomationId="ApplicationsNav">
                     <NavigationViewItem.Icon><SymbolIcon Symbol="AllApps" /></NavigationViewItem.Icon>
                     <NavigationViewItem.MenuItems>
-                        <NavigationViewItem Content="Custom" Tag="applications" AutomationProperties.AutomationId="CustomApplicationsNav" />
-                        <NavigationViewItem Content="WinGet" Tag="winget" AutomationProperties.AutomationId="WinGetApplicationsNav" />
-                        <NavigationViewItem x:Name="OfficeNavigationItem" Content="Office" Tag="office" AutomationProperties.AutomationId="OfficeNav" />
+                        <NavigationViewItem x:Name="CustomApplicationsNavigationItem" Content="Custom" Tag="applications" AutomationProperties.AutomationId="CustomApplicationsNav">
+                            <NavigationViewItem.Icon><SymbolIcon Symbol="Favorite" /></NavigationViewItem.Icon>
+                        </NavigationViewItem>
+                        <NavigationViewItem Content="WinGet" Tag="winget" AutomationProperties.AutomationId="WinGetApplicationsNav">
+                            <NavigationViewItem.Icon><SymbolIcon Symbol="Download" /></NavigationViewItem.Icon>
+                        </NavigationViewItem>
+                        <NavigationViewItem x:Name="OfficeNavigationItem" Content="Office" Tag="office" AutomationProperties.AutomationId="OfficeNav">
+                            <NavigationViewItem.Icon><SymbolIcon Symbol="Document" /></NavigationViewItem.Icon>
+                        </NavigationViewItem>
                     </NavigationViewItem.MenuItems>
                 </NavigationViewItem>
                 <NavigationViewItem Content="Task sequences" Tag="tasks" AutomationProperties.AutomationId="TaskSequencesNav"
@@ -143,16 +150,18 @@
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <Grid ColumnSpacing="20">
+                <Grid x:Name="PageHeader" ColumnSpacing="20" RowSpacing="8" SizeChanged="PageHeader_SizeChanged">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                    <StackPanel Spacing="6">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                    <StackPanel x:Name="PageHeading" Spacing="6">
                         <TextBlock x:Name="PageTitle" Text="Home" Style="{ThemeResource TitleTextBlockStyle}"
                                    AutomationProperties.AutomationId="PageTitle" />
                         <TextBlock x:Name="PageSubtitle" Text="Your server, updates, and automation at a glance."
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"
                                    AutomationProperties.AutomationId="PageSubtitle" />
                     </StackPanel>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <StackPanel x:Name="PageHeaderActions" Grid.Column="1" Orientation="Horizontal" Spacing="8"
+                                HorizontalAlignment="Right" VerticalAlignment="Center">
                         <Button x:Name="PowerShellGuideToggle" Content="PowerShell" Click="PowerShellGuideToggle_Click"
                                 ToolTipService.ToolTip="Open the PowerShell window: examples for this page and the live commands Companion runs"
                                 AutomationProperties.AutomationId="PowerShellGuideToggle" />
@@ -162,6 +171,9 @@
                         <Button x:Name="ConnectButton" Content="Connect" Click="Connect_Click" AutomationProperties.AutomationId="ConnectButton" />
                         <Button x:Name="DisconnectButton" Content="Disconnect" Click="Disconnect_Click" IsEnabled="False" Visibility="Collapsed" />
                         <Button x:Name="CancelButton" Content="Cancel operation" Click="Cancel_Click" IsEnabled="False" Visibility="Collapsed" />
+                        <Button x:Name="HelpToggle" Content="Help" Click="HelpToggle_Click"
+                                ToolTipService.ToolTip="Open or close the help guide"
+                                AutomationProperties.AutomationId="HelpToggle" />
                     </StackPanel>
                 </Grid>
                 <Border Grid.Row="1" CornerRadius="10" Padding="12,8"
@@ -182,7 +194,27 @@
                     <ProgressBar x:Name="OperationProgress" IsIndeterminate="True" Visibility="Collapsed" />
                     <InfoBar x:Name="Feedback" IsOpen="False" IsClosable="True" />
                 </StackPanel>
-                <Grid Grid.Row="3">
+                <Grid x:Name="HelpLayout" Grid.Row="3" SizeChanged="HelpLayout_SizeChanged">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition x:Name="HelpPaneColumn" Width="0" /></Grid.ColumnDefinitions>
+                        <Border x:Name="HelpPane" Grid.Column="1" Width="360" HorizontalAlignment="Right" Visibility="Collapsed"
+                                Canvas.ZIndex="1" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,0,0,0">
+                            <Grid Padding="16" RowSpacing="12">
+                                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Help" Style="{ThemeResource SubtitleTextBlockStyle}" VerticalAlignment="Center"
+                                               AutomationProperties.AutomationId="HelpHeading" />
+                                    <Button Grid.Column="1" Content="Close" Click="HelpToggle_Click"
+                                            AutomationProperties.AutomationId="HelpClose" />
+                                </Grid>
+                                <ScrollViewer x:Name="HelpScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                                              AutomationProperties.AutomationId="HelpScroll">
+                                    <StackPanel x:Name="HelpContent" Spacing="10" Padding="0,0,8,16" />
+                                </ScrollViewer>
+                            </Grid>
+                        </Border>
+                <Grid>
                     <ScrollViewer x:Name="HomePane" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                         <StackPanel Spacing="16" Padding="0,0,8,8">
                             <InfoBar x:Name="CompanionUpdateBanner" IsOpen="False" IsClosable="True" Severity="Informational"
@@ -362,7 +394,12 @@
                             <Border CornerRadius="10" Padding="20" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                                 <StackPanel Spacing="12">
-                                    <TextBlock Text="2   Review and publish" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="2   Review and publish" Style="{ThemeResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
+                                        <Button Tag="winpe-publish" Click="ContextHelp_Click" Padding="6" MinWidth="32" MinHeight="32"
+                                                ToolTipService.ToolTip="Help with publishing WinPE drivers" AutomationProperties.Name="Help with publishing WinPE drivers"
+                                                AutomationProperties.AutomationId="WinPEPublishHelp"><FontIcon Glyph="&#xE946;" /></Button>
+                                    </StackPanel>
                                     <TextBlock x:Name="WinPESummary" Text="No driver pack prepared." TextWrapping="Wrap"
                                                IsTextSelectionEnabled="True" AutomationProperties.AutomationId="WinPESummary" />
                                     <TextBlock x:Name="WinPEContentDescription" Text="The content item is named Driver Pack - HP - WinPE, with manufacturer HP and model WinPE. Published versions are Active. Existing items are checked before you choose whether to append or overwrite."
@@ -417,7 +454,12 @@
                                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                                 <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="20">
                                     <StackPanel Spacing="12">
-                                        <TextBlock Text="1   Client settings" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock Text="1   Client settings" Style="{ThemeResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
+                                            <Button Tag="stifler-settings" Click="ContextHelp_Click" Padding="6" MinWidth="32" MinHeight="32"
+                                                    ToolTipService.ToolTip="Help with StifleR client settings" AutomationProperties.Name="Help with StifleR client settings"
+                                                    AutomationProperties.AutomationId="StifleRSettingsHelp"><FontIcon Glyph="&#xE946;" /></Button>
+                                        </StackPanel>
                                         <TextBlock Text="Load an exported .2psImport / JSON file, or paste its contents below. Companion packages your settings with the client; it does not change this server's settings."
                                                    TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         <Grid ColumnSpacing="8">
@@ -483,7 +525,13 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <TextBlock x:Name="ProductAvailability" TextWrapping="Wrap" AutomationProperties.AutomationId="ProductAvailability" />
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <TextBlock x:Name="ProductAvailability" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="ProductAvailability" />
+                            <Button Grid.Column="1" Tag="product-updates" Click="ContextHelp_Click" Padding="6" MinWidth="32" MinHeight="32"
+                                    ToolTipService.ToolTip="Help with product upgrades" AutomationProperties.Name="Help with product upgrades"
+                                    AutomationProperties.AutomationId="ProductUpgradeHelp"><FontIcon Glyph="&#xE946;" /></Button>
+                        </Grid>
                         <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="12">
                             <Button x:Name="ProductRefresh" Content="Check versions" Click="ProductRefresh_Click" AutomationProperties.AutomationId="ProductRefresh" />
                             <CheckBox x:Name="ProductPreview" Content="Include preview releases" Click="ProductPreview_Click" AutomationProperties.AutomationId="ProductPreview" />
@@ -711,9 +759,14 @@
                     </UserControl>
                     <Grid x:Name="CatalogPane" RowSpacing="14">
                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
                         <HyperlinkButton Content="Source: DeployR Companion step definitions on GitHub (main)"
                                          NavigateUri="https://github.com/gwblok/DeployRCompanion/tree/main/StepDefinitions"
                                          AutomationProperties.AutomationId="CatalogSourceLink" />
+                            <Button Tag="steps" Click="ContextHelp_Click" Padding="6" MinWidth="32" MinHeight="32"
+                                    ToolTipService.ToolTip="Help with step definitions" AutomationProperties.Name="Help with step definitions"
+                                    AutomationProperties.AutomationId="StepDefinitionsHelp"><FontIcon Glyph="&#xE946;" /></Button>
+                        </StackPanel>
                         <Grid Grid.Row="1" ColumnSpacing="12">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <TextBox x:Name="SearchBox" PlaceholderText="Search steps and referenced content" TextChanged="Search_TextChanged"
@@ -911,8 +964,13 @@
                                         <Button x:Name="DeleteContentButton" Content="Delete content item..." Visibility="Collapsed"
                                                 Click="DeleteContent_Click" AutomationProperties.AutomationId="DeleteContentButton" />
                                         <StackPanel x:Name="BootRegenerateCommandPanel" Visibility="Collapsed" Spacing="8">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
                                             <Button x:Name="BootRegenerateButton" Content="Regenerate boot image..." Click="BootRegenerate_Click"
                                                     AutomationProperties.AutomationId="BootRegenerateButton" />
+                                                <Button Tag="server-boot" Click="ContextHelp_Click" Padding="6" MinWidth="32" MinHeight="32"
+                                                        ToolTipService.ToolTip="Help with boot-image regeneration" AutomationProperties.Name="Help with boot-image regeneration"
+                                                        AutomationProperties.AutomationId="BootRegenerateHelp"><FontIcon Glyph="&#xE946;" /></Button>
+                                            </StackPanel>
                                             <TextBlock Text="Manually regenerate this boot image" FontWeight="SemiBold" />
                                             <TextBlock Text="Run in PowerShell 7 after reviewing the assigned content. This queues a full regeneration on the selected server. For interactive sign-in, omit the -Passcode parameter."
                                                        TextWrapping="Wrap" />
@@ -965,8 +1023,14 @@
                             <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" />
                             <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <TextBlock Text="Select item tags separately from versions. Expand an item to choose versions, or select all its versions at once."
-                                   TextWrapping="Wrap" />
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <TextBlock Text="Select item tags separately from versions. Expand an item to choose versions, or select all its versions at once."
+                                       TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Tag="bulk-selection" Click="ContextHelp_Click" Padding="6" MinWidth="32" MinHeight="32"
+                                    ToolTipService.ToolTip="Help with selecting items and versions" AutomationProperties.Name="Help with selecting items and versions"
+                                    AutomationProperties.AutomationId="BulkSelectionHelp"><FontIcon Glyph="&#xE946;" /></Button>
+                        </Grid>
                         <Grid Grid.Row="1" ColumnSpacing="12">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <TextBox x:Name="ContentEditSearch" PlaceholderText="Search items, status, or tags (changing search clears selection)"
@@ -1126,13 +1190,23 @@
                             <TextBlock Text="Build an offline Office application" Style="{ThemeResource SubtitleTextBlockStyle}" />
                             <TextBlock Text="Configure common settings below, or import an XML exported from the Office Customization Tool. The imported XML takes precedence."
                                        TextWrapping="Wrap" />
-                            <ComboBox x:Name="OfficeProfile" Header="Office Apps" SelectedIndex="0" SelectionChanged="OfficeProfile_Changed"
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBlock Text="Office configuration" VerticalAlignment="Center" />
+                                <Button Tag="office-profiles" Click="ContextHelp_Click" Padding="6" MinWidth="32" MinHeight="32"
+                                        ToolTipService.ToolTip="Help with Office profiles and variants" AutomationProperties.Name="Help with Office profiles and variants"
+                                        AutomationProperties.AutomationId="OfficeProfileHelp"><FontIcon Glyph="&#xE946;" /></Button>
+                            </StackPanel>
+                            <ComboBox x:Name="OfficeProfile" SelectedIndex="0" SelectionChanged="OfficeProfile_Changed"
+                                      AutomationProperties.Name="Office configuration"
                                       AutomationProperties.AutomationId="OfficeProfile">
                                 <ComboBoxItem Content="Default" />
                                 <ComboBoxItem Content="Variant 1" />
                                 <ComboBoxItem Content="Variant 2" />
                                 <ComboBoxItem Content="Variant 3" />
                             </ComboBox>
+                            <TextBlock Text="Choose one of four configurations to create or update its Office content item. Each has its own settings and content item."
+                                       TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       AutomationProperties.AutomationId="OfficeProfileGuidance" />
                             <TextBox x:Name="OfficeNameSuffix" Header="Variant name suffix" Visibility="Collapsed"
                                      AutomationProperties.AutomationId="OfficeNameSuffix" />
                             <TextBox x:Name="OfficeName" Header="DeployR application name" Text="Microsoft Office 365" IsReadOnly="True" AutomationProperties.AutomationId="OfficeName" />
@@ -1415,6 +1489,9 @@
                             <StackPanel Spacing="8">
                                 <StackPanel Orientation="Horizontal" Spacing="20">
                                     <TextBlock Text="Passcode (optional)" VerticalAlignment="Center" />
+                                    <Button Tag="settings-passcode" Click="ContextHelp_Click" Padding="6" MinWidth="32" MinHeight="32"
+                                            ToolTipService.ToolTip="Help with DeployR passcodes" AutomationProperties.Name="Help with DeployR passcodes"
+                                            AutomationProperties.AutomationId="PasscodeHelp"><FontIcon Glyph="&#xE946;" /></Button>
                                     <CheckBox x:Name="SavePasscodeBox" Content="Save passcode (encrypted for this Windows user)"
                                               Checked="SavePasscode_Changed" Unchecked="SavePasscode_Changed"
                                               AutomationProperties.AutomationId="SavePasscodeBox" />
@@ -1563,6 +1640,7 @@
                                             HorizontalAlignment="Center" AutomationProperties.AutomationId="ScriptsSourceLink" />
                         </StackPanel>
                     </StackPanel>
+                </Grid>
                 </Grid>
                 <Expander x:Name="ActivityDrawer" Grid.Row="4" Header="Activity &amp; operation log" HorizontalAlignment="Stretch"
                           HorizontalContentAlignment="Stretch">

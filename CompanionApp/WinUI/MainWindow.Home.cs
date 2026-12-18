@@ -117,10 +117,10 @@ public sealed partial class MainWindow
     private void HomeNavigate_Click(object sender, RoutedEventArgs args)
     {
         var tag = (string)((Button)sender).Tag;
-        if (tag == "office")
+        if (tag is "applications" or "office")
         {
             ApplicationsNavigationItem.IsExpanded = true;
-            Navigation.SelectedItem = OfficeNavigationItem;
+            Navigation.SelectedItem = tag == "office" ? OfficeNavigationItem : CustomApplicationsNavigationItem;
             return;
         }
         Navigation.SelectedItem = tag == "settings" ? Navigation.SettingsItem :

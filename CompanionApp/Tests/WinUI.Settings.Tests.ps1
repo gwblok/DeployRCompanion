@@ -34,6 +34,8 @@
     Verify individual lookup and update errors remain on their cards with a concise warning.
 .PARAMETER OfficeStatusOnly
     Verify noticeable Office comparison banners and official release notes without publishing content.
+.PARAMETER HelpOnly
+    Verify the shared help pane, page navigation, contextual links, and responsive layout.
 .PARAMETER WinPEOnly
     Verify remote WinPE preparation controls, scratch-path guidance and the read-only server status cards without downloading drivers.
 .PARAMETER BootCommandOnly
@@ -58,6 +60,11 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-18 - Verify the Office configuration label and profile guidance.
+    2026-12-18 - Verify contextual help for passcodes, step definitions, boot regeneration, and product upgrades.
+    2026-12-18 - Verify the shared help guide, page-specific scrolling, and contextual help links.
+    2026-12-18 - Verify the Applications parent only expands or collapses, retaining the current page.
+    2026-12-18 - Verify the Office guide opens, explains variants, preserves selections, and closes.
     2026-12-18 - Verify Office navigation, the Home shortcut, and clearing application warnings on WinGet navigation.
     2026-12-18 - Verify Office review uses the connected DeployR server without a Dashboard URL or sign-in.
     2026-12-17 - Verify startup connection and independent product checks with a delayed mock worker.
@@ -149,6 +156,7 @@ param(
     [switch]$ApplicationTagsOnly,
     [switch]$ApplicationLookupOnly,
     [switch]$OfficeStatusOnly,
+    [switch]$HelpOnly,
     [switch]$WinPEOnly,
     [switch]$BootCommandOnly,
     [switch]$ContentDeleteOnly,
@@ -162,6 +170,18 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+[StructLayout(LayoutKind.Sequential)]
+public struct NavigationTestPoint { public int X, Y; }
+public static class NavigationTestMouse {
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out NavigationTestPoint point);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
+}
+'@
 if ($ScreenshotDirectory) {
     if (-not [IO.Path]::IsPathFullyQualified($ScreenshotDirectory)) { throw 'ScreenshotDirectory must be an absolute path.' }
     [void][IO.Directory]::CreateDirectory($ScreenshotDirectory)
@@ -297,6 +317,21 @@ function Wait-Text {
     throw "Control '$Id' did not match '$Pattern'. Last text: $text"
 }
 
+function Wait-HelpSection {
+    param($Window, [string]$Key)
+    for ($i = 0; $i -lt 100; $i++) {
+        $heading = Find-Control $Window 'Id' "HelpSection_$Key"
+        $scroll = Find-Control $Window 'Id' 'HelpScroll'
+        if ($null -ne $heading -and $null -ne $scroll -and -not $heading.Current.IsOffscreen) {
+            $bounds = $heading.Current.BoundingRectangle
+            $viewport = $scroll.Current.BoundingRectangle
+            if ($bounds.Top -ge ($viewport.Top - 3) -and $bounds.Top -lt $viewport.Bottom) { return }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "Help did not scroll to the '$Key' section."
+}
+
 function Assert-PowerShellGuideParses {
     param($Window)
     $control = Find-Control $Window 'Id' 'PowerShellGuideText'
@@ -407,6 +442,25 @@ function Select-Navigation {
     if ($Property -eq 'Name' -and $Value -eq 'Settings') { Wait-Text $Window 'ServerBox' '*' }
 }
 
+function Click-NavigationLabel {
+    param($Window, $Bounds)
+    if (-not [NavigationTestMouse]::SetForegroundWindow([IntPtr]$Window.Current.NativeWindowHandle)) {
+        throw 'Could not bring the test window to the foreground.'
+    }
+    $previous = [NavigationTestPoint]::new()
+    if (-not [NavigationTestMouse]::GetCursorPos([ref]$previous)) { throw 'Could not get the cursor position.' }
+    try {
+        if (-not [NavigationTestMouse]::SetCursorPos([int]($Bounds.Left + $Bounds.Width / 2), [int]($Bounds.Top + $Bounds.Height / 2))) {
+            throw 'Could not position the cursor over the navigation label.'
+        }
+        [NavigationTestMouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+        [NavigationTestMouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    }
+    finally {
+        [void][NavigationTestMouse]::SetCursorPos($previous.X, $previous.Y)
+    }
+}
+
 function Assert-NavigationOrder {
     param($Window, [string[]]$Names)
     $conditions = [Windows.Automation.Condition[]]@($Names | ForEach-Object {
@@ -451,7 +505,7 @@ function Toggle-Checkbox {
 
 function Open-Applications {
     param($Window)
-    Select-Navigation $Window 'Id' 'ApplicationsNav'
+    Select-Navigation $Window 'Id' 'CustomApplicationsNav'
     Wait-Text $Window 'ApplicationSelect_firefox' '*'
     $refresh = Find-Control $Window 'Id' 'ApplicationsRefresh'
     for ($i = 0; $i -lt 300 -and -not $refresh.Current.IsEnabled; $i++) {
@@ -544,6 +598,37 @@ function Test-OfficeStatus {
     param($Window, [string]$Root)
     Select-Navigation $Window 'Id' 'OfficeNav'
     Wait-Text $Window 'OfficeUpdateBanner' 'Connect to compare Office builds'
+    Invoke-Control $Window 'Id' 'HelpToggle'
+    Wait-HelpSection $Window 'office'
+    Wait-Text $Window 'HelpText_office-profiles' '*separate*not versions of the same item*'
+    Select-ComboValue $Window 'OfficeProfile' 'Variant 1'
+    Wait-Text $Window 'OfficeName' 'Microsoft Office 365 variant 1'
+    Select-ComboValue $Window 'OfficeProfile' 'Default'
+    Wait-Text $Window 'OfficeName' 'Microsoft Office 365'
+    Invoke-Control $Window 'Id' 'HelpClose'
+    Wait-HiddenControl $Window 'HelpHeading'
+    Invoke-Control $Window 'Id' 'HelpToggle'
+    Wait-HelpSection $Window 'office'
+    Invoke-Control $Window 'Id' 'HelpToggle'
+    Wait-HiddenControl $Window 'HelpHeading'
+    $transform = $null
+    if ($Window.TryGetCurrentPattern([Windows.Automation.TransformPattern]::Pattern, [ref]$transform) -and $transform.Current.CanResize) {
+        $originalBounds = $Window.Current.BoundingRectangle
+        try {
+            $transform.Resize(1000, 800)
+            Start-Sleep -Milliseconds 500
+            Invoke-Control $Window 'Id' 'HelpToggle'
+            Wait-HelpSection $Window 'office'
+            Save-TaskScreenshot $Window 'office-help-narrow'
+            $scroll = (Wait-EnabledControl $Window 'Id' 'HelpScroll').GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
+            if (-not $scroll.Current.VerticallyScrollable) { throw 'The guide did not scroll in a narrow window.' }
+            $scroll.SetScrollPercent(-1, 100)
+            Wait-HelpSection $Window 'unavailable'
+            Invoke-Control $Window 'Id' 'HelpClose'
+            Wait-HiddenControl $Window 'HelpHeading'
+        }
+        finally { $transform.Resize($originalBounds.Width, $originalBounds.Height) }
+    }
     if ((Find-Control $Window 'Id' 'OfficeChanges').Current.IsEnabled) { throw 'Office changes were enabled without compared builds.' }
     @{
         id = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; name = 'Microsoft Office 365'
@@ -571,6 +656,11 @@ function Test-OfficeStatus {
             throw "The Office update warning was not prominent and initially visible in $theme mode."
         }
         Save-TaskScreenshot $Window "office-status-$theme"
+        Invoke-Control $Window 'Id' 'HelpToggle'
+        Wait-HelpSection $Window 'office'
+        Save-TaskScreenshot $Window "office-help-$theme"
+        Invoke-Control $Window 'Id' 'HelpClose'
+        Wait-HiddenControl $Window 'HelpHeading'
     }
     Invoke-Control $Window 'Id' 'OfficeChanges'
     Wait-Text $Window 'OfficeChangesRange' "*Uploaded: 16.0.20625.20206*Online (Current): $online*"
@@ -1916,6 +2006,123 @@ function Get-TwoPintProductStatus {
         Write-Host 'PASS: independent source/destination sessions, individual conflict review, cancellation, and confirmed mock overwrite'
         return
     }
+    if ($HelpOnly) {
+        Wait-Text $window 'PageTitle' 'Home'
+        $helpButton = Wait-EnabledControl $window 'Id' 'HelpToggle'
+        $buttonBounds = $helpButton.Current.BoundingRectangle
+        Invoke-Control $window 'Id' 'HelpToggle'
+        Wait-HelpSection $window 'home'
+        $openedBounds = $helpButton.Current.BoundingRectangle
+        if ([Math]::Abs($buttonBounds.Left - $openedBounds.Left) -gt 1 -or
+            [Math]::Abs($buttonBounds.Top - $openedBounds.Top) -gt 1) {
+            throw 'The Help button moved when the pane opened.'
+        }
+        foreach ($key in @('home', 'steps', 'applications', 'winget', 'office', 'tasks', 'driver-packs',
+                'stifler-application', 'server-steps', 'server-content', 'server-boot', 'server-edit',
+                'scheduled', 'scripts', 'database-backup', 'full-backup', 'transfer', 'troubleshooting',
+                'product-updates', 'support', 'settings')) {
+            if ($null -eq (Find-Control $window 'Id' "HelpSection_$key")) {
+                throw "The guide is missing the '$key' section."
+            }
+        }
+        Select-Navigation $window 'Id' 'OfficeNav'
+        Wait-Text $window 'PageTitle' 'Office'
+        if ((Wait-EnabledControl $window 'Id' 'OfficeProfile').Current.Name -ne 'Office configuration') {
+            throw 'The Office configuration selector is not correctly labeled for accessibility.'
+        }
+        Wait-Text $window 'OfficeProfileGuidance' 'Choose one of four configurations to create or update its Office content item. Each has its own settings and content item.'
+        Wait-HelpSection $window 'office'
+        Invoke-Control $window 'Id' 'OfficeProfileHelp'
+        Wait-Text $window 'ContextHelpDocs' 'Official guide: applications'
+        Invoke-Control $window 'Id' 'ContextHelpOpen'
+        Wait-HelpSection $window 'office-profiles'
+        $scroll = (Wait-EnabledControl $window 'Id' 'HelpScroll').GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
+        $scroll.SetScrollPercent(-1, 100)
+        Wait-HelpSection $window 'unavailable'
+        Select-Navigation $window 'Id' 'WinGetApplicationsNav'
+        Wait-Text $window 'PageTitle' 'Applications - WinGet'
+        Wait-HelpSection $window 'winget'
+        Select-Navigation $window 'Name' 'Settings'
+        Wait-HelpSection $window 'settings'
+        Invoke-Control $window 'Id' 'PasscodeHelp'
+        Wait-Text $window 'ContextHelpDocs' 'Official guide: DeployR passcode authentication'
+        Invoke-Control $window 'Id' 'ContextHelpOpen'
+        Wait-HelpSection $window 'settings-passcode'
+        Select-Navigation $window 'Id' 'StepsNav'
+        Wait-HelpSection $window 'steps'
+        Invoke-Control $window 'Id' 'StepDefinitionsHelp'
+        Wait-Text $window 'ContextHelpDocs' 'Official guide: creating a step definition'
+        Invoke-Control $window 'Id' 'ContextHelpOpen'
+        Wait-HelpSection $window 'steps'
+        Select-Navigation $window 'Id' 'ProductUpdatesNav'
+        Wait-HelpSection $window 'product-updates'
+        Invoke-Control $window 'Id' 'ProductUpgradeHelp'
+        Wait-Text $window 'ContextHelpDocs' 'Official guide: updating DeployR Community'
+        Wait-Text $window 'ContextHelpDocsAdditional' 'Official guide: updating DeployR Enterprise'
+        Invoke-Control $window 'Id' 'ContextHelpOpen'
+        Wait-HelpSection $window 'product-updates'
+        Select-Navigation $window 'Id' 'StifleRApplicationNav'
+        Wait-Text $window 'PageTitle' 'StifleR application'
+        Wait-HelpSection $window 'stifler-application'
+        Invoke-Control $window 'Id' 'StifleRSettingsHelp'
+        Wait-Text $window 'ContextHelpDocs' 'Official guide: StifleR application content'
+        Invoke-Control $window 'Id' 'ContextHelpOpen'
+        Wait-HelpSection $window 'stifler-settings'
+        Invoke-Control $window 'Id' 'HelpClose'
+        Wait-HiddenControl $window 'HelpHeading'
+        Invoke-Control $window 'Id' 'StifleRSettingsHelp'
+        Invoke-Control $window 'Id' 'ContextHelpOpen'
+        Wait-HelpSection $window 'stifler-settings'
+        Invoke-Control $window 'Id' 'HelpToggle'
+        Wait-HiddenControl $window 'HelpHeading'
+        Invoke-Control $window 'Id' 'HelpToggle'
+        Wait-HelpSection $window 'stifler-application'
+        Select-Navigation $window 'Id' 'DriverPacksNav'
+        Wait-HelpSection $window 'driver-packs'
+        Invoke-Control $window 'Id' 'WinPEPublishHelp'
+        Wait-Text $window 'ContextHelpDocs' 'Official guide: generating Windows PE boot images'
+        Invoke-Control $window 'Id' 'ContextHelpOpen'
+        Wait-HelpSection $window 'winpe-publish'
+        Invoke-Control $window 'Id' 'ConnectButton'
+        Wait-Text $window 'ConnectionText' 'Connected to*'
+        Select-Navigation $window 'Id' 'ServerBootNav'
+        Wait-Text $window 'BootRegenerateCommand' '*regenerate=true*'
+        Wait-HelpSection $window 'server-boot'
+        Invoke-Control $window 'Id' 'BootRegenerateHelp'
+        Wait-Text $window 'ContextHelpDocs' 'Official guide: generating Windows PE boot images'
+        Invoke-Control $window 'Id' 'ContextHelpOpen'
+        Wait-HelpSection $window 'server-boot'
+        Select-Navigation $window 'Id' 'ContentEditNav'
+        Wait-HelpSection $window 'server-edit'
+        Invoke-Control $window 'Id' 'BulkSelectionHelp'
+        Wait-Text $window 'ContextHelpDocs' 'Official guide: content item metadata'
+        Invoke-Control $window 'Id' 'ContextHelpOpen'
+        Wait-HelpSection $window 'bulk-selection'
+        Save-TaskScreenshot $window 'shared-help'
+        Select-Navigation $window 'Id' 'HomeNav'
+        Wait-HelpSection $window 'home'
+        $transform = $null
+        if ($window.TryGetCurrentPattern([Windows.Automation.TransformPattern]::Pattern, [ref]$transform) -and $transform.Current.CanResize) {
+            $originalBounds = $window.Current.BoundingRectangle
+            try {
+                $transform.Resize(1000, 800)
+                Start-Sleep -Milliseconds 500
+                $stepNav = Wait-EnabledControl $window 'Id' 'StepsNav'
+                $scrollItem = $null
+                if ($stepNav.Current.IsOffscreen -and
+                    $stepNav.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scrollItem)) {
+                    $scrollItem.ScrollIntoView()
+                }
+                Click-NavigationLabel $window $stepNav.Current.BoundingRectangle
+                Wait-Text $window 'PageTitle' 'Step definitions'
+                Wait-HelpSection $window 'steps'
+            }
+            finally { $transform.Resize($originalBounds.Width, $originalBounds.Height) }
+        }
+        Close-Window $window
+        Write-Host 'PASS: shared help stays in place, follows navigation, supports manual scrolling and contextual links'
+        return
+    }
     if ($OfficeStatusOnly) {
         Test-OfficeStatus $window $root
         return
@@ -2123,6 +2330,29 @@ public static class CompanionWindowIcon {
             throw 'The Home Office shortcut did not expand the Applications menu.'
         }
         if ($null -eq (Find-Control $window 'Id' 'OfficeNav')) { throw 'Office is missing from the expanded Applications menu.' }
+        Select-Navigation $window 'Id' 'HomeNav'
+        Wait-Text $window 'PageTitle' 'Home'
+        if ($applicationExpand.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Expanded) {
+            $applicationExpand.Collapse()
+        }
+        $applicationLabelBounds = $applicationMenu.Current.BoundingRectangle
+        foreach ($expected in @('Expanded', 'Collapsed')) {
+            Click-NavigationLabel $window $applicationLabelBounds
+            for ($i = 0; $i -lt 100 -and $applicationExpand.Current.ExpandCollapseState.ToString() -ne $expected; $i++) {
+                Start-Sleep -Milliseconds 100
+            }
+            if ($applicationExpand.Current.ExpandCollapseState.ToString() -ne $expected) {
+                throw "Clicking Applications did not change its menu state to $expected."
+            }
+            Wait-Text $window 'PageTitle' 'Home'
+            Start-Sleep -Milliseconds 700
+        }
+        Invoke-Control $window 'Id' 'HomeApplications'
+        Wait-Text $window 'PageTitle' 'Applications'
+        if ($applicationExpand.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) {
+            throw 'The Home Applications shortcut did not expand the Applications menu.'
+        }
+        $refresh = Wait-EnabledControl $window 'Id' 'ApplicationsRefresh'
         $applicationExpand.Collapse()
         Select-Navigation $window 'Id' 'OfficeNav'
         Wait-Text $window 'PageTitle' 'Office'
