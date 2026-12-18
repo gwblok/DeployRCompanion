@@ -2,10 +2,10 @@
 
 <#
 .SYNOPSIS
-    Tests Office and application content creation and upload.
+    Tests Office, application, and WinGet content checks and uploads.
 .DESCRIPTION
-    Exercises Office and application uploads with a mock authenticated DeployR
-    module, including stale checks and new versions.
+    Exercises Office, application, and WinGet uploads with a mock authenticated
+    DeployR module, including identity collisions, stale checks, and new versions.
     No server is contacted.
 .EXAMPLE
     pwsh -NoProfile -File .\Tests\OfficeWorker.Tests.ps1
@@ -13,6 +13,7 @@
     Author: Not specified
     Created: 2026-12-12
     Change History:
+    2026-12-18 - Verify WinGet name control-character and generated-length validation, identity collisions, stale checks, and architecture-scoped uploads.
     2026-12-18 - Verify Office publishing through DeployR without Dashboard credentials.
     2026-12-17 - Verify interactive application checks and uploads compare the selected architecture/language and still count untagged older uploads.
     2026-12-14 - Verify plain language-code uploads and backward-compatible scheduled matching of legacy tags.
@@ -52,6 +53,17 @@ function global:New-WindowsImage {
     param([string]$CapturePath, [string]$ImagePath, [string]$Name)
     if (-not (Test-Path -LiteralPath $CapturePath -PathType Container) -or $Name -ne 'Folder') {
         throw 'Invalid application image capture request.'
+    }
+    if ($global:deployRAppTest.verifyWinGetLease) {
+        $blocked = $false
+        try {
+            $write = [IO.File]::Open((Join-Path $CapturePath 'fixture.exe'), [IO.FileMode]::Open,
+                [IO.FileAccess]::Write, [IO.FileShare]::None)
+            $write.Dispose()
+        }
+        catch [IO.IOException] { $blocked = $true }
+        if (-not $blocked) { throw 'WinGet installer was not locked during WIM capture.' }
+        $global:deployRAppTest.leaseBlocked = $true
     }
     [IO.File]::WriteAllText($ImagePath, 'fixture WIM')
     if ($global:deployRAppTest.addVersionDuringCapture) {
@@ -305,7 +317,7 @@ function Invoke-DeployRRestMethod {
     [CmdletBinding()] param([string]$RelativeUri, [string]$Method, [hashtable]$Form)
     if (-not $global:deployRAppTest.authenticated -or $Method -ne 'POST' -or
         $RelativeUri -notmatch '^/v1/ContentItem/[0-9a-f-]+/Versions/(\d+)/Upload\?precompressed=true$' -or
-        @($Form.files).Count -ne 1 -or $Form.files[0].Name -ne 'application-content.wim') {
+        @($Form.files).Count -ne 1 -or $Form.files[0].Name -notin @('application-content.wim', 'winget-content.wim')) {
         throw 'Invalid authenticated precompressed upload.'
     }
     $versionNumber = [int]$Matches[1]
@@ -843,6 +855,156 @@ function Assert-TwoPintInstaller { param([string]$Path) }
     catch { $failed = $_.Exception.Message -like '*older than the uploaded client*' }
     if (-not $failed -or $global:deployRAppTest.calls.Count -ne 0) { throw 'A known newer StifleR client was downgraded.' }
     Write-Host 'PASS: StifleR creation, same-version settings updates, latest (non-v1) overwrite/append, statuses, older-version/tag preservation, and stale-content guards'
+
+    $global:deployRAppTest.item = $null
+    $global:deployRAppTest.calls.Clear()
+    $wingetFolder = Join-Path $root 'winget-content'
+    New-Item -ItemType Directory -Path $wingetFolder | Out-Null
+    'fixture installer' | Set-Content -LiteralPath (Join-Path $wingetFolder 'fixture.exe')
+    $wingetRun = Join-Path $root 'winget-run'
+    New-Item -ItemType Directory -Path $wingetRun | Out-Null
+    $wingetRequest = @{
+        server = 'https://example.test:7443'; modulePath = $module; name = 'Example WinGet App'
+        wingetPackageId = 'Contoso.FixtureApp'; applicationVersion = '4.2.0-beta.1'
+        architecture = 'arm64'; existingId = ''; expectedUploadedBuild = ''
+        contentFolder = $wingetFolder; installerFile = 'fixture.exe'
+        installationCommand = '"fixture.exe" /S'; sha256 = (Get-FileHash -LiteralPath (Join-Path $wingetFolder 'fixture.exe')).Hash
+        createNewVersion = $true; itemTags = @(); versionTags = @()
+    }
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    & $worker -Action WinGetCheck -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $wingetCheck = Get-Content -LiteralPath (Join-Path $wingetRun 'result.json') -Raw | ConvertFrom-Json
+    if ($wingetCheck.id -ne '' -or $wingetCheck.uploadedBuild -ne '' -or
+        $wingetCheck.duplicate -or $wingetCheck.identityConflict) {
+        throw 'WinGet preflight did not report a new package with no existing versions.'
+    }
+    $validWingetName = $wingetRequest.name
+    foreach ($invalidName in @("Bad`nApp [Contoso.FixtureApp]", ('N' * 257))) {
+        $wingetRequest.name = $invalidName
+        $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+        $global:deployRAppTest.calls.Clear()
+        $failed = $false
+        try { & $worker -Action WinGetCheck -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode' }
+        catch {
+            $failed = if ($invalidName -match '[\p{Cc}]') {
+                $_.Exception.Message -like '*control characters*'
+            } else {
+                $_.Exception.Message -like '*256 characters*'
+            }
+        }
+        if (-not $failed -or @($global:deployRAppTest.calls | Where-Object { $_ -ne 'connect' }).Count -gt 0) {
+            throw 'WinGet accepted an unsafe/overlong name or read metadata before rejecting it.'
+        }
+    }
+    $wingetRequest.name = $validWingetName
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    $validWingetHash = $wingetRequest.sha256
+    $wingetRequest.sha256 = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    $failed = $false
+    try { & $worker -Action WinGetUpload -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode' }
+    catch { $failed = $_.Exception.Message -like '*changed after manifest verification*' }
+    if (-not $failed -or $global:deployRAppTest.calls -contains 'create-item') {
+        throw 'WinGet upload did not reject a changed installer hash before creating server metadata.'
+    }
+    $wingetRequest.sha256 = $validWingetHash
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    $global:deployRAppTest.calls.Clear()
+    $global:deployRAppTest.verifyWinGetLease = $true
+    $global:deployRAppTest.leaseBlocked = $false
+    & $worker -Action WinGetUpload -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $wingetResult = Get-Content -LiteralPath (Join-Path $wingetRun 'result.json') -Raw | ConvertFrom-Json
+    $wingetVersion = $global:deployRAppTest.item.versions | Select-Object -First 1
+    if ($wingetResult.version -ne 1 -or $wingetResult.status -ne 'In Development' -or
+        $global:deployRAppTest.item.description -notmatch 'WinGet package ID: Contoso\.FixtureApp' -or
+        @($global:deployRAppTest.item.tags).Count -ne 0 -or
+        $wingetVersion.description -ne 'WinGet version: 4.2.0-beta.1' -or
+        $wingetVersion.status -notin @('2', 'In_Development') -or
+        @($wingetVersion.tags).Count -ne 2 -or 'Windows' -notin $wingetVersion.tags -or
+        'arm64' -notin $wingetVersion.tags -or
+        $wingetVersion.installationCommandLine -ne '"fixture.exe" /S' -or
+        -not $global:deployRAppTest.leaseBlocked -or
+        $global:deployRAppTest.calls -notcontains 'upload:1') {
+        throw 'WinGet upload did not create an In Development version with Windows/architecture tags and the opaque version text.'
+    }
+    $global:deployRAppTest.verifyWinGetLease = $false
+    Write-Host 'PASS: WinGet preflight and append-only opaque-version upload keep packages In Development'
+
+    $wingetVersion.tags = @($wingetVersion.tags) + 'CustomTag'
+    $wingetRequest.existingId = $global:deployRAppTest.item.id
+    $wingetRequest.architecture = 'x64'
+    $wingetRequest.applicationVersion = '4.2.0-beta.1'
+    $wingetRequest.expectedUploadedBuild = ''
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    & $worker -Action WinGetCheck -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $x64Check = Get-Content -LiteralPath (Join-Path $wingetRun 'result.json') -Raw | ConvertFrom-Json
+    if ($x64Check.duplicate -or $x64Check.identityConflict -or $x64Check.uploadedBuild -ne '') {
+        throw 'WinGet treated an arm64 upload as a duplicate or uploaded build for x64.'
+    }
+    & $worker -Action WinGetUpload -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $x64Version = $global:deployRAppTest.item.versions | Where-Object { [int]$_.versionNo -eq 2 }
+    if ($null -eq $x64Version -or 'Windows' -notin $x64Version.tags -or 'x64' -notin $x64Version.tags) {
+        throw 'WinGet did not append the same version for a different architecture with architecture tags.'
+    }
+    $wingetRequest.architecture = 'arm64'
+    $wingetRequest.expectedUploadedBuild = '4.2.0-beta.1'
+    $wingetRequest.applicationVersion = 'v5.0-rc'
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    & $worker -Action WinGetUpload -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $appendedWinGetVersion = $global:deployRAppTest.item.versions | Where-Object { [int]$_.versionNo -eq 3 }
+    if ($global:deployRAppTest.item.versions.Count -ne 3 -or
+        $appendedWinGetVersion.description -ne 'WinGet version: v5.0-rc') {
+        throw 'WinGet upload replaced existing content or rejected a nonnumeric package version.'
+    }
+    $global:deployRAppTest.calls.Clear()
+    $wingetRequest.applicationVersion = '6.0'
+    $wingetRequest.expectedUploadedBuild = '4.2.0-beta.1'
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    $failed = $false
+    try { & $worker -Action WinGetUpload -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode' }
+    catch { $failed = $_.Exception.Message -like '*changed after preflight*' }
+    if (-not $failed -or $global:deployRAppTest.calls -contains 'create-version:4' -or
+        $global:deployRAppTest.calls -contains 'upload:4') {
+        throw 'WinGet upload did not reject a stale uploadedBuild snapshot before writing.'
+    }
+    $wingetRequest.applicationVersion = 'v5.0-rc'
+    $wingetRequest.expectedUploadedBuild = 'v5.0-rc'
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    $global:deployRAppTest.calls.Clear()
+    & $worker -Action WinGetCheck -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $duplicateCheck = Get-Content -LiteralPath (Join-Path $wingetRun 'result.json') -Raw | ConvertFrom-Json
+    if (-not $duplicateCheck.duplicate -or $duplicateCheck.identityConflict -or
+        $duplicateCheck.uploadedBuild -ne 'v5.0-rc') {
+        throw 'WinGet preflight did not flag an already uploaded opaque version.'
+    }
+    $failed = $false
+    try { & $worker -Action WinGetUpload -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode' }
+    catch { $failed = $_.Exception.Message -like '*already uploaded*' }
+    if (-not $failed -or $global:deployRAppTest.calls -contains 'create-version:4') {
+        throw 'WinGet duplicate upload was not stopped before writes.'
+    }
+
+    $wingetRequest.applicationVersion = '6.0'
+    $wingetRequest.expectedUploadedBuild = 'v5.0-rc'
+    $wingetRequest.installationCommand = '"fixture.exe" /S & whoami'
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    $global:deployRAppTest.calls.Clear()
+    $failed = $false
+    try { & $worker -Action WinGetUpload -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode' }
+    catch { $failed = $_.Exception.Message -like '*unsafe or unsupported*' }
+    if (-not $failed -or $global:deployRAppTest.calls -contains 'create-version:4') {
+        throw 'WinGet upload accepted unsafe installer switches or wrote server metadata.'
+    }
+
+    $global:deployRAppTest.item.description = 'Generated by DeployR Companion'
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    & $worker -Action WinGetCheck -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $collision = Get-Content -LiteralPath (Join-Path $wingetRun 'result.json') -Raw | ConvertFrom-Json
+    if ($collision.duplicate -or -not $collision.identityConflict -or $collision.id -ne '' -or
+        $global:deployRAppTest.calls -contains 'create-version:4') {
+        throw 'WinGet preflight did not distinguish a name-only identity collision from an uploaded duplicate.'
+    }
+    Write-Host 'PASS: WinGet duplicate and stale checks, platform/architecture tags, safe switches, and identity-conflict reporting'
 }
 finally {
     Remove-Item Function:\global:Get-Service -ErrorAction SilentlyContinue

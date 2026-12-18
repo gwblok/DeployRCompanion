@@ -42,6 +42,7 @@ public sealed partial class MainWindow : Window
     private string? connectionDiagnostic;
     private int officeProfile;
     private readonly List<ApplicationCard> applicationCards = [];
+    private bool applicationFeedback;
 
     public MainWindow()
     {
@@ -159,6 +160,11 @@ public sealed partial class MainWindow : Window
     {
         if (loading) return;
         var tag = args.IsSettingsSelected ? "settings" : (args.SelectedItem as NavigationViewItem)?.Tag as string;
+        if (tag != "applications" && applicationFeedback)
+        {
+            Feedback.IsOpen = false;
+            applicationFeedback = false;
+        }
         if (AutomationPane.Visibility == Visibility.Visible && automationView == AutomationView.Editor && tag != "scheduled")
         {
             if (!await ConfirmDiscardAutomationAsync())
@@ -188,6 +194,7 @@ public sealed partial class MainWindow : Window
         SupportPane.Visibility = tag == "support" ? Visibility.Visible : Visibility.Collapsed;
         OfficePane.Visibility = tag == "office" ? Visibility.Visible : Visibility.Collapsed;
         ApplicationsPane.Visibility = tag == "applications" ? Visibility.Visible : Visibility.Collapsed;
+        WinGetPane.Visibility = tag == "winget" ? Visibility.Visible : Visibility.Collapsed;
         AutomationPane.Visibility = tag == "scheduled" ? Visibility.Visible : Visibility.Collapsed;
         ProductUpdatesPane.Visibility = tag == "product-updates" ? Visibility.Visible : Visibility.Collapsed;
         StifleRPane.Visibility = tag == "stifler-application" ? Visibility.Visible : Visibility.Collapsed;
@@ -202,7 +209,7 @@ public sealed partial class MainWindow : Window
         PageTitle.Text = placeholder?.Title ?? (tag switch
         {
             "home" => "Home", "steps" => "Step definitions", "settings" => "Settings", "support" => "Support", "applications" => "Applications",
-            "office" => "Office", "scheduled" => "Scheduled Tasks",
+            "office" => "Office", "winget" => "Applications - WinGet", "scheduled" => "Scheduled Tasks",
             "product-updates" => "2Pint Software updates",
             "stifler-application" => "StifleR application",
             "driver-packs" => "WinPE driver packs",
@@ -221,6 +228,7 @@ public sealed partial class MainWindow : Window
             : tag == "product-updates" ? "Compare installed and available versions, then review upgrades on this DeployR server."
             : tag == "scheduled" ? "View saved tasks, check their results, or create a new application update task."
             : tag == "office" ? "Create an offline Microsoft 365 Apps application for DeployR."
+            : tag == "winget" ? "Find WinGet applications for your DeployR server."
             : tag == "applications" ? "Compare available installers and create or update your DeployR applications."
             : serverSection == "edit" ? "Review and update only the item and version rows you select."
             : serverSection == "content" ? "Browse content, activate versions, and delete content items."
@@ -959,6 +967,7 @@ public sealed partial class MainWindow : Window
         DisconnectButton.Visibility = connected && !busy ? Visibility.Visible : Visibility.Collapsed;
         OfficeStatusRefresh.IsEnabled = connected && !busy;
         UpdateApplicationActions();
+        UpdateWinGetActions();
         foreach (var item in Navigation.MenuItems.OfType<NavigationViewItem>())
             item.IsEnabled = !busy && (item.Tag is not string tag || !tag.StartsWith("server-", StringComparison.Ordinal) || connected);
         if (!connected)
@@ -1005,7 +1014,11 @@ public sealed partial class MainWindow : Window
         RecordPowerShellAction(action, request);
         if (action is "TransferInventory" or "TransferPrepare")
             ActivityDrawer.IsExpanded = true;
-        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "OfficeCheck" or "OfficeUpload" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverStatus" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare")
+        var serverAction = action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or
+            "OfficeStatus" or "OfficeCheck" or "OfficeUpload" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or
+            "WinGetCheck" or "WinGetUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or
+            "WinPEDriverStatus" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare";
+        if (serverAction)
         {
             ConnectionDot.Fill = new SolidColorBrush(Colors.Goldenrod);
             ConnectionText.Text = action switch
@@ -1018,7 +1031,7 @@ public sealed partial class MainWindow : Window
         var outcome = await worker.RunAsync(action, request, passcode, resetConnection,
             new Progress<string>(text => ActivityBox.Text = text), token, dashboardCredentials);
         resetConnection = false;
-        if (action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "OfficeCheck" or "OfficeUpload" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverStatus" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare")
+        if (serverAction)
         {
             SetConnection(outcome.Completion.Connection);
             if (!outcome.Completion.Success && connected)
@@ -1027,7 +1040,7 @@ public sealed partial class MainWindow : Window
         if (!outcome.Completion.Success)
         {
             var message = outcome.Completion.ErrorMessage;
-            if (!connected && action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or "OfficeStatus" or "OfficeCheck" or "OfficeUpload" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or "WinPEDriverStatus" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare")
+            if (!connected && serverAction)
             {
                 connectionDiagnostic = await ReadFailedConnectionDiagnosticAsync(token);
                 message += $"{Environment.NewLine}{Environment.NewLine}{connectionDiagnostic}";
@@ -1077,6 +1090,7 @@ public sealed partial class MainWindow : Window
         AutomationPane.IsEnabled = !value;
         OfficeStatusRefresh.IsEnabled = !value && connected;
         UpdateApplicationActions();
+        UpdateWinGetActions();
         CatalogList.IsEnabled = !value;
         SearchBox.IsEnabled = !value;
         RefreshButton.IsEnabled = !value;
@@ -1106,7 +1120,7 @@ public sealed partial class MainWindow : Window
         UpdateHomeStatus();
     }
 
-    private async Task ExecuteAsync(Func<CancellationToken, Task> operation, bool clearFeedback = true)
+    private async Task ExecuteAsync(Func<CancellationToken, Task> operation, bool clearFeedback = true, bool disconnectOnCancel = true)
     {
         if (busy) return;
         using var cancellation = new CancellationTokenSource();
@@ -1116,9 +1130,9 @@ public sealed partial class MainWindow : Window
         try { await operation(cancellation.Token); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
-            SetConnection(null, "Not connected - operation cancelled");
+            if (disconnectOnCancel) SetConnection(null, "Not connected - operation cancelled");
             ActivityBox.Text += "\nOperation cancelled. Already imported items and applied metadata changes are not rolled back.";
-            Notify("Operation cancelled", "Select Connect to sign in again.", InfoBarSeverity.Warning);
+            Notify("Operation cancelled", disconnectOnCancel ? "Select Connect to sign in again." : "No server changes were made.", InfoBarSeverity.Warning);
         }
         catch (Exception exception)
         {
@@ -1129,7 +1143,8 @@ public sealed partial class MainWindow : Window
             }
             ActivityDrawer.IsExpanded = true;
             ActivityBox.Text += $"\nERROR: {exception.Message}";
-            Notify("Operation failed", exception.Message, InfoBarSeverity.Error);
+            Notify("Operation failed", exception.Message, InfoBarSeverity.Error,
+                applicationScoped: ApplicationsPane.Visibility == Visibility.Visible);
         }
         finally
         {
@@ -1138,8 +1153,9 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void Notify(string title, string message, InfoBarSeverity severity)
+    private void Notify(string title, string message, InfoBarSeverity severity, bool applicationScoped = false)
     {
+        applicationFeedback = applicationScoped;
         Feedback.Title = title;
         Feedback.Message = message;
         Feedback.Severity = severity;
@@ -1562,7 +1578,7 @@ public sealed partial class MainWindow : Window
             .Select(card => card.Definition.Name));
         if (serverError is not null)
             throw new InvalidOperationException(serverError + (summary.Length > 0 ? $"\n{summary}" : ""));
-        if (summary.Length > 0) Notify("Application lookup issues", summary, InfoBarSeverity.Warning);
+        if (summary.Length > 0) Notify("Application lookup issues", summary, InfoBarSeverity.Warning, applicationScoped: true);
     }
 
     private static string[] ReadApplicationTags(JsonNode? value, string application, string level)
@@ -1609,7 +1625,7 @@ public sealed partial class MainWindow : Window
             {
                 card.State.Text = $"Failed - {exception.Message}";
                 ActivityBox.Text += $"\nERROR: {card.Definition.Name}: {exception.Message}";
-                Notify("Application update issue", $"{ApplicationErrorSummary([card.Definition.Name])}\nReview stopped; no applications were uploaded.", InfoBarSeverity.Warning);
+                Notify("Application update issue", $"{ApplicationErrorSummary([card.Definition.Name])}\nReview stopped; no applications were uploaded.", InfoBarSeverity.Warning, applicationScoped: true);
                 return;
             }
         }
@@ -1657,7 +1673,7 @@ public sealed partial class MainWindow : Window
         }
         if (failures.Count > 0)
         {
-            Notify("Application update issues", ApplicationErrorSummary(failures), InfoBarSeverity.Warning);
+            Notify("Application update issues", ApplicationErrorSummary(failures), InfoBarSeverity.Warning, applicationScoped: true);
             return;
         }
         Notify("Applications processed", $"{plans.Count} application(s) processed. Review and activate uploaded versions in DeployR.", InfoBarSeverity.Success);

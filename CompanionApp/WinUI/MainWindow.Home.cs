@@ -117,6 +117,12 @@ public sealed partial class MainWindow
     private void HomeNavigate_Click(object sender, RoutedEventArgs args)
     {
         var tag = (string)((Button)sender).Tag;
+        if (tag == "office")
+        {
+            ApplicationsNavigationItem.IsExpanded = true;
+            Navigation.SelectedItem = OfficeNavigationItem;
+            return;
+        }
         Navigation.SelectedItem = tag == "settings" ? Navigation.SettingsItem :
             Navigation.MenuItems.OfType<NavigationViewItem>().Single(item => item.Tag is string value && value == tag);
     }

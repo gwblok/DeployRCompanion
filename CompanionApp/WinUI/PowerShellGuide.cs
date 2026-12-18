@@ -102,6 +102,9 @@ internal static class PowerShellGuideCatalog
             "applications" =>
                 "$item = Get-DeployRApplication | Where-Object name -eq 'Example application'\n" +
                 "if ($item) { $item.versions | Select-Object versionNo, status, description, tags }",
+            "winget" =>
+                "Import-Module Microsoft.WinGet.Client -ErrorAction Stop\n" +
+                "Find-WinGetPackage -Query 'example' -Source winget -Count 20",
             "office" =>
                 "$item = Get-DeployRApplication | Where-Object name -eq 'Microsoft Office 365'\n" +
                 "if ($item) { $item.versions | Select-Object versionNo, status, description }\n" +
@@ -172,6 +175,7 @@ internal static class PowerShellGuideCatalog
             "home" => "Home and server overview",
             "steps" => "Step definitions",
             "applications" => "Applications",
+            "winget" => "WinGet applications",
             "office" => "Office",
             "tasks" => "Task sequences",
             "driver-packs" => "WinPE driver packs",
@@ -191,7 +195,7 @@ internal static class PowerShellGuideCatalog
             "settings" => "Settings",
             _ => "DeployR Companion"
         };
-        var local = tag is "scheduled" or "database-backup" or "full-backup" or "product-updates" or "troubleshooting" or "settings";
+        var local = tag is "winget" or "scheduled" or "database-backup" or "full-backup" or "product-updates" or "troubleshooting" or "settings";
         var prefix = local
             ? $"# PowerShell example for {title}.\n# Review the target computer and required privileges before running.\n"
             : $"# PowerShell example for {title}.\n# This is a separate example; running it does not operate Companion.\n{connected}\n\n";
@@ -235,6 +239,12 @@ internal static class PowerShellGuideCatalog
                 $"Get-DeployRApplication | Where-Object name -eq {Quote(name)} | ForEach-Object {{ $_.versions | Select-Object versionNo, status, description, tags }}",
             "OfficeCheck" or "ApplicationCheck" or "StifleRClientCheck" =>
                 $"Get-DeployRApplication | Where-Object name -eq {Quote(name)} | Select-Object id, name, versions",
+            "WinGetCheck" =>
+                "# Companion checks the package ID, item name, existing versions, and architecture before publishing.\n" +
+                $"Get-DeployRMetadata -Type ContentItem | Where-Object name -eq {Quote(name)}",
+            "WinGetUpload" =>
+                "# Companion verifies the installer hash, captures a local WIM, rechecks the item, and appends an In Development version.\n" +
+                "# See the Live tab for the actual DeployR.Utility commands.",
             "ApplicationUpload" => UploadCommand(request, "application"),
             "DashboardApplicationUpload" =>
                 "# This operation uploads through the StifleR Dashboard API, not DeployR.Utility.\n" +

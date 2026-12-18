@@ -17,6 +17,8 @@
     WinPE driver-pack actions require an elevated worker, use official vendor
     sources, and publish to the selected DeployR server without rebuilding boot images.
     The WinPE status check is read-only and does not require administrator rights.
+    WinGet preflight is read-only; WinGet publishing uses identity and stale-state
+    checks and appends verified installer content only as an In Development version.
     Boot-image regeneration requires confirmation and queues a full rebuild on the connected server.
 .PARAMETER Action
     Operation to perform.
@@ -35,6 +37,7 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-18 - Add WinGet identity-conflict reporting, architecture-scoped duplicate checks, and append-only uploads with stale checks.
     2026-12-18 - Publish Office content through the connected DeployR API without Dashboard credentials.
     2026-12-17 - Return all selected content-item and version metadata for the details view.
     2026-12-17 - Queue confirmed boot-image regeneration after checking the selected image and its assignments.
@@ -89,7 +92,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Session')]
+    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'WinGetCheck', 'WinGetUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Session')]
     [string]$Action,
 
     [Parameter(Mandatory)]
@@ -671,6 +674,99 @@ function Get-ApplicationContentMatch {
     return $item
 }
 
+function Get-WinGetPackageState {
+    param([string]$Name, [string]$PackageId, [string]$Version, [string]$Architecture)
+
+    if ([string]::IsNullOrWhiteSpace($Name) -or $Name -match '[\p{Cc}]') {
+        throw 'The WinGet application name must not contain control characters or newlines.'
+    }
+    $name = $Name.Trim()
+    if (-not $name -or $name.Length -gt 256) { throw 'Enter a WinGet package name of 1–256 characters.' }
+    if ($PackageId -notmatch '^[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9][A-Za-z0-9_-]*)+$') {
+        throw 'The WinGet package ID is invalid.'
+    }
+    if ($Version -notmatch '^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$') {
+        throw 'The WinGet package version contains unsupported characters.'
+    }
+    if ($Architecture -notin @('x64', 'x86', 'arm64')) { throw 'WinGet architecture must be x64, x86, or arm64.' }
+    $marker = "WinGet package ID: $PackageId"
+    Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem' }) `
+        -Assign '$inventory' -Why 'Checks both the WinGet package identity and item name before any write.' -Once 'winget-identity-inventory'
+    $inventory = @(Get-DeployRMetadata -Type ContentItem -ErrorAction Stop)
+    $named = @($inventory | Where-Object { ([string]$_.name).Trim() -ieq $name })
+    $identified = @($inventory | Where-Object {
+        ([string]$_.description -split '\r?\n') -contains $marker
+    })
+    if ($named.Count -gt 1 -or $identified.Count -gt 1) {
+        return @{ item = $null; id = ''; uploadedBuild = ''; duplicate = $false; identityConflict = $true }
+    }
+    $summary = if ($identified.Count -eq 1) { $identified[0] } else { $null }
+    if (($named.Count -eq 1 -and $null -eq $summary) -or
+        ($named.Count -eq 1 -and $summary -and [string]$named[0].id -ine [string]$summary.id) -or
+        ($summary -and ([string]$summary.name).Trim() -ine $name)) {
+        return @{ item = $null; id = ''; uploadedBuild = ''; duplicate = $false; identityConflict = $true }
+    }
+    if (-not $summary) {
+        return @{ item = $null; id = ''; uploadedBuild = ''; duplicate = $false; identityConflict = $false }
+    }
+    if (-not [guid]::TryParse([string]$summary.id, [ref]([guid]::Empty))) {
+        return @{ item = $null; id = ''; uploadedBuild = ''; duplicate = $false; identityConflict = $true }
+    }
+    Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem'; Id = [string]$summary.id }) `
+        -Assign '$item' -Why "Reads the WinGet item '$name' with its complete version state." -Once "winget-item-$($summary.id)"
+    $item = Get-DeployRMetadata -Type ContentItem -Id ([string]$summary.id) -ErrorAction Stop
+    if ($null -eq $item -or [string]$item.id -ne [string]$summary.id -or
+        [string]$item.name -ine $name -or
+        ([string]$item.description -split '\r?\n') -notcontains $marker -or
+        [string]$item.contentItemType -notin @('1', 'Folder') -or
+        [string]$item.contentItemPurpose -notin @('1', 'Application')) {
+        return @{ item = $null; id = ''; uploadedBuild = ''; duplicate = $false; identityConflict = $true }
+    }
+    $versions = @($item.versions | Where-Object { $_ })
+    if (@($versions | Where-Object {
+        $tags = @($_.tags | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object { [string]$_ })
+        $architectures = @($tags | Where-Object { $_ -in @('x64', 'x86', 'arm64') })
+        $windowsTags = @($tags | Where-Object { $_ -ieq 'Windows' })
+        ([string]$_.description -notmatch '^WinGet version: .+$') -or $_.contentSize -le 0 -or
+            $architectures.Count -ne 1 -or $windowsTags.Count -ne 1
+    }).Count -gt 0) {
+        return @{ item = $null; id = ''; uploadedBuild = ''; duplicate = $false; identityConflict = $true }
+    }
+    $architectureVersions = @($versions | Where-Object { $Architecture -in @($_.tags) })
+    $completed = @($architectureVersions | Where-Object { $_.contentSize -gt 0 } |
+        Sort-Object { [int]$_.versionNo } -Descending)
+    $latest = if ($completed.Count) {
+        ([regex]::Match([string]$completed[0].description, '^WinGet version: (?<version>.+)$')).Groups['version'].Value
+    } else { '' }
+    $alreadyUploaded = @($architectureVersions | Where-Object {
+        ([regex]::Match([string]$_.description, '^WinGet version: (?<version>.+)$')).Groups['version'].Value -ieq $Version
+    }).Count -gt 0
+    return @{
+        item = $item; id = [string]$item.id; uploadedBuild = $latest
+        duplicate = $alreadyUploaded; identityConflict = $false
+    }
+}
+
+function Assert-WinGetInstallerCommand {
+    param([string]$InstallerFile, [string]$InstallationCommand)
+    $extension = [IO.Path]::GetExtension($InstallerFile)
+    if ($extension -eq '.msi') {
+        if ($InstallationCommand -cne "msiexec.exe /i `"$InstallerFile`" /qn /norestart") {
+            throw 'The WinGet MSI installation command must use the safe quiet msiexec command.'
+        }
+        return
+    }
+    if ($extension -ne '.exe' -or
+        -not $InstallationCommand.StartsWith("`"$InstallerFile`" ", [StringComparison]::Ordinal)) {
+        throw 'The WinGet EXE installation command must refer to the selected installer file.'
+    }
+    $switches = $InstallationCommand.Substring($InstallerFile.Length + 3)
+    if ($switches.Length -gt 512 -or $switches -match '[;&|<>`$%(){}\[\]\r\n]' -or
+        $switches -notmatch '^(?:--?[A-Za-z0-9][A-Za-z0-9_.:+/=-]*|/[A-Za-z0-9][A-Za-z0-9_.:+/=-]*)(?:\s+(?:--?[A-Za-z0-9][A-Za-z0-9_.:+/=-]*|/[A-Za-z0-9][A-Za-z0-9_.:+/=-]*))*$') {
+        throw 'The WinGet silent-install switches contain unsafe or unsupported values.'
+    }
+}
+
 function Test-ApplicationLanguageTag {
     param([string[]]$Tags, [string]$Language)
     return (-not $Language -or $Language -in $Tags -or "Language:$Language" -in $Tags)
@@ -806,7 +902,7 @@ if ($Action -eq 'Session') {
         $errorMessage = $null
         $errorKind = $null
         try {
-            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate')) { throw 'Invalid session operation.' }
+            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'WinGetCheck', 'WinGetUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate')) { throw 'Invalid session operation.' }
             if ($command.resetConnection) { $connection.Clear() }
             $dashboardCredential = $null
             if ($command.dashboardCredentials) {
@@ -1230,6 +1326,200 @@ try {
                 Invoke-ContentMetadataEdit -Request $request
             }
             $result | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $resultPath -Encoding utf8
+        }
+        { $_ -in @('WinGetCheck', 'WinGetUpload') } {
+            $server = Get-ServerUrl ([string]$request.server)
+            $clientInfo = Get-CompanionClientInfo -ModulePath ([string]$request.modulePath)
+            if (-not $PSBoundParameters.ContainsKey('ConnectionPasscode')) { $passcode = [Console]::In.ReadLine() }
+            Connect-CompanionServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
+            $passcode = $null
+
+            $name = ([string]$request.name).Trim()
+            $packageId = [string]$request.wingetPackageId
+            $applicationVersion = [string]$request.applicationVersion
+            $architecture = [string]$request.architecture
+            if ($architecture -notin @('x64', 'x86', 'arm64')) { throw 'WinGet architecture must be x64, x86, or arm64.' }
+            $state = Get-WinGetPackageState -Name $name -PackageId $packageId -Version $applicationVersion `
+                -Architecture $architecture
+
+            if ($Action -eq 'WinGetCheck') {
+                @{
+                    id = $state.id
+                    uploadedBuild = $state.uploadedBuild
+                    duplicate = [bool]$state.duplicate
+                    identityConflict = [bool]$state.identityConflict
+                } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $resultPath -Encoding utf8
+                Write-Activity "Checked WinGet package $packageId $applicationVersion on $server. No server changes made."
+                break
+            }
+
+            if ($request.createNewVersion -isnot [bool] -or $request.createNewVersion -ne $true) {
+                throw 'WinGet uploads always append a new In Development version; createNewVersion must be true.'
+            }
+            foreach ($field in @('itemTags', 'versionTags')) {
+                if (-not $request.PSObject.Properties[$field] -or $null -eq $request.$field -or
+                    @($request.$field).Count -ne 0) {
+                    throw 'WinGet uploads do not accept item or version tags; both arrays must be empty.'
+                }
+            }
+            if (-not $request.PSObject.Properties['existingId']) {
+                throw 'The WinGet upload is missing existingId from the latest WinGetCheck result.'
+            }
+            if (-not $request.PSObject.Properties['expectedUploadedBuild']) {
+                throw 'The WinGet upload is missing expectedUploadedBuild from the latest WinGetCheck result. Recheck the server before uploading.'
+            }
+            $expectedId = [string]$request.existingId
+            if ([string]$state.id -cne $expectedId -or [string]$state.uploadedBuild -cne [string]$request.expectedUploadedBuild) {
+                throw 'The WinGet item or uploaded version changed after preflight. Refresh and review the package again; no server changes were made.'
+            }
+            if ($state.identityConflict) {
+                throw 'A content item name or WinGet package identity collision was found. Resolve the duplicate before uploading.'
+            }
+            if ($state.duplicate) {
+                throw "WinGet package $packageId version $applicationVersion is already uploaded. No server changes were made."
+            }
+
+            $folder = [string]$request.contentFolder
+            $installer = [string]$request.installerFile
+            $installCommand = [string]$request.installationCommand
+            if (-not [IO.Path]::IsPathFullyQualified($folder) -or
+                [string]::IsNullOrWhiteSpace($installer) -or $installer -ne [IO.Path]::GetFileName($installer) -or
+                $installer.EndsWith('.') -or $installer.EndsWith(' ') -or
+                $installer.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0 -or
+                $installer -match '^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)' -or
+                [IO.Path]::GetExtension($installer) -notin @('.exe', '.msi')) {
+                throw 'The prepared WinGet installer folder or filename is invalid.'
+            }
+            $folder = [IO.Path]::GetFullPath($folder)
+            $installerPath = [IO.Path]::GetFullPath((Join-Path $folder $installer))
+            $folderRoot = $folder.TrimEnd('\') + '\'
+            if (-not $installerPath.StartsWith($folderRoot, [StringComparison]::OrdinalIgnoreCase) -or
+                -not (Test-Path -LiteralPath $installerPath -PathType Leaf)) {
+                throw 'The prepared WinGet installer is missing or outside its folder.'
+            }
+            $entries = @(Get-Item -LiteralPath $folder -ErrorAction Stop) +
+                @(Get-ChildItem -LiteralPath $folder -Recurse -Force -ErrorAction Stop)
+            if (@($entries | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }).Count -gt 0) {
+                throw 'WinGet content cannot include a symbolic link or junction.'
+            }
+            $installers = @($entries | Where-Object {
+                -not $_.PSIsContainer -and [IO.Path]::GetExtension($_.Name) -in @('.exe', '.msi')
+            })
+            if ($installers.Count -ne 1 -or
+                [IO.Path]::GetFullPath($installers[0].FullName) -cne $installerPath) {
+                throw 'The WinGet folder must contain exactly the selected installer and no additional installers.'
+            }
+            Assert-WinGetInstallerCommand -InstallerFile $installer -InstallationCommand $installCommand
+            $expectedHash = [string]$request.sha256
+            if ($expectedHash -notmatch '^[A-Fa-f0-9]{64}$') {
+                throw 'The WinGet upload requires the verified prepared installer SHA-256 value.'
+            }
+            Get-Command New-WindowsImage -ErrorAction Stop | Out-Null
+            Get-Command Invoke-DeployRRestMethod -ErrorAction Stop | Out-Null
+            $imagePath = Join-Path $WorkDirectory 'winget-content.wim'
+            try {
+                $installerLease = [IO.File]::Open($installerPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+                try {
+                    $actualHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($installerLease))
+                    if ($actualHash -ine $expectedHash) {
+                        throw 'The prepared WinGet installer changed after manifest verification. Prepare it again.'
+                    }
+                    $installerLease.Position = 0
+                    Write-Activity "Creating a local WinGet application WIM for $name before any server changes."
+                    New-ApplicationContentImage -Folder $folder -Installer $installer -ImagePath $imagePath
+                    $installerLease.Position = 0
+                    $capturedHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($installerLease))
+                    if ($capturedHash -ine $expectedHash) {
+                        throw 'The WinGet installer changed during WIM capture. Prepare it again; no server changes were made.'
+                    }
+                }
+                finally { $installerLease.Dispose() }
+
+                $current = Get-WinGetPackageState -Name $name -PackageId $packageId -Version $applicationVersion `
+                    -Architecture $architecture
+                if ($current.identityConflict -or $current.duplicate -or
+                    [string]$current.id -cne $expectedId -or
+                    [string]$current.uploadedBuild -cne [string]$request.expectedUploadedBuild) {
+                    throw 'The WinGet item, identity, or uploaded version changed while preparing the content. Refresh and review again; no content was uploaded.'
+                }
+
+                $itemDescription = "Generated by DeployR Companion`nWinGet package ID: $packageId"
+                if ($current.item) {
+                    $item = $current.item
+                    $id = [string]$item.id
+                }
+                else {
+                    Write-Activity "Creating folder-type WinGet application '$name' through DeployR."
+                    Write-CommandTrace -Command 'New-DeployRContentItem' -Parameters ([ordered]@{
+                        Name = $name; Description = $itemDescription; Type = 'Folder'; Purpose = 'Application'; Tags = @()
+                    }) -Assign '$item' -Why 'Creates an identity-bound content item for this WinGet package.'
+                    $item = New-DeployRContentItem -Name $name -Description $itemDescription -Type Folder `
+                        -Purpose Application -Tags @() -ErrorAction Stop
+                    $id = [string]$item.id
+                    if (-not [guid]::TryParse($id, [ref]([guid]::Empty))) {
+                        throw 'DeployR did not return a valid ID for the new WinGet content item.'
+                    }
+                }
+
+                $expectedVersion = 1
+                if ($current.item) {
+                    $highest = @($current.item.versions | ForEach-Object { [int]$_.versionNo } | Measure-Object -Maximum).Maximum
+                    if ($highest) { $expectedVersion = [int]$highest + 1 }
+                }
+                $versionDescription = "WinGet version: $applicationVersion"
+                $versionTags = @('Windows', $architecture)
+                Write-CommandTrace -Command 'New-DeployRContentItemVersion' -Parameters ([ordered]@{
+                    ContentItemId = $id; Description = $versionDescription
+                    InstallationCommandLine = $installCommand; Tags = $versionTags
+                }) -Assign '$version' -Why 'Appends a new version tagged Windows and its architecture, kept In Development.'
+                $version = New-DeployRContentItemVersion -ContentItemId $id -Description $versionDescription `
+                    -InstallationCommandLine $installCommand -Tags $versionTags -ErrorAction Stop
+                $versionNumber = [int]$version.versionNo
+                if ($versionNumber -ne $expectedVersion) {
+                    throw "DeployR returned version $versionNumber instead of expected version $expectedVersion. No content was uploaded."
+                }
+                $version.status = 2
+                $version.tags = @($versionTags)
+                Write-CommandTrace -Command 'Set-DeployRMetadata' -Parameters ([ordered]@{
+                    Type = 'ContentItemVersion'; Object = (New-CommandTraceRaw '$version')
+                }) -Why 'Sets the new WinGet version to In Development and verifies its platform tags before uploading content.'
+                Set-DeployRMetadata -Type ContentItemVersion -Object $version -ErrorAction Stop | Out-Null
+                $pendingVersion = Get-DeployRMetadata -Type ContentItemVersion -Id $id -Version $versionNumber -ErrorAction Stop
+                if ($null -eq $pendingVersion -or [string]$pendingVersion.status -notin @('2', 'In_Development') -or
+                    @(Compare-Object -ReferenceObject $versionTags -DifferenceObject @($pendingVersion.tags) -CaseSensitive:$false).Count -gt 0) {
+                    throw 'The new WinGet version could not be verified as In Development with its Windows and architecture tags. No content was uploaded.'
+                }
+                $upload = @{ files = Get-Item -LiteralPath $imagePath -ErrorAction Stop }
+                Write-CommandTrace -Command 'Invoke-DeployRRestMethod' -Parameters ([ordered]@{
+                    RelativeUri = "/v1/ContentItem/$id/Versions/$versionNumber/Upload?precompressed=true"
+                    Method = 'POST'; Form = (New-CommandTraceRaw "@{ files = Get-Item -LiteralPath $(ConvertTo-CommandTraceValue $imagePath) }")
+                }) -Why 'Uploads the WIM as the content of the new WinGet version.'
+                Invoke-DeployRRestMethod -RelativeUri "/v1/ContentItem/$id/Versions/$versionNumber/Upload?precompressed=true" `
+                    -Method POST -Form $upload -ErrorAction Stop | Out-Null
+                $savedVersion = Get-DeployRMetadata -Type ContentItemVersion -Id $id -Version $versionNumber -ErrorAction Stop
+                if ($null -eq $savedVersion -or [int]$savedVersion.versionNo -ne $versionNumber -or
+                    $savedVersion.contentSize -le 0 -or
+                    [string]$savedVersion.description -cne $versionDescription -or
+                    [string]$savedVersion.installationCommandLine -cne $installCommand) {
+                    throw "WinGet version $versionNumber was uploaded but could not be verified. Check the server before retrying."
+                }
+                $verified = $savedVersion
+                if ($null -eq $verified -or $verified.contentSize -le 0 -or
+                    [string]$verified.status -notin @('2', 'In_Development') -or
+                    [string]$verified.description -cne $versionDescription -or
+                    @(Compare-Object -ReferenceObject $versionTags -DifferenceObject @($verified.tags) -CaseSensitive:$false).Count -gt 0) {
+                    throw 'WinGet content uploaded, but the In Development status or Windows/architecture version tags could not be verified.'
+                }
+                @{ id = $id; version = $versionNumber; uploadedBuild = $applicationVersion; status = 'In Development' } |
+                    ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $resultPath -Encoding utf8
+                Write-Activity "WinGet content uploaded and verified: $id version $versionNumber (In Development)."
+            }
+            finally {
+                if (Test-Path -LiteralPath $imagePath) {
+                    try { Remove-Item -LiteralPath $imagePath -Force -ErrorAction Stop }
+                    catch { Write-Activity "Could not remove temporary WinGet image $imagePath." }
+                }
+            }
         }
         { $_ -in @('OfficeCheck', 'OfficeUpload', 'ApplicationCheck', 'ApplicationUpload', 'StifleRClientCheck', 'StifleRClientUpload') } {
             $isOffice = $Action -in @('OfficeCheck', 'OfficeUpload')

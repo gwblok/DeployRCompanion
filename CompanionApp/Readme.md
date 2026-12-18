@@ -743,7 +743,7 @@ For official guidance, see the
 
 ### Create or update applications
 
-The **Applications** page provides expandable cards for Firefox, Thunderbird,
+The **Applications > Custom** page provides expandable cards for Firefox, Thunderbird,
 Notepad++, VLC Media Player, 7-Zip, Jiffshot, Paint.NET, OBS Studio, and VS Code.
 The initial catalog follows the applications in the
 [application-generation script](https://github.com/2pintsoftware/2Pint-DeployR/blob/main/Automation/Generate-AppContentItems.ps1)
@@ -752,7 +752,7 @@ in the separate 2Pint-DeployR repository; that script is not executed by the app
 1. Configure the DeployR API URL in **Settings** and select **Connect**. Application
    checks and uploads use this authenticated DeployR connection, including when
    running remotely. Dashboard credentials are not required for applications.
-2. Open **Applications** or select **Refresh versions**. Each card shows the
+2. Open **Applications > Custom** or select **Refresh versions**. Each card shows the
    successfully uploaded version and last update from DeployR, the latest online
    version, and whether it is missing, current, or needs an update. Online checks
    query vendor metadata without downloading installers; they also work while
@@ -827,6 +827,31 @@ changes are not rolled back. Build comparisons are version-only, so changing tag
 language, or architecture at the same version does not force re-upload. Use the
 existing bulk content editor for tag-only changes to already-current content.
 
+### Create a WinGet application
+
+The **Applications > WinGet** page is inspired by
+[AppFetchR by d11n](https://github.com/d11n/DeployR/blob/main/AppFetchR/DeployR-AppFetchR.ps1).
+It searches the WinGet community source and publishes through the connected
+DeployR API, including remote servers. It does not install applications on the
+computer running Companion.
+
+1. Search for an application or package ID and choose a result and architecture.
+2. Select **Download and review**. Review the installer type, SHA-256, command,
+   version and locally retained files. The manifest hash verifies the downloaded
+   file matches the manifest; it does not establish that the publisher is trusted.
+3. Connect to the intended DeployR server, select **Review and publish**, and
+   confirm only after checking the target and installer. New content versions
+   remain in development until activated in DeployR.
+
+WinGet and the PowerShell modules `Microsoft.WinGet.Client` and `powershell-yaml`
+must already be available; Companion does not install or update them or accept
+WinGet agreements. Search uses the WinGet community source, and installer metadata
+is read from Microsoft's `winget-pkgs` repository via `api.github.com` and
+`raw.githubusercontent.com`. Installer downloads contact their publishers.
+Unsupported or
+ambiguous installers, packages with dependencies, and failed hash checks are
+reported instead of published.
+
 ### Build an offline Office application
 
 The **Office** page downloads the current Microsoft Office Deployment Tool (ODT),
@@ -840,7 +865,7 @@ gigabytes.
    configure that server's **SourceRepo**. Otherwise the working folder is
    `%ProgramData%\DeployRCompanion\Office`. Files are retained
    in a unique subfolder for each attempt, including failed or cancelled attempts.
-2. Open **Office**. Choose **Default**, **Variant 1**, **Variant 2**, or
+2. Open **Applications > Office**. Choose **Default**, **Variant 1**, **Variant 2**, or
    **Variant 3** from **Office Apps**, then choose
    a Microsoft 365 suite, optional Visio, Project, and Access Runtime products,
    architecture, update channel, primary language, and any additional language

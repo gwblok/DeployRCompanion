@@ -58,6 +58,7 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-18 - Verify Office navigation, the Home shortcut, and clearing application warnings on WinGet navigation.
     2026-12-18 - Verify Office review uses the connected DeployR server without a Dashboard URL or sign-in.
     2026-12-17 - Verify startup connection and independent product checks with a delayed mock worker.
     2026-12-17 - Verify grouped bulk-edit selection, review, filtering, and all-version updates.
@@ -391,6 +392,11 @@ function Set-Field {
 
 function Select-Navigation {
     param($Window, [string]$Property, [string]$Value)
+    if ($Property -eq 'Id' -and $Value -in @('OfficeNav', 'CustomApplicationsNav', 'WinGetApplicationsNav')) {
+        $parent = Wait-EnabledControl $Window 'Id' 'ApplicationsNav'
+        $expand = $parent.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if ($expand.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Collapsed) { $expand.Expand() }
+    }
     $control = Wait-EnabledControl $Window $Property $Value
     $scrollItem = $null
     if ($control.Current.IsOffscreen -and
@@ -2111,6 +2117,15 @@ public static class CompanionWindowIcon {
         }
         Invoke-Control $window 'Id' 'HomeOffice'
         Wait-Text $window 'PageTitle' 'Office'
+        $applicationMenu = Wait-EnabledControl $window 'Id' 'ApplicationsNav'
+        $applicationExpand = $applicationMenu.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if ($applicationExpand.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) {
+            throw 'The Home Office shortcut did not expand the Applications menu.'
+        }
+        if ($null -eq (Find-Control $window 'Id' 'OfficeNav')) { throw 'Office is missing from the expanded Applications menu.' }
+        $applicationExpand.Collapse()
+        Select-Navigation $window 'Id' 'OfficeNav'
+        Wait-Text $window 'PageTitle' 'Office'
         Select-Navigation $window 'Id' 'HomeNav'
         Invoke-Control $window 'Id' 'HomeSteps'
         Wait-Text $window 'PageTitle' 'Step definitions'
@@ -2426,6 +2441,20 @@ public static class CompanionWindowIcon {
         Wait-Text $window 'Message' '*App (Firefox) has an error; details are on its card.*App (Thunderbird) has an error; details are on its card.*' 90
         if ($null -eq (Find-Control $window 'Name' 'Application update issues')) {
             throw 'The app-specific update error did not show an update warning.'
+        }
+        Select-Navigation $window 'Id' 'WinGetApplicationsNav'
+        Wait-Text $window 'PageTitle' 'Applications - WinGet'
+        $customWarning = Find-Control $window 'Name' 'Application update issues'
+        if ($null -ne $customWarning -and -not $customWarning.Current.IsOffscreen) {
+            throw 'The Custom application warning remained visible on the WinGet page.'
+        }
+        Invoke-Control $window 'Id' 'WinGetSearch'
+        Wait-Text $window 'Message' 'Enter a WinGet search term*'
+        Wait-Text $window 'WinGetDetails' 'Search did not complete.*'
+        if (-not (Get-Module -ListAvailable -Name Microsoft.WinGet.Client)) {
+            Set-Field $window 'WinGetQuery' '7zip'
+            Invoke-Control $window 'Id' 'WinGetSearch'
+            Wait-Text $window 'Message' '*Microsoft.WinGet.Client PowerShell module is required*'
         }
         foreach ($blockedFolder in $blockedFolders) { Remove-Item -LiteralPath $blockedFolder -Force }
         if (Test-Path (Join-Path $root 'writes.log')) { throw 'Application lookup made a server write.' }

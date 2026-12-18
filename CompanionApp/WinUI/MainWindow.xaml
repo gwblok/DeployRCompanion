@@ -46,11 +46,13 @@
                 <NavigationViewItem Content="Step definitions" Tag="steps" AutomationProperties.AutomationId="StepsNav">
                     <NavigationViewItem.Icon><SymbolIcon Symbol="Library" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="Applications" Tag="applications" AutomationProperties.AutomationId="ApplicationsNav">
+                <NavigationViewItem x:Name="ApplicationsNavigationItem" Content="Applications" Tag="applications" AutomationProperties.AutomationId="ApplicationsNav">
                     <NavigationViewItem.Icon><SymbolIcon Symbol="AllApps" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="Office" Tag="office" AutomationProperties.AutomationId="OfficeNav">
-                    <NavigationViewItem.Icon><SymbolIcon Symbol="Document" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.MenuItems>
+                        <NavigationViewItem Content="Custom" Tag="applications" AutomationProperties.AutomationId="CustomApplicationsNav" />
+                        <NavigationViewItem Content="WinGet" Tag="winget" AutomationProperties.AutomationId="WinGetApplicationsNav" />
+                        <NavigationViewItem x:Name="OfficeNavigationItem" Content="Office" Tag="office" AutomationProperties.AutomationId="OfficeNav" />
+                    </NavigationViewItem.MenuItems>
                 </NavigationViewItem>
                 <NavigationViewItem Content="Task sequences" Tag="tasks" AutomationProperties.AutomationId="TaskSequencesNav"
                                     ToolTipService.ToolTip="Coming soon">
@@ -1047,6 +1049,69 @@
                         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                             <StackPanel x:Name="ApplicationCards" Spacing="12" />
                         </ScrollViewer>
+                    </Grid>
+                    <Grid x:Name="WinGetPane" Visibility="Collapsed" RowSpacing="12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="AppFetchR" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                            <TextBlock Text="Inspired by AppFetchR by d11n" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                        <Grid Grid.Row="1" RowSpacing="10">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBox x:Name="WinGetQuery" Header="Search WinGet" PlaceholderText="Application name or package ID"
+                                         MinWidth="280" TextChanged="WinGetQuery_Changed" AutomationProperties.AutomationId="WinGetQuery" />
+                                <Button x:Name="WinGetSearch" Content="Search" VerticalAlignment="Bottom"
+                                        Click="WinGetSearch_Click" AutomationProperties.AutomationId="WinGetSearch" />
+                                <ComboBox x:Name="WinGetArchitecture" Header="Architecture" SelectedIndex="0"
+                                          SelectionChanged="WinGetOptions_Changed" AutomationProperties.AutomationId="WinGetArchitecture">
+                                    <ComboBoxItem Content="x64" />
+                                    <ComboBoxItem Content="x86" />
+                                    <ComboBoxItem Content="arm64" />
+                                </ComboBox>
+                                <Button x:Name="WinGetPrepare" Content="Download and review" VerticalAlignment="Bottom"
+                                        Click="WinGetPrepare_Click" IsEnabled="False" AutomationProperties.AutomationId="WinGetPrepare" />
+                            </StackPanel>
+                            <Grid Grid.Row="1" ColumnSpacing="12">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                <ListView x:Name="WinGetResults" SelectionMode="Single" SelectionChanged="WinGetOptions_Changed"
+                                          AutomationProperties.AutomationId="WinGetResults">
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                                                <TextBlock Text="{Binding Id}" />
+                                                <TextBlock Text="{Binding Version}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                                <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+                                    <StackPanel Spacing="8">
+                                        <TextBlock Text="Installer review" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="WinGetDetails" Text="Search, select a package, and download it to review its installer."
+                                                   TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="WinGetDetails" />
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </Grid>
+                            <StackPanel Grid.Row="2" Spacing="8">
+                                <TextBlock Text="WinGet manifests and hashes do not establish that a publisher is trustworthy. Review the installer before publishing."
+                                           TextWrapping="Wrap" />
+                                <Button x:Name="WinGetPublish" Content="Review and publish" Click="WinGetPublish_Click"
+                                        IsEnabled="False" AutomationProperties.AutomationId="WinGetPublish" />
+                            </StackPanel>
+                        </Grid>
+                        <HyperlinkButton Grid.Row="2" Content="AppFetchR by d11n on GitHub"
+                                         NavigateUri="https://github.com/d11n/DeployR/blob/main/AppFetchR/DeployR-AppFetchR.ps1"
+                                         AutomationProperties.AutomationId="AppFetchRSourceLink" />
                     </Grid>
                     <ScrollViewer x:Name="OfficePane" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                         <StackPanel Spacing="16" MaxWidth="760" HorizontalAlignment="Stretch">
