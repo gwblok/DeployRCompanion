@@ -39,6 +39,8 @@
     Verify the selected boot image's regeneration command, confirmation, and mock request.
 .PARAMETER ContentDeleteOnly
     Verify content deletion confirmation and cancellation against a mock server.
+.PARAMETER ContentDetailsOnly
+    Verify content metadata, version expansion, and activation against a mock server.
 .PARAMETER PowerShellGuideOnly
     Check the Examples and Live tabs, mock imports, script copy, and credential redaction.
     The copy checks replace the clipboard with fixture text.
@@ -48,6 +50,7 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-17 - Verify complete content details and version expansion and activation.
     2026-12-17 - Verify application-specific lookup and update details and concise warning summaries.
     2026-12-17 - Verify enrollment-token omission is visible and does not fail transfers.
     2026-12-17 - Verify boot-image regeneration confirmation, cancellation and selected-image request.
@@ -135,6 +138,7 @@ param(
     [switch]$WinPEOnly,
     [switch]$BootCommandOnly,
     [switch]$ContentDeleteOnly,
+    [switch]$ContentDetailsOnly,
     [switch]$PowerShellGuideOnly,
     [string]$ScreenshotDirectory
 )
@@ -1079,6 +1083,63 @@ function Invoke-DeployRRestMethod {
     }
     if (-not $dataSecurity.AreAccessRulesProtected -or $usersCanWrite) { throw 'The app did not lock its data folder against writes by Users.' }
     if (-not $BackupOnly) { Write-Host "MOCK: $($fixtureSettings.server) | DeployR.Utility 9.8.7 | isolated settings and data" }
+    if ($ContentDetailsOnly) {
+        @{
+            id = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; name = 'WinPE Driver Pack'
+            contentItemType = 'Folder'; contentItemPurpose = 'Drivers'; tags = @('WinPE', 'Drivers')
+            createdDate = 1720555744; futureField = @{ nested = 'item-extra' }
+        } | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $root 'server-content-item.json')
+        $versions = @(
+            @{ id = [guid]::NewGuid().ToString(); contentItemId = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; versionNo = 1
+                status = 'Active'; tags = @('production'); contentSize = 23639665; description = 'Active description' }
+            @{ id = [guid]::NewGuid().ToString(); contentItemId = 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'; versionNo = 2
+                status = 'In_Development'; tags = @(); installationCommandLine = 'install /quiet'; futureField = @{ nested = 'version-extra' } }
+        )
+        ConvertTo-Json -InputObject $versions -Depth 10 | Set-Content (Join-Path $root 'server-content-versions.json')
+        Invoke-Control $window 'Id' 'ConnectButton'
+        Wait-Text $window 'ConnectionText' 'Connected to https://example.test:7281*'
+        Select-Navigation $window 'Id' 'ServerContentNav'
+        Wait-Text $window 'ServerCount' '1 of 1 server item(s)'
+        $serverList = Find-Control $window 'Id' 'ServerList'
+        $itemCondition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)
+        $serverList.FindFirst([Windows.Automation.TreeScope]::Descendants, $itemCondition).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Wait-Text $window 'ServerDetailText' '*item-extra*'
+        Wait-Text $window 'ContentVersion_1' 'Active | Tags: production'
+        Wait-Text $window 'ContentVersion_2' 'In_Development | Tags: None'
+        $active = (Find-Control $window 'Id' 'ContentVersionExpander_1').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+        $inactive = (Find-Control $window 'Id' 'ContentVersionExpander_2').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if ($active.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded -or
+            $inactive.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) {
+            throw 'The active version should open and the inactive version should remain collapsed.'
+        }
+        Wait-Text $window 'ContentVersionDetails_1' '*23639665 B*'
+        $inactive.Expand()
+        Wait-Text $window 'ContentVersionDetails_2' '*install /quiet*'
+        Wait-Text $window 'ContentVersionDetails_2' '*version-extra*'
+        $inactiveSection = Find-Control $window 'Id' 'ContentVersionExpander_2'
+        Invoke-Control $inactiveSection 'Id' 'ActivateVersionButton'
+        Invoke-DialogAction $window 'Apply content metadata changes?' 'Cancel'
+        if (Test-Path (Join-Path $root 'metadata-writes.log')) { throw 'Cancelling activation wrote metadata.' }
+        Invoke-Control $inactiveSection 'Id' 'ActivateVersionButton'
+        Invoke-DialogAction $window 'Apply content metadata changes?' 'Apply changes'
+        Wait-Text $window 'ContentVersion_2' 'Active | Tags: None'
+        if ((Get-Content (Join-Path $root 'metadata-writes.log')) -ne 'version:2') { throw 'Activation did not update only version 2.' }
+        $versions[1].status = 'In_Development'
+        ConvertTo-Json -InputObject @($versions[1]) -Depth 10 | Set-Content (Join-Path $root 'server-content-versions.json')
+        Invoke-Control $window 'Id' 'ServerRefreshButton'
+        Wait-Text $window 'ServerDetailText' 'Read-only information from your connected DeployR server.'
+        Wait-Text $window 'ServerCount' '1 of 1 server item(s)'
+        $serverList = Find-Control $window 'Id' 'ServerList'
+        $serverList.FindFirst([Windows.Automation.TreeScope]::Descendants, $itemCondition).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Wait-Text $window 'ContentVersion_2' 'In_Development | Tags: None'
+        $single = (Find-Control $window 'Id' 'ContentVersionExpander_2').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if ($single.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) {
+            throw 'A single inactive version should open automatically.'
+        }
+        Wait-Text $window 'ContentVersionDetails_2' '*install /quiet*'
+        Write-Host 'PASS: full content details, version expansion, and activation'
+        return
+    }
     if ($ContentDeleteOnly) {
         Invoke-Control $window 'Id' 'ConnectButton'
         Wait-Text $window 'ConnectionText' 'Connected to https://example.test:7281*'
@@ -2252,10 +2313,12 @@ public static class CompanionWindowIcon {
     if (-not $contentNav.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected) {
         throw 'Clicking a boot reference did not navigate to content items.'
     }
-    Invoke-Control $window 'Id' 'ActivateVersionButton'
+    (Find-Control $window 'Id' 'ContentVersionExpander_2').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    $versionSection = Find-Control $window 'Id' 'ContentVersionExpander_2'
+    Invoke-Control $versionSection 'Id' 'ActivateVersionButton'
     Invoke-DialogAction $window 'Apply content metadata changes?' 'Cancel'
     if (Test-Path (Join-Path $root 'metadata-writes.log')) { throw 'Cancelling activation wrote metadata.' }
-    Invoke-Control $window 'Id' 'ActivateVersionButton'
+    Invoke-Control $versionSection 'Id' 'ActivateVersionButton'
     Invoke-DialogAction $window 'Apply content metadata changes?' 'Apply changes'
     Wait-Text $window 'ContentVersion_2' 'Active | Tags: None'
     if ((Get-Content (Join-Path $root 'metadata-writes.log')) -ne 'version:2') { throw 'Activation did not update only the selected version.' }

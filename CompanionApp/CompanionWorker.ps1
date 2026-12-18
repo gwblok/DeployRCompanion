@@ -35,6 +35,7 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-17 - Return all selected content-item and version metadata for the details view.
     2026-12-17 - Queue confirmed boot-image regeneration after checking the selected image and its assignments.
     2026-12-17 - Compare interactive application checks and uploads against builds of the selected architecture/language, still counting untagged versions.
     2026-12-17 - Keep ISO-8601-looking request and session values such as tags and passcodes as text on PowerShell 7.5 and later.
@@ -359,6 +360,12 @@ function Get-CompanionInventory {
                     throw 'The server did not include versions in the selected content item.'
                 }
                 $tags = @($content.tags | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+                $metadata = [ordered]@{}
+                if ($ContentId) {
+                    foreach ($property in $content.PSObject.Properties) {
+                        if ($property.Name -ne 'versions') { $metadata[$property.Name] = $property.Value }
+                    }
+                }
                 @{
                     id = [string]$content.id; name = [string]$content.name
                     summary = "$($content.contentItemType) | $($content.contentItemPurpose)"
@@ -366,11 +373,13 @@ function Get-CompanionInventory {
                         [string]$content.description
                         "Content item tags: $(if ($tags.Count) { $tags -join ', ' } else { 'None' })"
                     ) -join "`n`n"
+                    metadata = $metadata
                     references = @()
                     versions = @($content.versions | Where-Object { $_ } | Sort-Object versionNo -Descending | ForEach-Object {
                         @{
                             contentId = [string]$content.id; name = [string]$content.name
                             versionNo = [int]$_.versionNo; status = [string]$_.status; tags = @($_.tags | Where-Object { $_ })
+                            metadata = if ($ContentId) { $_ } else { @{} }
                         }
                     })
                 }
@@ -1047,7 +1056,7 @@ try {
             $passcode = $null
             Write-Activity "Reading server inventory: $($request.section). No server changes will be made."
             Get-CompanionInventory -Section ([string]$request.section) -ContentId ([string]$request.contentId) |
-                ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $resultPath -Encoding utf8
+                ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $resultPath -Encoding utf8
             Write-Activity 'Server inventory refreshed.'
         }
         'RegenerateBootImage' {

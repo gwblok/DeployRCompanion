@@ -919,12 +919,21 @@
                                         <ItemsControl x:Name="ContentVersions">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
-                                                    <StackPanel Spacing="8" Margin="0,0,0,16">
-                                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                        <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" AutomationProperties.AutomationId="{Binding AutomationId}" />
-                                                        <Button Content="Activate version" Tag="{Binding}" IsEnabled="{Binding CanActivate}"
-                                                                Click="ActivateVersion_Click" AutomationProperties.AutomationId="ActivateVersionButton" />
-                                                    </StackPanel>
+                                                    <Expander IsExpanded="{Binding IsInitiallyExpanded}" HorizontalAlignment="Stretch" Margin="0,0,0,16"
+                                                              AutomationProperties.AutomationId="{Binding ExpanderAutomationId}">
+                                                        <Expander.Header>
+                                                            <StackPanel Spacing="4">
+                                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                                <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" AutomationProperties.AutomationId="{Binding AutomationId}" />
+                                                            </StackPanel>
+                                                        </Expander.Header>
+                                                        <StackPanel Spacing="12">
+                                                            <TextBlock Text="{Binding MetadataDetails}" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                                                       AutomationProperties.AutomationId="{Binding DetailsAutomationId}" />
+                                                            <Button Content="Activate version" Tag="{Binding}" IsEnabled="{Binding CanActivate}"
+                                                                    Click="ActivateVersion_Click" AutomationProperties.AutomationId="ActivateVersionButton" />
+                                                        </StackPanel>
+                                                    </Expander>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>

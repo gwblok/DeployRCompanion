@@ -12,6 +12,7 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-17 - Verify selected content details preserve all item and version metadata.
     2026-12-17 - Test confirmed boot-image regeneration, stale selections and server failures.
     2026-12-17 - Check a timestamp-like tag in an edit request is saved exactly as typed.
     2026-12-17 - Return GitHub folder listings as one array like Invoke-RestMethod, with two files per version; check precompressed updates send only the WIM and case-only tag adds are not duplicated.
@@ -315,10 +316,18 @@ function Invoke-DeployRRestMethod {
     $inventoryRequest.section = 'content'
     $inventory = Invoke-FixtureOperation -Name 'inventory-content' -Action Inventory -Request $inventoryRequest -Session $inventorySession
     if ($inventory.items.Count -ne 1 -or $inventory.items[0].id -ne $contentId) { throw 'Content inventory was not returned.' }
+    if (@($inventory.items[0].metadata.PSObject.Properties).Count -ne 0 -or
+        @($inventory.items[0].versions | Where-Object { @($_.metadata.PSObject.Properties).Count -ne 0 }).Count -ne 0) {
+        throw 'List-only content inventory included full metadata.'
+    }
     Assert-TracedCommand 'inventory-content' '$contentItems = Get-DeployRMetadata -Type ContentItem'
     $taggedContent = $contentMetadata | ConvertTo-Json -Depth 10 | ConvertFrom-Json
     $taggedContent.tags = @('item-tag', 'shared')
+    $taggedContent | Add-Member -NotePropertyName createdDate -NotePropertyValue 1720555744 -Force
+    $taggedContent | Add-Member -NotePropertyName futureProperty -NotePropertyValue @{ nested = @('one', 'two') } -Force
     $taggedContent.versions[0] | Add-Member -NotePropertyName tags -NotePropertyValue @('version-tag', 'stable')
+    $taggedContent.versions[0] | Add-Member -NotePropertyName installationCommandLine -NotePropertyValue 'install /quiet' -Force
+    $taggedContent.versions[0] | Add-Member -NotePropertyName futureVersionField -NotePropertyValue @{ enabled = $true } -Force
     $taggedContent.versions += [pscustomobject]@{ versionNo = 2; status = 'Draft'; tags = @() }
     $taggedContent | ConvertTo-Json -Depth 10 | Set-Content "$env:COMPANION_TEST_LOG.existing"
     'summary only' | Set-Content "$env:COMPANION_TEST_LOG.summary"
@@ -330,6 +339,13 @@ function Invoke-DeployRRestMethod {
     if ($detail -notlike '*Content item tags: item-tag, shared*' -or
         $firstVersion.status -ne 'Active' -or ($firstVersion.tags -join ',') -ne 'version-tag,stable' -or
         $secondVersion.status -ne 'Draft' -or $secondVersion.tags.Count -ne 0) { throw 'Full content-item tags and individual version tags were not shown.' }
+    if ($inventory.items[0].metadata.createdDate -ne 1720555744 -or
+        ($inventory.items[0].metadata.futureProperty.nested -join ',') -ne 'one,two' -or
+        $inventory.items[0].metadata.PSObject.Properties['versions'] -or
+        $firstVersion.metadata.installationCommandLine -ne 'install /quiet' -or
+        $firstVersion.metadata.futureVersionField.enabled -ne $true) {
+        throw 'Selected content metadata did not preserve all item and version fields.'
+    }
     Assert-TracedCommand 'inventory-content-tags' "`$item = Get-DeployRMetadata -Type ContentItem -Id '$contentId'"
     $taggedContent.tags = $null
     $taggedContent | ConvertTo-Json -Depth 10 | Set-Content "$env:COMPANION_TEST_LOG.existing"

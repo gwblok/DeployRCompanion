@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace DeployRCompanion;
 
@@ -130,6 +132,7 @@ public sealed class ServerInventoryItem
     public string Name { get; set; } = "";
     public string Summary { get; set; } = "";
     public string Details { get; set; } = "";
+    public Dictionary<string, JsonElement> Metadata { get; set; } = [];
     public List<BootContentReference> References { get; set; } = [];
     public List<ContentEditTarget> Versions { get; set; } = [];
     public override string ToString() => Name;
@@ -142,12 +145,78 @@ public sealed class ContentEditTarget
     public int? VersionNo { get; set; }
     public string Status { get; set; } = "";
     public List<string> Tags { get; set; } = [];
+    public Dictionary<string, JsonElement> Metadata { get; set; } = [];
+    public bool IsInitiallyExpanded { get; set; }
     public string Key => $"{ContentId}/{VersionNo?.ToString() ?? "item"}";
     public string Title => VersionNo is null ? $"{Name} - item tags" : $"{Name} - v{VersionNo}";
     public string Summary => $"{(VersionNo is null ? "Content item" : Status)} | Tags: {(Tags.Count == 0 ? "None" : string.Join(", ", Tags))}";
-    public bool CanActivate => VersionNo is not null && Status != "Active";
+    public bool IsActive => Status.Equals("Active", StringComparison.OrdinalIgnoreCase) || Status == "0";
+    public bool CanActivate => VersionNo is not null && !IsActive;
     public string AutomationId => $"ContentVersion_{VersionNo}";
+    public string ExpanderAutomationId => $"ContentVersionExpander_{VersionNo}";
+    public string DetailsAutomationId => $"ContentVersionDetails_{VersionNo}";
+    public string MetadataDetails => ContentMetadataFormatter.Format(Metadata, false);
     public override string ToString() => Title;
+}
+
+public static class ContentMetadataFormatter
+{
+    public static string Format(IReadOnlyDictionary<string, JsonElement> metadata, bool item) =>
+        string.Join("\n\n", metadata.Select(field => $"{Label(field.Key, item)}: {FormatValue(field.Key, field.Value)}"));
+
+    private static string Label(string key, bool item) => key switch
+    {
+        "id" => "ID",
+        "contentItemId" => "Content item ID",
+        "versionNo" => "Version",
+        "createdDate" => "Date created",
+        "lastModifiedDate" => "Date modified",
+        "contentItemType" => "Content type",
+        "contentItemPurpose" => "Purpose",
+        "externalURL" => "External URL",
+        "tags" when item => "Content item tags",
+        _ => Regex.Replace(Regex.Replace(key, @"([a-z0-9])([A-Z])", "$1 $2"), @"^.", match => match.Value.ToUpperInvariant())
+    };
+
+    private static string FormatValue(string key, JsonElement value)
+    {
+        if (value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) return key == "tags" ? "None" : "N/A";
+        if (key is "createdDate" or "lastModifiedDate")
+        {
+            var raw = value.ToString();
+            DateTimeOffset date;
+            if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var seconds))
+            {
+                try { date = DateTimeOffset.FromUnixTimeSeconds(seconds); }
+                catch (ArgumentOutOfRangeException) { return raw; }
+                return $"{date.ToLocalTime():G} ({raw})";
+            }
+            if (value.ValueKind == JsonValueKind.String &&
+                DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out date))
+                return $"{date.ToLocalTime():G} ({raw})";
+        }
+        if (key == "contentSize" && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var bytes) && bytes >= 0)
+        {
+            if (bytes >= 1024L * 1024 * 1024) return $"{bytes / (1024d * 1024 * 1024):0.##} GB ({bytes} B)";
+            if (bytes >= 1024L * 1024) return $"{bytes / (1024d * 1024):0.##} MB ({bytes} B)";
+            if (bytes >= 1024) return $"{bytes / 1024d:0.##} KB ({bytes} B)";
+            return $"{bytes} B";
+        }
+        if (key == "flags" && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var flags) && flags == 0)
+            return "None (0)";
+        if (value.ValueKind == JsonValueKind.String)
+            return value.GetString() is { Length: > 0 } text ? text : "N/A";
+        if (value.ValueKind == JsonValueKind.Array)
+        {
+            var entries = value.EnumerateArray().ToArray();
+            if (entries.Length == 0) return "None";
+            if (entries.All(entry => entry.ValueKind == JsonValueKind.String))
+                return string.Join(", ", entries.Select(entry => entry.GetString()));
+        }
+        return value.ValueKind is JsonValueKind.Object or JsonValueKind.Array
+            ? JsonSerializer.Serialize(value, CompanionJson.Options)
+            : value.ToString();
+    }
 }
 
 public sealed class ContentEditInventory

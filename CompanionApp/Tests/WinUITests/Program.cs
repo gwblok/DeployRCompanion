@@ -43,6 +43,27 @@ var log = Path.Combine(root, "connect.log");
 Environment.SetEnvironmentVariable("COMPANION_NATIVE_TEST_LOG", log);
 try
 {
+    using (var metadataJson = JsonDocument.Parse("""
+        {"createdDate":1720555744,"contentSize":23639665,"flags":0,"tags":["Windows","x64"],
+         "installationCommandLine":"install /quiet","futureField":{"inner":[1,2]},"missing":null}
+        """))
+    {
+        var metadata = metadataJson.RootElement.EnumerateObject().ToDictionary(property => property.Name, property => property.Value);
+        var details = ContentMetadataFormatter.Format(metadata, false);
+        Check(details.Contains("1720555744") && details.Contains("23639665 B") && details.Contains("None (0)") &&
+            details.Contains("Windows, x64") && details.Contains("install /quiet") &&
+            details.Contains("\"inner\"") && details.Contains("Missing: N/A"),
+            "Content details lost a date, size, tags, command, unknown nested field, or null.");
+        Check(new ContentEditTarget { Status = "Active", VersionNo = 1 }.IsActive &&
+            !new ContentEditTarget { Status = "0", VersionNo = 1 }.CanActivate &&
+            !new ContentEditTarget { Status = "In_Development", VersionNo = 1 }.IsActive,
+            "Active content version status was not recognized.");
+        using var edgeCases = JsonDocument.Parse("""{"tags":null,"createdDate":9223372036854775807,"lastModifiedDate":"not-a-date"}""");
+        var edgeDetails = ContentMetadataFormatter.Format(edgeCases.RootElement.EnumerateObject()
+            .ToDictionary(property => property.Name, property => property.Value), true);
+        Check(edgeDetails.Contains("Content item tags: None") && edgeDetails.Contains("9223372036854775807") &&
+            edgeDetails.Contains("not-a-date"), "Null tags or invalid dates were not displayed accurately.");
+    }
     Check(ServerConnectionDiagnostics.Hostname("https://DEPLOYR.example.test:7281", "Profile") == "deployr.example.test",
         "Home did not separate the server hostname from its URL.");
     Check(ServerConnectionDiagnostics.Hostname("", "DeployR") == "DeployR", "An unconfigured server lost its profile fallback.");

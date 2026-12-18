@@ -346,8 +346,10 @@ public sealed partial class MainWindow : Window
     {
         ServerDetailName.Text = item.Name;
         ServerDetailId.Text = item.Id;
-        ServerDetailText.Text = item.Details;
+        ServerDetailText.Text = serverSection == "content" && item.Metadata.Count > 0
+            ? ContentMetadataFormatter.Format(item.Metadata, true) : item.Details;
         ServerReferences.ItemsSource = item.References;
+        foreach (var version in item.Versions) version.IsInitiallyExpanded = item.Versions.Count == 1 || version.IsActive;
         ContentVersions.ItemsSource = item.Versions;
         BootRegenerateCommandPanel.Visibility = serverSection == "boot" ? Visibility.Visible : Visibility.Collapsed;
         BootRegenerateCommand.Text = serverSection == "boot"
@@ -473,7 +475,8 @@ public sealed partial class MainWindow : Window
             "\n\nOnly these rows will be changed. Existing metadata is checked before any writes. Changes are not transactional; successful updates are not rolled back if another row fails.";
         if (await AskAsync("Apply content metadata changes?", summary, "Apply changes") != ContentDialogResult.Primary) return;
         var result = await RunOperationAsync("EditContent",
-            new { settings.Server, settings.ModulePath, targets, status, tagMode, tags, confirmed = true }, token);
+            new { settings.Server, settings.ModulePath, targets = targets.Select(target => new { target.ContentId, target.VersionNo, target.Tags, target.Status }).ToArray(),
+                status, tagMode, tags, confirmed = true }, token);
         var outcome = result.Deserialize<ContentEditResult>(CompanionJson.Options)
             ?? throw new InvalidDataException("The server returned no metadata-edit results.");
         var outcomeText = $"Updated: {outcome.Updated}, unchanged: {outcome.Unchanged}, failed: {outcome.Failed}.";

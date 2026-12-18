@@ -951,8 +951,10 @@ before retrying; the downloaded files remain in the working folder.
 The **Your DeployR server** navigation section becomes available after connecting.
 It provides searchable lists of custom step definitions (excluding
 read-only built-in definitions), content items, and Windows x64 boot images.
-Selecting a content item loads its full metadata, including content-item tags
-and tags for each version. Untagged items and versions display **None**.
+Selecting a content item loads its available metadata and a collapsible section
+for every version, including installation details, attachment information, and
+tags. Active versions open automatically; a single version opens even if inactive.
+Untagged items and versions display **None**.
 Choose **Delete content item** to review the connected server, item, and versions
 before requesting permanent deletion. Companion does not check task sequences, boot
 images, or other references; check them first. DeployR decides whether deletion is allowed; Companion does not
