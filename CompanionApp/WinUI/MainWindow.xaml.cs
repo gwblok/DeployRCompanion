@@ -225,6 +225,7 @@ public sealed partial class MainWindow : Window
             "troubleshooting-prerequisites" => "Troubleshooting - Prerequisites",
             "troubleshooting-databases" => "Troubleshooting - Databases & certificates",
             "troubleshooting-boot" => "Troubleshooting - Boot images & content",
+            "troubleshooting-platformr" => "Troubleshooting - PlatformR Status",
             "server-steps" => "Your custom step definitions", "server-content" => "Your content items",
             "server-boot" => "Windows x64 boot images", "server-edit" => "Bulk edit content", _ => "DeployR Companion"
         });
@@ -236,6 +237,7 @@ public sealed partial class MainWindow : Window
             : tag == "troubleshooting-prerequisites" ? "Check services, installed prerequisites, product releases, network, and StifleR integration."
             : tag == "troubleshooting-databases" ? "Check DeployR and iPXE database connections, server certificates, and live TLS bindings."
             : tag == "troubleshooting-boot" ? "Check the content volume, runtimes, sync, ADK, x64 boot images, and assigned content."
+            : tag == "troubleshooting-platformr" ? "Check PlatformR license expiry, node usage, online services, and every infrastructure service."
             : tag == "product-updates" ? "Compare installed and available versions, then review upgrades on this DeployR server."
             : tag == "scheduled" ? "View saved tasks, check their results, or create a new application update task."
             : tag == "office" ? "Create an offline Microsoft 365 Apps application for DeployR."

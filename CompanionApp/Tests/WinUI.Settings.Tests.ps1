@@ -2132,7 +2132,7 @@ function Get-TwoPintProductStatus {
         foreach ($key in @('home', 'steps', 'applications', 'winget', 'office', 'tasks', 'driver-packs',
                 'stifler-application', 'server-steps', 'server-content', 'server-boot', 'server-edit',
                 'scheduled', 'scripts', 'full-backup', 'transfer', 'troubleshooting-prerequisites',
-                'troubleshooting-databases', 'troubleshooting-boot', 'troubleshooting-events',
+                'troubleshooting-databases', 'troubleshooting-boot', 'troubleshooting-platformr', 'troubleshooting-events',
                 'product-updates', 'support', 'settings')) {
             if ($null -eq (Find-Control $window 'Id' "HelpSection_$key")) {
                 throw "The guide is missing the '$key' section."
@@ -2517,7 +2517,8 @@ public static class CompanionWindowIcon {
         foreach ($page in @(
                 @{ Nav = 'TroubleshootingPrerequisitesNav'; Title = 'Troubleshooting - Prerequisites' }
                 @{ Nav = 'TroubleshootingDatabasesNav'; Title = 'Troubleshooting - Databases & certificates' }
-                @{ Nav = 'TroubleshootingBootNav'; Title = 'Troubleshooting - Boot images & content' })) {
+                @{ Nav = 'TroubleshootingBootNav'; Title = 'Troubleshooting - Boot images & content' }
+                @{ Nav = 'TroubleshootingPlatformRNav'; Title = 'Troubleshooting - PlatformR Status' })) {
             Select-Navigation $window 'Id' $page.Nav
             Wait-Text $window 'PageTitle' $page.Title
             Wait-Text $window 'TroubleshootingAvailability' '*running directly on the selected DeployR server*'

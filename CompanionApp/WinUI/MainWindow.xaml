@@ -129,6 +129,9 @@
                         <NavigationViewItem Content="Boot images &amp; content" Tag="troubleshooting-boot" AutomationProperties.AutomationId="TroubleshootingBootNav">
                             <NavigationViewItem.Icon><SymbolIcon Symbol="Save" /></NavigationViewItem.Icon>
                         </NavigationViewItem>
+                        <NavigationViewItem Content="PlatformR Status" Tag="troubleshooting-platformr" AutomationProperties.AutomationId="TroubleshootingPlatformRNav">
+                            <NavigationViewItem.Icon><SymbolIcon Symbol="World" /></NavigationViewItem.Icon>
+                        </NavigationViewItem>
                         <NavigationViewItem Content="Event logs" Tag="troubleshooting-events" AutomationProperties.AutomationId="TroubleshootingEventLogsNav"
                                             ToolTipService.ToolTip="Coming soon">
                             <NavigationViewItem.Icon><SymbolIcon Symbol="List" /></NavigationViewItem.Icon>
@@ -1685,6 +1688,9 @@
                                             <StackPanel Spacing="4">
                                                 <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                                 <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                                <Button Content="Sign in to test API" Visibility="{Binding AuthTestVisibility}"
+                                                        AutomationProperties.AutomationId="TroubleshootingTestApiAuth"
+                                                        Click="TroubleshootingTestApiAuth_Click" />
                                             </StackPanel>
                                         </Border>
                                     </DataTemplate>

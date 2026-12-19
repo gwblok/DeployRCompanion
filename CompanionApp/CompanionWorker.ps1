@@ -37,6 +37,7 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-19 - Add the PlatformR troubleshooting scope for license and infrastructure service checks.
     2026-12-19 - Scope troubleshooting runs to one diagnostics page or the full report.
     2026-12-19 - Run read-only health and boot-image diagnostics on the local DeployR server.
     2026-12-19 - Include content purposes in inventory and bulk-edit targets for filtering.
@@ -952,7 +953,7 @@ try {
             . (Join-Path $PSScriptRoot 'CompanionBackup.ps1')
             . (Join-Path $PSScriptRoot 'CompanionTroubleshooting.ps1')
             $scope = if ($request.scope) { [string]$request.scope } else { 'All' }
-            if ($scope -notin 'All', 'Prerequisites', 'Databases', 'Boot') { throw 'Invalid troubleshooting scope.' }
+            if ($scope -notin 'All', 'Prerequisites', 'Databases', 'Boot', 'PlatformR') { throw 'Invalid troubleshooting scope.' }
             $server = Get-ServerUrl ([string]$request.server)
             Assert-TwoPintLocalServer -Server $server -Administrator
             Write-Activity "Running read-only $($scope.ToLowerInvariant()) checks on the local DeployR server."

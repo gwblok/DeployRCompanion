@@ -160,6 +160,12 @@ internal static class PowerShellGuideCatalog
             "troubleshooting-events" =>
                 "Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2, 3; StartTime = (Get-Date).AddDays(-1) } -MaxEvents 50 -ErrorAction SilentlyContinue |\n" +
                 "    Where-Object ProviderName -Match 'DeployR|StifleR|iPXE|2PXE' | Select-Object TimeCreated, ProviderName, Id, LevelDisplayName",
+            "troubleshooting-platformr" =>
+                "$api = (Get-ItemProperty -LiteralPath 'HKLM:\\SOFTWARE\\2Pint Software\\DeployR\\GeneralSettings').StifleRServerApiUrl.TrimEnd('/') + '/api'\n" +
+                "Invoke-RestMethod -Uri \"$api/license/\" -UseDefaultCredentials | Select-Object name, type, expirationDate, nodes\n" +
+                "Invoke-RestMethod -Uri \"$api/infrastructureService\" -UseDefaultCredentials |\n" +
+                "    Select-Object friendlyName, hostname, type, status, online, heartbeatDate\n" +
+                "# Status 50 means approved. PlatformR is the upcoming name for the StifleR core services.",
             "product-updates" =>
                 "Get-Service | Where-Object DisplayName -Like '*2Pint*' | Select-Object Name, Status, StartType\n" +
                 "# Companion offers 2Pint product ZIPs saved in this folder as upgrades, and copies newer ZIPs from your Downloads folder into it.\n" +
@@ -197,13 +203,14 @@ internal static class PowerShellGuideCatalog
             "troubleshooting-databases" => "Troubleshooting - Databases & certificates",
             "troubleshooting-boot" => "Troubleshooting - Boot images & content",
             "troubleshooting-events" => "Troubleshooting - Event logs",
+            "troubleshooting-platformr" => "Troubleshooting - PlatformR Status",
             "product-updates" => "Product updates",
             "support" => "Support",
             "settings" => "Settings",
             _ => "DeployR Companion"
         };
         var local = tag is "winget" or "scheduled" or "full-backup" or "product-updates" or "settings" or
-            "troubleshooting-prerequisites" or "troubleshooting-databases" or "troubleshooting-events";
+            "troubleshooting-prerequisites" or "troubleshooting-databases" or "troubleshooting-events" or "troubleshooting-platformr";
         var prefix = local
             ? $"# PowerShell example for {title}.\n# Review the target computer and required privileges before running.\n"
             : $"# PowerShell example for {title}.\n# This is a separate example; running it does not operate Companion.\n{connected}\n\n";

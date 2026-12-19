@@ -95,7 +95,7 @@ Navigation uses fixed, non-collapsible section headings:
 | Your DeployR Server | Custom step definitions, Content items, x64 boot images, Bulk edit content | None |
 | Automation | Scheduled Tasks | Scripts |
 | Server Maintenance | Server backup, Server transfer and local export | None |
-| Diagnostics | Troubleshooting: Prerequisites, Databases & certificates, Boot images & content | Troubleshooting: Event logs |
+| Diagnostics | Troubleshooting: Prerequisites, Databases & certificates, Boot images & content, PlatformR Status | Troubleshooting: Event logs |
 | 2Pint Software | Local installed/release versions, confirmed product upgrades from release feeds or ZIP files, and cleanup of old installers | None |
 
 Planned pages are selectable without a server connection and display **Coming soon**,
@@ -1631,7 +1631,13 @@ select **Run checks**. Each page runs only its own checks:
 | Prerequisites | Services, installed runtimes and tools, 2Pint product releases, endpoint reachability, Windows Firewall rules, and StifleR integration |
 | Databases & certificates | DeployR and iPXE Web Service database connections, certificate validity, and live TLS bindings |
 | Boot images & content | Content volume space, downloaded runtime versions, content sync, ADK paths, and, when connected, Windows x64 boot-image generation, local image files, and assigned content items and versions |
+| PlatformR Status | Product license and service certificate expiry (warning within 30 days), licensed node usage (warning at 90%), the online services heartbeat (warning after 24 hours), and every infrastructure service's approval, online state, and heartbeat (warning after 15 minutes). Also confirms that the local DeployR, iPXE Anywhere, and 2PXE services are registered |
 | Event logs | Coming soon |
+
+PlatformR is the upcoming name for the StifleR core services, including
+licensing and infrastructure services. StifleR remains the bandwidth and P2P
+product. The PlatformR Status page reads the StifleR/PlatformR API as the
+current Windows user, so that account needs dashboard access.
 
 Server health checks work even when the DeployR API is down. Connect in
 Companion to include the boot-image checks.
@@ -1641,13 +1647,18 @@ explain what was verified and what to review. For example, a local HTTP response
 doesn't prove a client can connect, and an integrated SQL connection tests the
 current Windows user, not the DeployR service account.
 
+If the StifleR API endpoint reports HTTP 401 or 403 over HTTPS, select
+**Sign in to test API** on that result to test read-only access to the license
+API with a Windows account. Credentials are not saved or used for other checks.
+The StifleR Client should not be installed on the DeployR server.
+
 The iPXE Web Service check uses the SQL connection configured in the registry.
 When only a SQL instance is configured, it checks the product's default
 `iPXEAnywhere` database. It does not search for similarly named databases.
 
 **Export full report**, available on every page, runs all checks and saves them
 to one text file, regardless of the current page or filter. It does not include
-connection strings, credentials, or raw logs. Review machine names, endpoints,
+the manual sign-in test, connection strings, credentials, or raw logs. Review machine names, endpoints,
 and content names before sharing it. Checks do not modify server configuration,
 start services, or regenerate boot images.
 

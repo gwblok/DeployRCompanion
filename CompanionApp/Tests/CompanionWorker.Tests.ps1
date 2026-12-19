@@ -12,6 +12,7 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-19 - Verify the StifleR endpoint offers an authenticated retry only for HTTPS authorization failures.
     2026-12-19 - Verify troubleshooting page scopes run only their check groups and reject unknown scopes.
     2026-12-19 - Verify exact iPXE SQL database selection and no fallback from invalid advanced settings.
     2026-12-19 - Verify local-only troubleshooting and diagnostic boot assignment results.
@@ -465,17 +466,73 @@ function Invoke-DeployRRestMethod {
     if (-not $scopeRejected) { throw 'Troubleshooting accepted an unknown scope.' }
     & {
         . (Join-Path (Split-Path $PSScriptRoot) 'CompanionTroubleshooting.ps1')
+        function Invoke-WebRequest { @{ StatusCode = $code } }
+        foreach ($code in 401, 403) {
+            $check = Invoke-DiagnosticCheck Network 'StifleR API endpoint' {
+                Test-DiagnosticEndpoint 'https://stifler.invalid:9000' $true -OfferStifleRAuth
+            }
+            if ($check.status -ne 'Warning' -or $check.authTestUri -cne 'https://stifler.invalid:9000/api/license/') {
+                throw "HTTPS StifleR HTTP $code did not offer the expected API retry."
+            }
+        }
+        $http = Test-DiagnosticEndpoint 'http://stifler.invalid:9000' $true -OfferStifleRAuth
+        if ($http.authTestUri -or $http.detail -notlike '*Configure an HTTPS*') { throw 'Plain HTTP offered a credential retry or omitted HTTPS guidance.' }
+        if ((Test-DiagnosticEndpoint 'https://deployr.invalid').authTestUri) { throw 'An unrelated endpoint offered a StifleR credential retry.' }
+        $code = 200
+        if ((Test-DiagnosticEndpoint 'https://stifler.invalid:9000' $true -OfferStifleRAuth).authTestUri) { throw 'A successful reachability check offered a credential retry.' }
+    }
+    & {
+        . (Join-Path (Split-Path $PSScriptRoot) 'CompanionTroubleshooting.ps1')
         function Get-ItemProperty { [pscustomobject]@{} }
         function Test-Path { $false }
         function Get-Service { @() }
         function Get-DiagnosticPrerequisiteHealth { 'Prerequisites' }
         function Get-DiagnosticDatabaseHealth { 'Databases' }
         function Get-DiagnosticContentHealth { 'Boot' }
-        foreach ($scope in 'Prerequisites', 'Databases', 'Boot') {
+        function Get-DiagnosticPlatformRHealth { 'PlatformR' }
+        foreach ($scope in 'Prerequisites', 'Databases', 'Boot', 'PlatformR') {
             $groups = @(Get-DiagnosticHealth -Scope $scope)
             if ($groups.Count -ne 1 -or $groups[0] -ne $scope) { throw "Diagnostics scope $scope ran groups: $($groups -join ', ')." }
         }
-        if ((@(Get-DiagnosticHealth) -join ',') -ne 'Prerequisites,Databases,Boot') { throw 'The full diagnostics report did not run every group.' }
+        if ((@(Get-DiagnosticHealth) -join ',') -ne 'Prerequisites,Databases,Boot,PlatformR') { throw 'The full diagnostics report did not run every group.' }
+    }
+    & {
+        . (Join-Path (Split-Path $PSScriptRoot) 'CompanionTroubleshooting.ps1')
+        $now = [DateTimeOffset]'2026-12-19T12:00:00Z'
+        $ipProperties = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+        $hostName = "$($ipProperties.HostName).$($ipProperties.DomainName)".TrimEnd('.')
+        function Invoke-DiagnosticPlatformRApi {
+            param($Api, $Path)
+            switch ($Path) {
+                '/license/' {
+                    @{ name = 'Product'; licenseType = 1; type = 'Purchased'; nodes = 100; expirationDate = '2026-12-31T00:00:00Z' }
+                    @{ name = 'Web'; licenseType = 2; expirationDate = '2026-12-01T00:00:00Z' }
+                }
+                '/serverstats/connected-clients' { @{ numberOfClients = 120 } }
+                '/online-service/last-heartbeat' { @{ date = $null; error = $null } }
+                '/infrastructureService' {
+                    @{ type = 8; hostname = 'other'; status = 10; online = $true; heartbeatDate = '2026-12-19T11:59:00Z' }
+                    @{ type = 9; hostname = 'pxe'; status = 50; online = $false; heartbeatDate = '2026-12-19T11:59:00Z' }
+                    @{ type = 11; hostname = $hostName; status = 50; online = $true; heartbeatDate = '2026-12-19T10:00:00Z' }
+                }
+            }
+        }
+        $settings = @{ StifleRServerApiUrl = 'https://stifler.invalid:9000' }
+        $services = @([pscustomobject]@{ Name = 'DeployRService' }, [pscustomobject]@{ Name = 'iPXEWS' })
+        $checks = @{}
+        Get-DiagnosticPlatformRHealth $settings $services -Now $now | ForEach-Object { $checks[$_.name] = $_.status }
+        $expected = [ordered]@{
+            'Product license: Product' = 'Warning'; 'License Web Service certificate' = 'Fail'; 'Licensed nodes' = 'Fail'
+            'Online services heartbeat' = 'Warning'; 'DeployR registration for this server' = 'Pass'
+            'iPXE Anywhere Server registration for this server' = 'Fail'; 'iPXE Anywhere Server (other)' = 'Fail'
+            'iPXE 2PXE (pxe)' = 'Fail'; 'DeployR (this server)' = 'Warning'
+        }
+        foreach ($name in $expected.Keys) {
+            if ($checks[$name] -ne $expected[$name]) { throw "PlatformR check '$name' was '$($checks[$name])', expected '$($expected[$name])'." }
+        }
+        if ($checks.Count -ne $expected.Count) { throw "PlatformR returned unexpected checks: $($checks.Keys -join ', ')." }
+        function Test-Path { $false }
+        if ((@(Get-DiagnosticPlatformRHealth @{} @() -Now $now)).status -ne 'Skipped') { throw 'PlatformR checks ran without an API URL.' }
     }
     & {
         . (Join-Path (Split-Path $PSScriptRoot) 'CompanionTroubleshooting.ps1')

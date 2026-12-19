@@ -10,6 +10,8 @@
     Author: Copilot
     Created: 2026-12-19
     Change History:
+    2026-12-19 - Offer an authenticated StifleR API retry and clarify the StifleR Client prerequisite.
+    2026-12-19 - Add PlatformR Status checks for licenses, online heartbeat, and every infrastructure service.
     2026-12-19 - Run diagnostics by page scope: prerequisites, databases and certificates, or boot images and content.
     2026-12-19 - Probe the exact iPXE Web Service database from registry settings or product defaults.
     2026-12-19 - Add local server health and x64 boot image checks.
@@ -30,7 +32,9 @@ function Invoke-DiagnosticCheck {
     catch {
         $result = New-DiagnosticResult Warning "Could not complete this check ($($_.Exception.GetType().Name)). Review the corresponding service, configuration, or event log."
     }
-    @{ category = $Category; name = $Name; status = $result.status; detail = $result.detail }
+    $checkResult = @{ category = $Category; name = $Name; status = $result.status; detail = $result.detail }
+    if ($result.authTestUri) { $checkResult.authTestUri = $result.authTestUri }
+    $checkResult
 }
 
 function Get-DiagnosticHttpUri {
@@ -43,7 +47,7 @@ function Get-DiagnosticHttpUri {
 }
 
 function Test-DiagnosticEndpoint {
-    param([string]$Url, [bool]$Optional = $false)
+    param([string]$Url, [bool]$Optional = $false, [switch]$OfferStifleRAuth)
     if (-not $Url -and $Optional) { return New-DiagnosticResult Skipped 'No endpoint configured.' }
     $uri = Get-DiagnosticHttpUri $Url
     if (-not $uri) { return New-DiagnosticResult Fail 'No valid HTTP(S) endpoint is configured.' }
@@ -55,7 +59,13 @@ function Test-DiagnosticEndpoint {
         return New-DiagnosticResult Fail "No HTTP response from $($uri.Authority). Check DNS, the listener, and TLS trust."
     }
     $status = if ($code -ge 500) { 'Fail' } elseif ($code -in 401, 403 -or $code -ge 400 -and $code -notin 404, 405) { 'Warning' } else { 'Pass' }
-    New-DiagnosticResult $status "$($uri.Authority) responded with HTTP $code. This tests listener reachability, not sign-in or API health."
+    $detail = "$($uri.Authority) responded with HTTP $code. This tests listener reachability, not sign-in or API health."
+    $result = New-DiagnosticResult $status $detail
+    if ($OfferStifleRAuth -and $code -in 401, 403) {
+        if ($uri.Scheme -eq 'https') { $result.authTestUri = $uri.AbsoluteUri.TrimEnd('/') + '/api/license/' }
+        else { $result.detail += ' Configure an HTTPS StifleR API URL to test with credentials.' }
+    }
+    $result
 }
 
 function Test-DiagnosticCertificate {
@@ -196,7 +206,7 @@ function Test-DiagnosticIpxeDatabase {
 }
 
 function Get-DiagnosticHealth {
-    param([ValidateSet('All', 'Prerequisites', 'Databases', 'Boot')][string]$Scope = 'All')
+    param([ValidateSet('All', 'Prerequisites', 'Databases', 'Boot', 'PlatformR')][string]$Scope = 'All')
     $key = 'HKLM:\SOFTWARE\2Pint Software\DeployR\GeneralSettings'
     $settings = Get-ItemProperty -LiteralPath $key -ErrorAction Stop
     $stifleKey = 'HKLM:\SOFTWARE\2Pint Software\StifleR\Server\GeneralSettings'
@@ -205,6 +215,7 @@ function Get-DiagnosticHealth {
     if ($Scope -in 'All', 'Prerequisites') { Get-DiagnosticPrerequisiteHealth $settings $stifleSettings $services }
     if ($Scope -in 'All', 'Databases') { Get-DiagnosticDatabaseHealth $settings $stifleSettings $services }
     if ($Scope -in 'All', 'Boot') { Get-DiagnosticContentHealth $settings }
+    if ($Scope -in 'All', 'PlatformR') { Get-DiagnosticPlatformRHealth $settings $services }
 }
 
 function Get-DiagnosticPrerequisiteHealth {
@@ -249,8 +260,8 @@ function Get-DiagnosticPrerequisiteHealth {
     }
     $products = @(Get-TwoPintInstalledApps)
     Invoke-DiagnosticCheck Prerequisites 'StifleR Client on the server' {
-        if ($products.Name -match 'StifleR Client') { return New-DiagnosticResult Warning 'StifleR Client is installed on the DeployR server. Review the server prerequisite guidance before removing it.' }
-        New-DiagnosticResult Pass 'StifleR Client was not detected locally.'
+        if ($products.Name -match 'StifleR Client') { return New-DiagnosticResult Warning 'StifleR Client is installed locally and should not be installed on the DeployR server. Review the server prerequisite guidance before removing it.' }
+        New-DiagnosticResult Pass 'StifleR Client was not detected locally. It should not be installed on the DeployR server.'
     }
     foreach ($product in Get-TwoPintDefinitions) {
         Invoke-DiagnosticCheck Prerequisites "$($product.Name) release" {
@@ -266,7 +277,7 @@ function Get-DiagnosticPrerequisiteHealth {
     }
 
     Invoke-DiagnosticCheck Network 'DeployR endpoint' { Test-DiagnosticEndpoint $settings.ClientURL }
-    Invoke-DiagnosticCheck Network 'StifleR API endpoint' { Test-DiagnosticEndpoint $settings.StifleRServerApiUrl $true }
+    Invoke-DiagnosticCheck Network 'StifleR API endpoint' { Test-DiagnosticEndpoint $settings.StifleRServerApiUrl $true -OfferStifleRAuth }
     Invoke-DiagnosticCheck Network '2Pint API endpoint' {
         if ("$($settings.DisconnectedMode)" -match '^(true|1)$') { return New-DiagnosticResult Skipped 'Online probe skipped in disconnected mode.' }
         Test-DiagnosticEndpoint 'https://api.service.2pintsoftware.com'
@@ -389,24 +400,153 @@ function Get-DiagnosticStifleRHealth {
         if ($dashboard.AbsoluteUri.TrimEnd('/') -ine $api.AbsoluteUri.TrimEnd('/')) { return New-DiagnosticResult Warning 'Dashboard and DeployR reference different StifleR API URLs.' }
         New-DiagnosticResult Pass 'Dashboard and DeployR reference the same StifleR API URL.'
     }
-    Invoke-DiagnosticCheck 'StifleR integration' 'Infrastructure approval' {
-        $api = Get-DiagnosticHttpUri $Settings.StifleRServerApiUrl
-        if (-not $api) { return New-DiagnosticResult Skipped 'No valid StifleR API URL is configured.' }
-        $uri = [uri]($api.AbsoluteUri.TrimEnd('/') + '/api/infrastructureService')
-        try {
-            $result = Invoke-RestMethod -Uri $uri -UseDefaultCredentials -MaximumRedirection 0 -TimeoutSec 8
+}
+
+function ConvertTo-DiagnosticDate {
+    param($Value)
+    if ($Value -is [DateTimeOffset]) { return $Value.ToUniversalTime() }
+    if ($Value -is [datetime]) {
+        if ($Value.Kind -eq [DateTimeKind]::Unspecified) { $Value = [datetime]::SpecifyKind($Value, [DateTimeKind]::Utc) }
+        return ([DateTimeOffset]$Value).ToUniversalTime()
+    }
+    $parsed = [DateTimeOffset]::MinValue
+    if ($Value -and [DateTimeOffset]::TryParse([string]$Value, [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsed)) { return $parsed.ToUniversalTime() }
+}
+
+function Get-DiagnosticPlatformRApi {
+    param($Settings)
+    # PlatformR is the upcoming name for the StifleR core services; accept either configuration.
+    $api = Get-DiagnosticHttpUri $Settings.StifleRServerApiUrl
+    if (-not $api) {
+        foreach ($key in 'HKLM:\SOFTWARE\2Pint Software\PlatformR\Dashboard', 'HKLM:\SOFTWARE\2Pint Software\StifleR\Dashboard') {
+            if (Test-Path -LiteralPath $key) { $api = Get-DiagnosticHttpUri (Get-ItemProperty -LiteralPath $key).ServiceUrl }
+            if ($api) { break }
         }
-        catch { return New-DiagnosticResult Warning 'Could not query the StifleR infrastructure API with the current Windows credentials.' }
-        if ($result -is [string]) { return New-DiagnosticResult Warning 'The infrastructure endpoint did not return API records. Check dashboard sign-in.' }
-        $local = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
-        $localFqdn = "$($local.HostName).$($local.DomainName)".TrimEnd('.')
-        $registrations = @($result | Where-Object {
-            $_.Type -eq 11 -and ($_.hostname -eq $localFqdn -or
-                ($_.hostname -eq $local.HostName -and [string]$_.domain -eq [string]$local.DomainName))
-        })
-        if ($registrations.Count -ne 1) { return New-DiagnosticResult Warning 'No unique DeployR registration matched this machine. Review infrastructure services in StifleR.' }
-        if ($registrations[0].status -ne '50') { return New-DiagnosticResult Warning 'The DeployR registration for this machine is not approved.' }
-        New-DiagnosticResult Pass 'StifleR reports an approved DeployR registration for this machine.'
+    }
+    if ($api) { $api.AbsoluteUri.TrimEnd('/') + '/api' }
+}
+
+function Invoke-DiagnosticPlatformRApi {
+    param([string]$Api, [string]$Path)
+    $response = Invoke-RestMethod -Uri ($Api + $Path) -UseDefaultCredentials -MaximumRedirection 0 -TimeoutSec 10 -ErrorAction Stop
+    $response
+}
+
+function Get-DiagnosticExpiryResult {
+    param($Expires, [int]$WarnDays, [datetimeoffset]$Now, [string]$Suffix = '')
+    $date = ConvertTo-DiagnosticDate $Expires
+    if (-not $date) { return New-DiagnosticResult Warning "No valid expiration date was reported.$Suffix" }
+    $days = [Math]::Floor(($date - $Now).TotalDays)
+    $when = $date.ToLocalTime().ToString('yyyy-MM-dd HH:mm')
+    if ($days -lt 0) { return New-DiagnosticResult Fail "Expired on $when.$Suffix" }
+    $status = if ($days -lt $WarnDays) { 'Warning' } else { 'Pass' }
+    New-DiagnosticResult $status "Expires $when ($days days left; warning below $WarnDays days).$Suffix"
+}
+
+function Get-DiagnosticPlatformRHealth {
+    param($Settings, $Services, [int]$LicenseWarnDays = 30, [int]$HeartbeatMinutes = 15, [datetimeoffset]$Now = [DateTimeOffset]::UtcNow)
+    $licensing = 'PlatformR licensing'
+    $infrastructure = 'PlatformR services'
+    $api = Get-DiagnosticPlatformRApi $Settings
+    if (-not $api) {
+        Invoke-DiagnosticCheck $licensing 'PlatformR API' { New-DiagnosticResult Skipped 'No StifleR/PlatformR API URL is configured in DeployR or the local dashboard.' }
+        return
+    }
+    $denied = 'Could not query the PlatformR API with the current Windows credentials. Check dashboard access for this account.'
+
+    try { $licenses = @(Invoke-DiagnosticPlatformRApi $api '/license/') }
+    catch {
+        $licenses = $null
+        Invoke-DiagnosticCheck $licensing 'License list' { New-DiagnosticResult Warning $denied }
+    }
+    if ($null -ne $licenses) {
+        $products = @($licenses | Where-Object { [int]$_.licenseType -eq 1 })
+        if (-not $products.Count) {
+            Invoke-DiagnosticCheck $licensing 'Product license' { New-DiagnosticResult Fail 'No product license is installed.' }
+        }
+        foreach ($license in $products) {
+            Invoke-DiagnosticCheck $licensing "Product license: $($license.name)" {
+                Get-DiagnosticExpiryResult $license.expirationDate $LicenseWarnDays $Now " Type: $($license.type); licensed nodes: $($license.nodes)."
+            }
+        }
+        $certificateNames = @{ 2 = 'Web Service certificate'; 3 = 'SignalR certificate' }
+        foreach ($license in @($licenses | Where-Object { [int]$_.licenseType -in 2, 3 })) {
+            Invoke-DiagnosticCheck $licensing "License $($certificateNames[[int]$license.licenseType])" {
+                Get-DiagnosticExpiryResult $license.expirationDate $LicenseWarnDays $Now
+            }
+        }
+        if ($products.Count) {
+            Invoke-DiagnosticCheck $licensing 'Licensed nodes' {
+                $licensed = ($products | Measure-Object -Property nodes -Maximum).Maximum
+                try { $used = [int](Invoke-DiagnosticPlatformRApi $api '/serverstats/connected-clients').numberOfClients }
+                catch { return New-DiagnosticResult Warning "Licensed: $licensed. Could not read the connected client count." }
+                $status = if ($used -gt $licensed) { 'Fail' } elseif ($licensed -gt 0 -and $used -ge 0.9 * $licensed) { 'Warning' } else { 'Pass' }
+                New-DiagnosticResult $status "Used: $used; licensed: $licensed. Usage at or above 90% is flagged for review."
+            }
+        }
+    }
+    Invoke-DiagnosticCheck $licensing 'Online services heartbeat' {
+        try { $heartbeat = Invoke-DiagnosticPlatformRApi $api '/online-service/last-heartbeat' }
+        catch { return New-DiagnosticResult Warning $denied }
+        if ($heartbeat.error) { return New-DiagnosticResult Fail "The last heartbeat reported an error: $($heartbeat.error)" }
+        $date = ConvertTo-DiagnosticDate $heartbeat.date
+        if (-not $date) { return New-DiagnosticResult Warning 'No online services heartbeat has been sent.' }
+        $age = $Now - $date
+        $status = if ($age.TotalHours -gt 24) { 'Warning' } else { 'Pass' }
+        New-DiagnosticResult $status "Last sent $($date.ToLocalTime().ToString('yyyy-MM-dd HH:mm')). Older than 24 hours is flagged for review."
+    }
+
+    $types = @{ 1 = 'Beacon'; 2 = 'Action Hub'; 5 = 'Microsoft Connected Cache'; 6 = 'CacheR Server'; 7 = 'StifleR MOM'
+        8 = 'iPXE Anywhere Server'; 9 = 'iPXE 2PXE'; 10 = 'Azure Connection'; 11 = 'DeployR' }
+    try { $registrations = @(Invoke-DiagnosticPlatformRApi $api '/infrastructureService') }
+    catch {
+        Invoke-DiagnosticCheck $infrastructure 'Infrastructure services' { New-DiagnosticResult Warning $denied }
+        return
+    }
+    if ($registrations.Count -eq 1 -and $registrations[0] -is [string]) {
+        Invoke-DiagnosticCheck $infrastructure 'Infrastructure services' { New-DiagnosticResult Warning 'The infrastructure endpoint did not return API records. Check dashboard sign-in.' }
+        return
+    }
+    $local = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+    $localFqdn = "$($local.HostName).$($local.DomainName)".TrimEnd('.')
+    $isLocal = { param($item) $item.hostname -eq $localFqdn -or ($item.hostname -eq $local.HostName -and [string]$item.domain -eq [string]$local.DomainName) }
+    foreach ($expected in @(
+        @{ type = 11; service = 'DeployRService' }
+        @{ type = 8; service = 'iPXEWS' }
+        @{ type = 9; service = '2PXE' }
+    )) {
+        if ($Services.Name -notcontains $expected.service) { continue }
+        Invoke-DiagnosticCheck $infrastructure "$($types[$expected.type]) registration for this server" {
+            $matchesFound = @($registrations | Where-Object { [int]$_.type -eq $expected.type -and (& $isLocal $_) })
+            if (-not $matchesFound.Count) { return New-DiagnosticResult Fail 'The service is installed locally but is not registered in Infrastructure services.' }
+            if ($matchesFound.Count -gt 1) { return New-DiagnosticResult Warning "$($matchesFound.Count) registrations match this server. Review duplicates in Infrastructure services." }
+            New-DiagnosticResult Pass 'Registered in Infrastructure services.'
+        }
+    }
+    if (-not $registrations.Count) {
+        Invoke-DiagnosticCheck $infrastructure 'Infrastructure services' { New-DiagnosticResult Warning 'No infrastructure services are registered.' }
+        return
+    }
+    foreach ($item in $registrations | Sort-Object type, hostname) {
+        $typeName = if ($types.ContainsKey([int]$item.type)) { $types[[int]$item.type] } else { "Type $($item.type)" }
+        $where = if (& $isLocal $item) { 'this server' } else { "$($item.hostname)" }
+        Invoke-DiagnosticCheck $infrastructure "$typeName ($where)" {
+            $version = if ($item.version) { " Version $($item.version)." } else { '' }
+            switch ([int]$item.status) {
+                50 { }
+                10 { return New-DiagnosticResult Fail "Not approved. Approve it in Infrastructure services.$version" }
+                20 { return New-DiagnosticResult Warning "Marked deprecated.$version" }
+                default { return New-DiagnosticResult Warning "Approval status is unknown ($($item.status)).$version" }
+            }
+            if ($item.online -ne $true) { return New-DiagnosticResult Fail "Approved but offline.$version" }
+            $heartbeat = ConvertTo-DiagnosticDate $item.heartbeatDate
+            if (-not $heartbeat) { return New-DiagnosticResult Warning "Approved and online, but no heartbeat was reported.$version" }
+            $age = $Now - $heartbeat
+            $when = $heartbeat.ToLocalTime().ToString('yyyy-MM-dd HH:mm')
+            if ($age.TotalMinutes -gt $HeartbeatMinutes) { return New-DiagnosticResult Warning "Approved and online, but the last heartbeat was $when.$version" }
+            New-DiagnosticResult Pass "Approved and online; last heartbeat $when.$version"
+        }
     }
 }
 
