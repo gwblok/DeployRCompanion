@@ -65,8 +65,7 @@
                                     ToolTipService.ToolTip="Coming soon">
                     <NavigationViewItem.Icon><SymbolIcon Symbol="Bullets" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="WinPE driver packs" Tag="driver-packs" AutomationProperties.AutomationId="DriverPacksNav"
-                                    ToolTipService.ToolTip="Coming soon">
+                <NavigationViewItem Content="WinPE driver packs" Tag="driver-packs" AutomationProperties.AutomationId="DriverPacksNav">
                     <NavigationViewItem.Icon><SymbolIcon Symbol="Setting" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="StifleRNavigationItem" Content="StifleR application" Tag="stifler-application" AutomationProperties.AutomationId="StifleRApplicationNav"
@@ -928,10 +927,17 @@
                     <Grid x:Name="ServerPane" Visibility="Collapsed" RowSpacing="14">
                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                         <Grid ColumnSpacing="12">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <TextBox x:Name="ServerSearchBox" PlaceholderText="Search server items" TextChanged="ServerSearch_TextChanged"
                                      AutomationProperties.AutomationId="ServerSearchBox" />
-                            <Button x:Name="ServerRefreshButton" Grid.Column="1" Content="Refresh server" Click="ServerRefresh_Click"
+                            <ComboBox x:Name="ServerContentTypeFilter" Grid.Column="1" SelectedIndex="0" Visibility="Collapsed"
+                                      SelectionChanged="ServerContentTypeFilter_Changed" AutomationProperties.Name="Content type filter"
+                                      AutomationProperties.AutomationId="ServerContentTypeFilter">
+                                <ComboBoxItem Content="All types" Tag="All" /><ComboBoxItem Content="Application" Tag="Application" />
+                                <ComboBoxItem Content="Operating System" Tag="OperatingSystem" /><ComboBoxItem Content="Driver Pack" Tag="DriverPack" />
+                                <ComboBoxItem Content="Other" Tag="Other" />
+                            </ComboBox>
+                            <Button x:Name="ServerRefreshButton" Grid.Column="2" Content="Refresh server" Click="ServerRefresh_Click"
                                     AutomationProperties.AutomationId="ServerRefreshButton" />
                         </Grid>
                         <Grid Grid.Row="1" ColumnSpacing="18">
@@ -1029,10 +1035,17 @@
                                     AutomationProperties.AutomationId="BulkSelectionHelp"><FontIcon Glyph="&#xE946;" /></Button>
                         </Grid>
                         <Grid Grid.Row="1" ColumnSpacing="12">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <TextBox x:Name="ContentEditSearch" PlaceholderText="Search items, status, or tags (changing search clears selection)"
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <TextBox x:Name="ContentEditSearch" PlaceholderText="Search items, status, or tags (changing filters clears selection)"
                                      TextChanged="ContentEditSearch_Changed" AutomationProperties.AutomationId="ContentEditSearch" />
-                            <Button x:Name="ContentEditRefresh" Grid.Column="1" Content="Refresh editable content" Click="ContentEditRefresh_Click" />
+                            <ComboBox x:Name="ContentEditTypeFilter" Grid.Column="1" SelectedIndex="0" SelectionChanged="ContentEditTypeFilter_Changed"
+                                      ToolTipService.ToolTip="Changing filters clears the selection" AutomationProperties.Name="Content type filter"
+                                      AutomationProperties.AutomationId="ContentEditTypeFilter">
+                                <ComboBoxItem Content="All types" Tag="All" /><ComboBoxItem Content="Application" Tag="Application" />
+                                <ComboBoxItem Content="Operating System" Tag="OperatingSystem" /><ComboBoxItem Content="Driver Pack" Tag="DriverPack" />
+                                <ComboBoxItem Content="Other" Tag="Other" />
+                            </ComboBox>
+                            <Button x:Name="ContentEditRefresh" Grid.Column="2" Content="Refresh editable content" Click="ContentEditRefresh_Click" />
                         </Grid>
                         <ListView x:Name="ContentEditList" Grid.Row="2" SelectionMode="None" HorizontalContentAlignment="Stretch"
                                   AutomationProperties.AutomationId="ContentEditList">

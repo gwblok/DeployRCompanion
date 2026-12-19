@@ -12,6 +12,7 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-19 - Verify editable inventory carries content purposes.
     2026-12-17 - Verify selected content details preserve all item and version metadata.
     2026-12-17 - Test confirmed boot-image regeneration, stale selections and server failures.
     2026-12-17 - Check a timestamp-like tag in an edit request is saved exactly as typed.
@@ -531,7 +532,7 @@ function Invoke-DeployRRestMethod {
     Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.existing", "$env:COMPANION_TEST_LOG.boot"
     Write-Host 'PASS: read-only custom steps/content/boot inventory, named versioned references, empty images, and session reuse'
 
-    $editorItem = @{ id = $contentId; name = 'Shared'; tags = @('keep'); description = 'Preserve item notes' }
+    $editorItem = @{ id = $contentId; name = 'Shared'; contentItemPurpose = 2; tags = @('keep'); description = 'Preserve item notes' }
     $editorItem | ConvertTo-Json | Set-Content "$env:COMPANION_TEST_LOG.editor-item"
     foreach ($number in 1, 2) {
         @{
@@ -544,6 +545,7 @@ function Invoke-DeployRRestMethod {
     $beforeEdits = @(Get-Content $env:COMPANION_TEST_LOG).Count
     $editable = Invoke-FixtureOperation -Name 'editable-inventory' -Action EditInventory -Request $editBase -Session $editSession
     if ($editable.targets.Count -ne 3) { throw 'The editor must expose item tags and both explicit version rows.' }
+    if (($editable.targets | Where-Object { $null -eq $_.versionNo }).purpose -ne '2') { throw 'The editor did not return the item content purpose.' }
     Assert-TracedCommand 'editable-inventory' '$contentItems = Get-DeployRMetadata -Type ContentItem'
     Assert-TracedCommand 'editable-inventory' "`$item = Get-DeployRMetadata -Type ContentItem -Id '$contentId'"
     Assert-NoFixtureWrites -Since $beforeEdits

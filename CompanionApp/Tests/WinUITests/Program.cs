@@ -111,6 +111,18 @@ try
     catch (InvalidDataException) { invalidService = true; }
     Check(invalidService, "An invalid service status was accepted.");
     Console.WriteLine("PASS: Home hostname labeling and accurate stopped/running/paused/pending service diagnostics");
+    foreach (var (filter, purposes) in new (string, string[])[]
+    {
+        ("Application", ["Application", "1"]), ("OperatingSystem", ["OperatingSystem", "0"]),
+        ("DriverPack", ["DriverPack", "Drivers", "2"]), ("Other", ["Other", "3"])
+    })
+    {
+        foreach (var purpose in purposes)
+            Check(ContentPurpose.Matches(purpose, filter), $"Content purpose {purpose} did not match {filter}.");
+        Check(!ContentPurpose.Matches("BootImage", filter), $"Boot-image content was included in {filter}.");
+    }
+    Check(ContentPurpose.Matches("BootImage", "All") && !ContentPurpose.Matches("Application", "Other"),
+        "Content purpose filtering included the wrong items.");
     await AutomationTests.RunAsync(root);
     foreach (var app in ApplicationPackage.Catalog)
     {

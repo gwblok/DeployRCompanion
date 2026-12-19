@@ -60,6 +60,7 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-19 - Verify content-type filtering in inventory and bulk editing.
     2026-12-19 - Verify Git, Chrome, Brave, and LibreOffice application commands.
     2026-12-19 - Verify Obsidian and Sysinternals application commands.
     2026-12-19 - Verify WinDirStat and x64-only new application selections.
@@ -1370,12 +1371,23 @@ function Get-TwoPintProductStatus {
         $v2Id = "ContentEditVersion_${id}_2"
         $otherId = 'c819ff51-72a1-4e3c-bdf3-fcb69cf1bbab'
         @{
-            id = $otherId; name = 'Other fixture'; tags = @('other')
+            id = $otherId; name = 'Other fixture'; contentItemPurpose = 1; tags = @('other')
             versions = @(@{ id = [guid]::NewGuid().ToString(); contentItemId = $otherId; versionNo = 1; status = 'Deprecated'; tags = @('other') })
         } | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $root 'server-content-extra.json')
         Invoke-Control $window 'Id' 'ConnectButton'
         Wait-Text $window 'ConnectionText' 'Connected to https://example.test:7281*'
         Select-Navigation $window 'Id' 'ContentEditNav'
+        Wait-Text $window 'ContentEditCount' '0 selected | 2 content item(s) | 3 version(s)'
+        Select-ComboValue $window 'ContentEditTypeFilter' 'Driver Pack'
+        Wait-Text $window 'ContentEditCount' '0 selected | 1 content item(s) | 2 version(s)'
+        Toggle-Checkbox $window $allId
+        Wait-Text $window 'ContentEditCount' '2 selected*'
+        Select-ComboValue $window 'ContentEditTypeFilter' 'Application'
+        Wait-Text $window 'ContentEditCount' '0 selected | 1 content item(s) | 1 version(s)'
+        Set-Field $window 'ContentEditSearch' 'no match'
+        Wait-Text $window 'ContentEditCount' '0 selected | 0 content item(s) | 0 version(s)'
+        Set-Field $window 'ContentEditSearch' ''
+        Select-ComboValue $window 'ContentEditTypeFilter' 'All types'
         Wait-Text $window 'ContentEditCount' '0 selected | 2 content item(s) | 3 version(s)'
         $group = (Wait-EnabledControl $window 'Id' $groupId).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
         if ($group.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) {
@@ -1494,6 +1506,10 @@ function Get-TwoPintProductStatus {
         Wait-Text $window 'ConnectionText' 'Connected to https://example.test:7281*'
         Select-Navigation $window 'Id' 'ServerContentNav'
         Wait-Text $window 'ServerCount' '1 of 1 server item(s)'
+        Select-ComboValue $window 'ServerContentTypeFilter' 'Application'
+        Wait-Text $window 'ServerCount' 'No items match your search or filters.'
+        Select-ComboValue $window 'ServerContentTypeFilter' 'Driver Pack'
+        Wait-Text $window 'ServerCount' '1 of 1 server item(s)'
         Set-Field $window 'ServerSearchBox' 'WinPE Driver Pack'
         Wait-Text $window 'ServerCount' '1 of 1 server item(s)'
         $contentPath = Join-Path $root 'server-content-item.json'
@@ -1501,8 +1517,9 @@ function Get-TwoPintProductStatus {
         $content.name = 'Different name'
         $content | ConvertTo-Json | Set-Content $contentPath
         Invoke-Control $window 'Id' 'ServerRefreshButton'
-        Wait-Text $window 'ServerCount' 'No items match your search.'
+        Wait-Text $window 'ServerCount' 'No items match your search or filters.'
         Wait-Text $window 'ServerSearchBox' 'WinPE Driver Pack'
+        Wait-ComboSelection $window 'ServerContentTypeFilter' 'Driver Pack'
         $content.name = 'WinPE Driver Pack'
         $content | ConvertTo-Json | Set-Content $contentPath
         Invoke-Control $window 'Id' 'ServerRefreshButton'

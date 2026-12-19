@@ -188,8 +188,12 @@ public sealed partial class MainWindow : Window
         };
         var nextServerSection = tag?.StartsWith("server-", StringComparison.Ordinal) == true ? tag["server-".Length..] : null;
         if (nextServerSection is not null and not "edit" && nextServerSection != serverSection)
+        {
             ServerSearchBox.Text = "";
+            ServerContentTypeFilter.SelectedIndex = 0;
+        }
         serverSection = nextServerSection;
+        ServerContentTypeFilter.Visibility = serverSection == "content" ? Visibility.Visible : Visibility.Collapsed;
         HomePane.Visibility = tag == "home" ? Visibility.Visible : Visibility.Collapsed;
         CatalogPane.Visibility = tag == "steps" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPane.Visibility = tag == "settings" ? Visibility.Visible : Visibility.Collapsed;
@@ -291,9 +295,11 @@ public sealed partial class MainWindow : Window
     {
         if (loading) return;
         var query = ServerSearchBox.Text.Trim();
-        var visible = serverItems.Where(item => item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        var type = serverSection == "content" ? (string)((ComboBoxItem)ServerContentTypeFilter.SelectedItem).Tag : "All";
+        var visible = serverItems.Where(item => ContentPurpose.Matches(item.Purpose, type) &&
+            (item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             item.Summary.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-            item.Id.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+            item.Id.Contains(query, StringComparison.OrdinalIgnoreCase))).ToList();
         ServerList.ItemsSource = visible;
         ServerDetailName.Text = "Select an item";
         ServerDetailId.Text = "";
@@ -305,11 +311,13 @@ public sealed partial class MainWindow : Window
         BootRegenerateCommand.Text = "";
         BootRegenerateCommandPanel.Visibility = Visibility.Collapsed;
         ServerCount.Text = visible.Count == 0
-            ? (serverItems.Count == 0 ? "No items found on the server for this section." : "No items match your search.")
+            ? (serverItems.Count == 0 ? "No items found on the server for this section."
+                : type == "All" ? "No items match your search." : "No items match your search or filters.")
             : $"{visible.Count} of {serverItems.Count} server item(s)";
     }
 
     private void ServerSearch_TextChanged(object sender, TextChangedEventArgs args) => FilterServerInventory();
+    private void ServerContentTypeFilter_Changed(object sender, SelectionChangedEventArgs args) => FilterServerInventory();
 
     private async void ServerList_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
@@ -345,6 +353,7 @@ public sealed partial class MainWindow : Window
             Navigation.SelectedItem = Navigation.MenuItems.OfType<NavigationViewItem>()
                 .Single(item => item.Tag as string == "server-content");
             ServerSearchBox.Text = "";
+            ServerContentTypeFilter.SelectedIndex = 0;
             await RefreshServerInventoryAsync(token);
             var item = serverItems.SingleOrDefault(item => item.Id == id)
                 ?? throw new InvalidDataException($"The referenced content item {id} is no longer available on this server.");
@@ -441,8 +450,10 @@ public sealed partial class MainWindow : Window
     {
         if (loading) return;
         var query = ContentEditSearch.Text.Trim();
+        var type = (string)((ComboBoxItem)ContentEditTypeFilter.SelectedItem).Tag;
         contentEditGroups = contentEditTargets.GroupBy(target => target.ContentId, StringComparer.OrdinalIgnoreCase)
-            .Where(group => group.Any(target => target.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            .Where(group => ContentPurpose.Matches(group.Single(target => target.VersionNo is null).Purpose, type) &&
+                group.Any(target => target.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 target.Summary.Contains(query, StringComparison.OrdinalIgnoreCase)))
             .Select(group => new ContentEditGroup(group.Single(target => target.VersionNo is null),
                 group.Where(target => target.VersionNo is not null))).ToList();
@@ -460,6 +471,7 @@ public sealed partial class MainWindow : Window
     }
 
     private void ContentEditSearch_Changed(object sender, TextChangedEventArgs args) => FilterContentEditor();
+    private void ContentEditTypeFilter_Changed(object sender, SelectionChangedEventArgs args) => FilterContentEditor();
     private async void ContentEditRefresh_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(RefreshContentEditorAsync);
 
     private async void ActivateVersion_Click(object sender, RoutedEventArgs args)
@@ -1094,12 +1106,13 @@ public sealed partial class MainWindow : Window
         RefreshButton.IsEnabled = !value;
         ServerList.IsEnabled = !value;
         ServerSearchBox.IsEnabled = !value;
+        ServerContentTypeFilter.IsEnabled = !value;
         ServerRefreshButton.IsEnabled = !value;
         DeleteContentButton.IsEnabled = !value && connected;
         BootRegenerateButton.IsEnabled = !value && connected;
         ContentVersions.IsEnabled = !value;
         ServerReferences.IsEnabled = !value;
-        foreach (var control in new Control[] { ContentEditList, ContentEditSearch, ContentEditRefresh, ContentEditStatus, ContentEditTagMode, ContentEditTags })
+        foreach (var control in new Control[] { ContentEditList, ContentEditSearch, ContentEditTypeFilter, ContentEditRefresh, ContentEditStatus, ContentEditTagMode, ContentEditTags })
             control.IsEnabled = !value;
         UpdateContentEditSelection();
         ConnectButton.IsEnabled = !value;

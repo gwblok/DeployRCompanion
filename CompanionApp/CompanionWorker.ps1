@@ -37,6 +37,7 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-19 - Include content purposes in inventory and bulk-edit targets for filtering.
     2026-12-18 - Pass the optional detected StifleR SQL History selection to full backups.
     2026-12-18 - Pass optional DeployR content, StifleR and iPXE selections to full server backups.
     2026-12-18 - Add WinGet identity-conflict reporting, architecture-scoped duplicate checks, and append-only uploads with stale checks.
@@ -373,7 +374,7 @@ function Get-CompanionInventory {
                     }
                 }
                 @{
-                    id = [string]$content.id; name = [string]$content.name
+                    id = [string]$content.id; name = [string]$content.name; purpose = [string]$content.contentItemPurpose
                     summary = "$($content.contentItemType) | $($content.contentItemPurpose)"
                     details = @(
                         [string]$content.description
@@ -441,7 +442,8 @@ function Get-ContentEditTargets {
         Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem'; Id = [string]$content.id }) -Assign '$item' -Why 'Reads one item with its versions and tags. Companion repeats this for every content item; only the first is shown.' -Once 'edit-item-detail'
         $detail = Get-DeployRMetadata -Type ContentItem -Id $content.id -ErrorAction Stop
         if ([string]$detail.id -ne [string]$content.id) { throw 'The server returned a different content item.' }
-        @{ contentId = [string]$detail.id; name = [string]$detail.name; versionNo = $null; status = ''; tags = @($detail.tags | Where-Object { $_ }) }
+        @{ contentId = [string]$detail.id; name = [string]$detail.name; purpose = [string]$detail.contentItemPurpose
+            versionNo = $null; status = ''; tags = @($detail.tags | Where-Object { $_ }) }
         foreach ($version in @($detail.versions | Where-Object { $_ } | Sort-Object versionNo -Descending)) {
             @{
                 contentId = [string]$detail.id; name = [string]$detail.name; versionNo = [int]$version.versionNo

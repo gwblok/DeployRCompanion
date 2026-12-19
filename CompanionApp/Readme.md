@@ -1114,13 +1114,15 @@ Content metadata updates require permission to edit the corresponding content
 items/versions on the connected DeployR server. No content files are uploaded.
 
 1. In **Content items**, select an item and choose **Activate version** beside
-   the desired version. Review the confirmation before applying the status change.
+   the desired version. Filter by content type and search together to narrow the
+   list. Review the confirmation before applying the status change.
 2. For multiple changes, open **Bulk edit content**. This loads full metadata
    for each content item and can take longer on large servers.
 3. Use **Item tags** for content-item tags. Expand an item to select individual
    versions, or choose **Select all versions** without selecting item tags.
    Searches match item names, statuses, and tags and show all versions of matching
-   items. No versions are selected automatically. Changing the search filter or
+   items. The content-type filter can be combined with search. No versions are
+   selected automatically. Changing either filter or
    refreshing clears the selection.
 4. Choose a version status (**Active**, **In development**, **Deprecated**, or
    no change) and/or a tag operation (**Add**, **Remove**, **Replace all**,

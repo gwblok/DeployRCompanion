@@ -131,6 +131,7 @@ public sealed class ServerInventoryItem
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
+    public string Purpose { get; set; } = "";
     public string Summary { get; set; } = "";
     public string Details { get; set; } = "";
     public Dictionary<string, JsonElement> Metadata { get; set; } = [];
@@ -143,6 +144,7 @@ public sealed class ContentEditTarget
 {
     public string ContentId { get; set; } = "";
     public string Name { get; set; } = "";
+    public string Purpose { get; set; } = "";
     public int? VersionNo { get; set; }
     public string Status { get; set; } = "";
     public List<string> Tags { get; set; } = [];
@@ -158,6 +160,20 @@ public sealed class ContentEditTarget
     public string DetailsAutomationId => $"ContentVersionDetails_{VersionNo}";
     public string MetadataDetails => ContentMetadataFormatter.Format(Metadata, false);
     public override string ToString() => Title;
+}
+
+public static class ContentPurpose
+{
+    public static bool Matches(string purpose, string filter) => filter switch
+    {
+        "All" => true,
+        "Application" => purpose.Equals("Application", StringComparison.OrdinalIgnoreCase) || purpose == "1",
+        "OperatingSystem" => purpose.Equals("OperatingSystem", StringComparison.OrdinalIgnoreCase) || purpose == "0",
+        "DriverPack" => purpose.Equals("DriverPack", StringComparison.OrdinalIgnoreCase) ||
+            purpose.Equals("Drivers", StringComparison.OrdinalIgnoreCase) || purpose == "2",
+        "Other" => purpose.Equals("Other", StringComparison.OrdinalIgnoreCase) || purpose == "3",
+        _ => throw new InvalidDataException($"Unsupported content purpose filter: {filter}.")
+    };
 }
 
 public sealed class ContentEditSelection(ContentEditTarget target) : INotifyPropertyChanged
