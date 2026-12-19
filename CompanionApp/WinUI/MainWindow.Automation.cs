@@ -46,7 +46,7 @@ public sealed partial class MainWindow
         {
             var selected = new CheckBox { Content = app.Name };
             AutomationProperties.SetAutomationId(selected, $"AutomationSelect_{app.Id}");
-            var architecture = new ComboBox { Header = "Architecture", ItemsSource = app.Architectures, SelectedIndex = 0, MinWidth = 100 };
+            var architecture = new ComboBox { Header = "Architecture", ItemsSource = ApplicationPackage.NewArchitectures, SelectedIndex = 0, MinWidth = 100 };
             AutomationProperties.SetAutomationId(architecture, $"AutomationArchitecture_{app.Id}");
             var language = new ComboBox
             {
@@ -225,7 +225,9 @@ public sealed partial class MainWindow
         {
             var app = job?.Applications.SingleOrDefault(app => app.AppId == fields.Definition.Id);
             fields.Selected.IsChecked = app is not null;
-            fields.Architecture.SelectedItem = app?.Architecture ?? fields.Definition.Architectures[0];
+            fields.Architecture.ItemsSource = app is not null && app.Architecture != "x64"
+                ? new[] { "x64", app.Architecture } : ApplicationPackage.NewArchitectures;
+            fields.Architecture.SelectedItem = app?.Architecture ?? "x64";
             fields.Language.SelectedItem = fields.Definition.Localized ? app?.Language ?? "en-US" : "Not applicable";
             fields.ContentId = app?.ContentId ?? "";
             fields.Binding.Text = app is null ? "Existing item resolved when saved." : $"Bound content GUID: {app.ContentId}";

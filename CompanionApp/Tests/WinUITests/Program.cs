@@ -114,6 +114,7 @@ try
     await AutomationTests.RunAsync(root);
     foreach (var app in ApplicationPackage.Catalog)
     {
+        if (app.Id == "sysinternals") continue;
         foreach (var architecture in app.Architectures)
         {
             var options = new ApplicationSettings { Architecture = architecture };
@@ -122,6 +123,11 @@ try
                 "notepad-plus-plus" => $"npp.1.2.3.Installer{(architecture == "x64" ? ".x64" : "")}.exe",
                 "7zip" => $"7z123{(architecture == "x64" ? "-x64" : "")}.msi",
                 "jiffshot" => $"Devolutions.Jiffshot-windows-{architecture}-1.2.3.msi",
+                "powertoys" => $"PowerToysSetup-1.2.3.0-{architecture}.exe",
+                "windirstat" => $"WinDirStat-{architecture}.msi",
+                "obsidian" => "Obsidian-1.2.3.exe",
+                "git" => "Git-1.2.3-64-bit.exe",
+                "brave" => "BraveBrowserStandaloneSetup.exe",
                 "paintdotnet" => $"paint.net.1.2.3.winmsi.{architecture}.zip",
                 "obs" => $"OBS-Studio-1.2.3-Windows-{architecture}-Installer.exe",
                 _ => ""
@@ -130,9 +136,14 @@ try
                 ? """{"LATEST_FIREFOX_VERSION":"1.2.3","LATEST_THUNDERBIRD_VERSION":"1.2.3"}"""
                 : app.Id == "vscode" ? $$"""{"productVersion":"1.2.3","url":"https://vscode.download.prss.microsoft.com/installer.exe","sha256hash":"{{new string('a', 64)}}"}"""
                 : app.Id == "vlc" ? "<a>vlc-1.2.3.tar.xz</a>"
+                : app.Id == "rdm" ? """<a href="https://cdn.devolutions.net/download/Setup.RemoteDesktopManager.win-x64.1.2.3.0.msi">MSI</a>"""
+                : app.Id == "chrome" ? """[{"version":"1.2.3"}]"""
+                : app.Id == "libreoffice" ? """<a href="1.2.3/">1.2.3/</a>"""
+                : app.Id == "git" ? $$"""{"tag_name":"v1.2.3.windows.1","assets":[{"name":"{{asset}}","browser_download_url":"https://github.com/git-for-windows/git/releases/download/v1.2.3.windows.1/{{asset}}","digest":"sha256:{{new string('a', 64)}}"}]}"""
+                : app.Id == "windirstat" ? $$"""{"tag_name":"release/v1.2.3","assets":[{"name":"{{asset}}","browser_download_url":"https://github.com/windirstat/windirstat/releases/download/release/v1.2.3/{{asset}}","digest":"sha256:{{new string('a', 64)}}"}]}"""
                 : $$"""{"tag_name":"v1.2.3","assets":[{"name":"{{asset}}","browser_download_url":"https://github.com/vendor/app/releases/download/v1.2.3/{{asset}}","digest":"sha256:{{new string('a', 64)}}"}]}""";
             var release = ApplicationPackage.ReadRelease(app, options, metadata);
-            Check(release.Version == "1.2.3" && release.Url.Scheme == "https", $"{app.Name} {architecture} metadata was not resolved.");
+            Check(release.Version == (app.Id is "rdm" or "powertoys" ? "1.2.3.0" : "1.2.3") && release.Url.Scheme == "https", $"{app.Name} {architecture} metadata was not resolved.");
             if (app.Id == "vlc") Check(release.Url.AbsolutePath.Contains(architecture == "x64" ? "/win64/" : "/win32/"), "VLC installer architecture was not matched.");
             if (app.Repository is not null)
             {
@@ -143,6 +154,106 @@ try
             }
         }
     }
+    var rdm = ApplicationPackage.Catalog.Single(app => app.Id == "rdm");
+    var rdmSettings = new ApplicationSettings();
+    var rdmRelease = ApplicationPackage.ReadRelease(rdm, rdmSettings, """
+        <a href="https://cdn.devolutions.net/download/Setup.RemoteDesktopManager.win-x64.2026.9.9.0.msi">Maintenance</a>
+        <a href='https://cdn.devolutions.net/download/Setup.RemoteDesktopManager.win-x64.2026.10.1.0.msi'>Current</a>
+        <a href="https://example.test/download/Setup.RemoteDesktopManager.win-x64.9999.1.1.0.msi">Untrusted</a>
+        <a href="https://cdn.devolutions.net/download/Setup.RemoteDesktopManager.win-arm64.9999.1.1.0.msi">Other architecture</a>
+        """);
+    Check(rdmRelease.Version == "2026.10.1.0" &&
+        rdmRelease.Url.AbsoluteUri == "https://cdn.devolutions.net/download/Setup.RemoteDesktopManager.win-x64.2026.10.1.0.msi",
+        "Remote Desktop Manager did not select the newest official x64 MSI numerically.");
+    foreach (var invalid in new[] {
+        "<html>No installers</html>",
+        """<a href="https://cdn.devolutions.net.example.test/download/Setup.RemoteDesktopManager.win-x64.2026.1.1.0.msi">Bad host</a>""",
+        """<a href="http://cdn.devolutions.net/download/Setup.RemoteDesktopManager.win-x64.2026.1.1.0.msi">Insecure</a>"""
+    })
+    {
+        var rejectedRdmLink = false;
+        try { ApplicationPackage.ReadRelease(rdm, rdmSettings, invalid); }
+        catch (InvalidDataException) { rejectedRdmLink = true; }
+        Check(rejectedRdmLink, "Remote Desktop Manager accepted an absent or untrusted MSI link.");
+    }
+    var unsupportedRdmArchitecture = false;
+    try { await ApplicationPackage.GetReleaseAsync(rdm, new ApplicationSettings { Architecture = "arm64" }, CancellationToken.None); }
+    catch (InvalidDataException) { unsupportedRdmArchitecture = true; }
+    Check(unsupportedRdmArchitecture, "Remote Desktop Manager accepted an unsupported architecture.");
+    var powerToys = ApplicationPackage.Catalog.Single(app => app.Id == "powertoys");
+    const string powerToysMetadata = """
+        {"tag_name":"v0.102.3290","assets":[
+        {"name":"PowerToysUserSetup-0.102.3290.0-x64.exe","browser_download_url":"https://github.com/microsoft/PowerToys/user.exe"},
+        {"name":"PowerToysSetup-0.102.3290.0-x64.exe","browser_download_url":"https://github.com/microsoft/PowerToys/machine-x64.exe"},
+        {"name":"PowerToysSetup-0.102.3290.0-arm64.exe","browser_download_url":"https://github.com/microsoft/PowerToys/machine-arm64.exe"},
+        {"name":"PowerToysSetup-0.102.3291.0-x64.exe","browser_download_url":"https://github.com/microsoft/PowerToys/wrong-version.exe"}]}
+        """;
+    foreach (var architecture in powerToys.Architectures)
+    {
+        var release = ApplicationPackage.ReadRelease(powerToys, new ApplicationSettings { Architecture = architecture }, powerToysMetadata);
+        Check(release.Version == "0.102.3290.0" && release.Url.AbsolutePath.EndsWith($"machine-{architecture}.exe"),
+            $"PowerToys did not choose the version-matched machine-wide {architecture} installer.");
+    }
+    var onlyUserInstaller = false;
+    try { ApplicationPackage.ReadRelease(powerToys, new ApplicationSettings(), """
+        {"tag_name":"v0.102.3290","assets":[
+        {"name":"PowerToysUserSetup-0.102.3290.0-x64.exe","browser_download_url":"https://github.com/microsoft/PowerToys/user.exe"}]}
+        """); }
+    catch (InvalidDataException) { onlyUserInstaller = true; }
+    Check(onlyUserInstaller, "PowerToys accepted a per-user installer instead of a machine-wide installer.");
+    Check(ApplicationPackage.InstallCommand(powerToys, "PowerToysSetup-0.102.3290.0-x64.exe") ==
+        "\"PowerToysSetup-0.102.3290.0-x64.exe\" /quiet /norestart", "PowerToys silent install command is incorrect.");
+    var windirstat = ApplicationPackage.Catalog.Single(app => app.Id == "windirstat");
+    var windirstatRelease = ApplicationPackage.ReadRelease(windirstat, new ApplicationSettings(), """
+        {"tag_name":"release/v2.9.3","assets":[
+        {"name":"WinDirStat-x86.msi","browser_download_url":"https://github.com/windirstat/windirstat/releases/download/release/v2.9.3/WinDirStat-x86.msi"},
+        {"name":"WinDirStat-x64.msi","browser_download_url":"https://github.com/windirstat/windirstat/releases/download/release/v2.9.3/WinDirStat-x64.msi"},
+        {"name":"WinDirStat.zip","browser_download_url":"https://github.com/windirstat/windirstat/releases/download/release/v2.9.3/WinDirStat.zip"}]}
+        """);
+    Check(windirstatRelease.Version == "2.9.3" && windirstatRelease.Url.AbsolutePath.EndsWith("/WinDirStat-x64.msi"),
+        "WinDirStat did not select the x64 MSI or parse the release tag.");
+    var obsidian = ApplicationPackage.Catalog.Single(app => app.Id == "obsidian");
+    Check(ApplicationPackage.InstallCommand(obsidian, "Obsidian-1.15.1.exe") == "\"Obsidian-1.15.1.exe\" /S /allusers",
+        "Obsidian's machine-wide silent installation command is incorrect.");
+    var git = ApplicationPackage.Catalog.Single(app => app.Id == "git");
+    var gitRevision = ApplicationPackage.ReadRelease(git, new ApplicationSettings(), """
+        {"tag_name":"v2.56.1.windows.2","assets":[
+        {"name":"Git-2.56.1.2-64-bit.exe","browser_download_url":"https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-64-bit.exe"},
+        {"name":"Git-2.56.1.2-arm64.exe","browser_download_url":"https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-arm64.exe"}]}
+        """);
+    Check(gitRevision.Version == "2.56.1.2" && gitRevision.Url.AbsolutePath.EndsWith("Git-2.56.1.2-64-bit.exe"),
+        "Git for Windows did not resolve the x64 installer and Windows revision.");
+    var brave = ApplicationPackage.Catalog.Single(app => app.Id == "brave");
+    Check(ApplicationPackage.InstallCommand(brave, "BraveBrowserStandaloneSetup.exe") ==
+        "\"BraveBrowserStandaloneSetup.exe\" /silent /install", "Brave's machine-wide silent command is incorrect.");
+    var libreoffice = ApplicationPackage.Catalog.Single(app => app.Id == "libreoffice");
+    var libreofficeRelease = ApplicationPackage.ReadRelease(libreoffice, new ApplicationSettings(),
+        """<a href="26.2.10/">older</a><a href="26.8.3/">latest</a><a href="26.8.2/">previous</a>""");
+    Check(libreofficeRelease.Version == "26.8.3" && libreofficeRelease.Url.Host == "ftp.osuosl.org",
+        "LibreOffice did not select the newest stable x64 MSI.");
+    var expectedLibreHash = new string('a', 64);
+    Check(ApplicationPackage.ReadLibreOfficeChecksum("26.8.3", $"{expectedLibreHash}  LibreOffice_26.8.3_Win_x86-64.msi\n") == expectedLibreHash,
+        "LibreOffice did not accept the matching vendor checksum.");
+    var rejectedLibreHash = false;
+    try { ApplicationPackage.ReadLibreOfficeChecksum("26.8.3", $"{expectedLibreHash}  wrong.msi"); }
+    catch (InvalidDataException) { rejectedLibreHash = true; }
+    Check(rejectedLibreHash, "LibreOffice accepted a checksum for the wrong installer.");
+    var sysinternals = ApplicationPackage.Catalog.Single(app => app.Id == "sysinternals");
+    var suiteTime = new DateTimeOffset(2026, 12, 15, 16, 12, 40, TimeSpan.Zero);
+    var suite = ApplicationPackage.SysinternalsRelease(suiteTime, "\"suite-etag\"");
+    Check(suite.Version == "2026.12.15.161240" && suite.ETag == "\"suite-etag\"" &&
+        suite.Url.AbsoluteUri == "https://download.sysinternals.com/files/SysinternalsSuite.zip",
+        "Sysinternals did not derive its version from the archive's UTC modification time.");
+    foreach (var metadata in new (DateTimeOffset? Time, string? Tag)[] { (null, "\"tag\""), (suiteTime, null), (suiteTime, "W/\"tag\"") })
+    {
+        var rejectedSuiteMetadata = false;
+        try { ApplicationPackage.SysinternalsRelease(metadata.Time, metadata.Tag); }
+        catch (InvalidDataException) { rejectedSuiteMetadata = true; }
+        Check(rejectedSuiteMetadata, "Sysinternals accepted missing or weak update metadata.");
+    }
+    Check(ApplicationPackage.InstallCommand(sysinternals, "SysinternalsSuite.zip") ==
+        "powershell.exe -NoProfile -NonInteractive -Command \"Expand-Archive -LiteralPath 'SysinternalsSuite.zip' -DestinationPath 'C:\\SysInternals' -Force -ErrorAction Stop\"",
+        "Sysinternals extraction command is incorrect.");
     Check(ApplicationPackage.ParseVersion("1.2") == ApplicationPackage.ParseVersion("1.2.0.0"), "Application versions were not normalized for comparison.");
     var installerFixture = Path.Combine(root, "bad.exe");
     File.WriteAllText(installerFixture, "<html>download failed</html>");
@@ -165,6 +276,44 @@ try
     var msiBytes = new byte[] { 0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1 };
     var msiHash = Convert.ToHexString(SHA256.HashData(msiBytes));
     var progressFixture = new Progress<string>(_ => { });
+    using (var http = new HttpClient(new FixtureDownloadHandler(msiBytes, lastModified: suiteTime.AddSeconds(1), etag: suite.ETag)))
+    {
+        var rejectedChangedSuite = false;
+        try { await ApplicationPackage.PrepareAsync(sysinternals, suite, root, progressFixture, CancellationToken.None, "pwsh.exe", http); }
+        catch (InvalidDataException) { rejectedChangedSuite = true; }
+        Check(rejectedChangedSuite, "Sysinternals accepted a download whose metadata changed after lookup.");
+    }
+    using (var maliciousSuiteStream = new MemoryStream())
+    {
+        using (var archive = new ZipArchive(maliciousSuiteStream, ZipArchiveMode.Create, true))
+        {
+            using (var entry = archive.CreateEntry("tool.exe").Open()) entry.Write(msiBytes);
+            using (var entry = archive.CreateEntry("script.ps1").Open()) entry.Write(msiBytes);
+        }
+        using var http = new HttpClient(new FixtureDownloadHandler(maliciousSuiteStream.ToArray(), lastModified: suiteTime, etag: suite.ETag));
+        var rejectedSuiteContent = false;
+        try { await ApplicationPackage.PrepareAsync(sysinternals, suite, root, progressFixture, CancellationToken.None, "pwsh.exe", http); }
+        catch (InvalidDataException) { rejectedSuiteContent = true; }
+        Check(rejectedSuiteContent, "Sysinternals accepted an unexpected script inside the archive.");
+    }
+    using (var unsignedSuiteStream = new MemoryStream())
+    {
+        using (var archive = new ZipArchive(unsignedSuiteStream, ZipArchiveMode.Create, true))
+        using (var entry = archive.CreateEntry("unsigned.exe").Open()) entry.Write(msiBytes);
+        using var http = new HttpClient(new FixtureDownloadHandler(unsignedSuiteStream.ToArray(), lastModified: suiteTime, etag: suite.ETag));
+        var rejectedUnsignedSuite = false;
+        try { await ApplicationPackage.PrepareAsync(sysinternals, suite, root, progressFixture, CancellationToken.None, "pwsh.exe", http); }
+        catch (InvalidDataException) { rejectedUnsignedSuite = true; }
+        Check(rejectedUnsignedSuite, "Sysinternals accepted an unsigned executable.");
+    }
+    using (var http = new HttpClient(new FixtureDownloadHandler(msiBytes,
+        "attachment; filename=\"SysinternalsSuite'payload.zip\"", suiteTime, suite.ETag)))
+    {
+        var rejectedSuiteFilename = false;
+        try { await ApplicationPackage.PrepareAsync(sysinternals, suite, root, progressFixture, CancellationToken.None, "pwsh.exe", http); }
+        catch (InvalidDataException) { rejectedSuiteFilename = true; }
+        Check(rejectedSuiteFilename, "Sysinternals accepted an unexpected filename in its extraction command.");
+    }
     var firefox = ApplicationPackage.Catalog.Single(app => app.Id == "firefox");
     using (var http = new HttpClient(new FixtureDownloadHandler(msiBytes)))
     {
@@ -176,6 +325,20 @@ try
             File.ReadAllBytes(Path.Combine(prepared.Folder, prepared.InstallerFile)).SequenceEqual(msiBytes),
             "Firefox filename or installation command did not preserve the downloaded MSI.");
     }
+    using (var http = new HttpClient(new FixtureDownloadHandler(msiBytes)))
+    {
+        var prepared = await ApplicationPackage.PrepareAsync(rdm, rdmRelease with { Sha256 = msiHash }, root, progressFixture, CancellationToken.None, "pwsh.exe", http);
+        Check(prepared.InstallerFile == "Setup.RemoteDesktopManager.win-x64.2026.10.1.0.msi" &&
+            prepared.InstallationCommand == $"msiexec.exe /i \"{prepared.InstallerFile}\" /qn /norestart",
+            "Remote Desktop Manager did not preserve its MSI filename or silent installation command.");
+    }
+    using (var http = new HttpClient(new FixtureDownloadHandler(msiBytes)))
+    {
+        var prepared = await ApplicationPackage.PrepareAsync(windirstat, windirstatRelease with { Sha256 = msiHash }, root, progressFixture, CancellationToken.None, "pwsh.exe", http);
+        Check(prepared.InstallerFile == "WinDirStat-x64.msi" &&
+            prepared.InstallationCommand == "msiexec.exe /i \"WinDirStat-x64.msi\" /qn /norestart",
+            "WinDirStat did not preserve its MSI filename or silent installation command.");
+    }
     using (var http = new HttpClient(new FixtureDownloadHandler(dos, "attachment; filename=\"VSCode Setup 1.2.3.exe\"")))
     {
         var app = ApplicationPackage.Catalog.Single(item => item.Id == "vscode");
@@ -185,6 +348,16 @@ try
         Check(prepared.InstallerFile == "VSCode Setup 1.2.3.exe" &&
             prepared.InstallationCommand == "\"VSCode Setup 1.2.3.exe\" /VERYSILENT /NORESTART /MERGETASKS=!runcode",
             "The response filename or EXE installation command was not preserved.");
+    }
+    using (var http = new HttpClient(new FixtureDownloadHandler(dos)))
+    {
+        var release = new ApplicationRelease("0.102.3290.0",
+            new Uri("https://github.com/microsoft/PowerToys/releases/download/v0.102.3290/PowerToysSetup-0.102.3290.0-x64.exe"),
+            Convert.ToHexString(SHA256.HashData(dos)));
+        var prepared = await ApplicationPackage.PrepareAsync(powerToys, release, root, progressFixture, CancellationToken.None, "pwsh.exe", http);
+        Check(prepared.InstallerFile == "PowerToysSetup-0.102.3290.0-x64.exe" &&
+            prepared.InstallationCommand == $"\"{prepared.InstallerFile}\" /quiet /norestart",
+            "PowerToys did not preserve the EXE filename or silent installation command.");
     }
     using var archiveStream = new MemoryStream();
     using (var archive = new ZipArchive(archiveStream, ZipArchiveMode.Create, true))
@@ -1055,7 +1228,8 @@ static async Task<string> PowerShellAsync(string script, string settingsPath, st
     return await output;
 }
 
-sealed class FixtureDownloadHandler(byte[] bytes, string? contentDisposition = null) : HttpMessageHandler
+sealed class FixtureDownloadHandler(byte[] bytes, string? contentDisposition = null,
+    DateTimeOffset? lastModified = null, string? etag = null) : HttpMessageHandler
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -1066,6 +1240,13 @@ sealed class FixtureDownloadHandler(byte[] bytes, string? contentDisposition = n
         };
         if (contentDisposition is not null)
             response.Content.Headers.TryAddWithoutValidation("Content-Disposition", contentDisposition);
+        if (lastModified is not null) response.Content.Headers.LastModified = lastModified;
+        if (etag is not null)
+        {
+            if (request.Headers.IfMatch.SingleOrDefault()?.ToString() != etag)
+                throw new InvalidDataException("Conditional download omitted the expected ETag.");
+            response.Headers.ETag = System.Net.Http.Headers.EntityTagHeaderValue.Parse(etag);
+        }
         return Task.FromResult(response);
     }
 }

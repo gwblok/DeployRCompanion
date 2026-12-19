@@ -60,6 +60,11 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-19 - Verify Git, Chrome, Brave, and LibreOffice application commands.
+    2026-12-19 - Verify Obsidian and Sysinternals application commands.
+    2026-12-19 - Verify WinDirStat and x64-only new application selections.
+    2026-12-19 - Verify the PowerToys application card and machine-wide installer command.
+    2026-12-19 - Verify the Remote Desktop Manager application card and MSI command.
     2026-12-18 - Verify Server backup navigation and removal of the database-only page.
     2026-12-18 - Verify full backup defaults and detected SQL History availability.
     2026-12-18 - Verify optional content and product controls on the full backup page.
@@ -544,16 +549,64 @@ function Wait-ComboSelection {
     throw "Combo '$Id' did not select '$Expected'. Last selection: '$actual'."
 }
 
+function Assert-X64Only {
+    param($Window, [string]$Id)
+    $combo = Wait-EnabledControl $Window 'Id' $Id
+    $scrollItem = $null
+    if ($combo.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scrollItem)) { $scrollItem.ScrollIntoView() }
+    $expand = $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $expand.Expand()
+    try {
+        $items = $combo.FindAll([Windows.Automation.TreeScope]::Descendants,
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem))
+        if ($items.Count -ne 1 -or $items[0].Current.Name -ne 'x64') { throw "Combo '$Id' offers a non-x64 architecture." }
+    } finally { $expand.Collapse() }
+}
+
 function Test-ApplicationTags {
     param($Window, [string]$Root)
     Open-Applications $Window
-    (Find-Control $Window 'Id' 'Application_vscode').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    (Wait-EnabledControl $Window 'Id' 'Application_rdm').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Wait-ComboSelection $Window 'ApplicationArchitecture_rdm' 'x64'
+    Assert-X64Only $Window 'ApplicationArchitecture_rdm'
+    Wait-Text $Window 'ApplicationInstallHint_rdm' '*msiexec.exe /i "installer-filename.msi" /qn /norestart'
+    Wait-Text $Window 'ApplicationVersionTags_rdm' 'Windows, x64'
+    (Wait-EnabledControl $Window 'Id' 'Application_powertoys').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Wait-ComboSelection $Window 'ApplicationArchitecture_powertoys' 'x64'
+    Assert-X64Only $Window 'ApplicationArchitecture_powertoys'
+    Wait-Text $Window 'ApplicationInstallHint_powertoys' '*"installer-filename.exe" /quiet /norestart'
+    Wait-Text $Window 'ApplicationVersionTags_powertoys' 'Windows, x64'
+    (Wait-EnabledControl $Window 'Id' 'Application_windirstat').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Wait-ComboSelection $Window 'ApplicationArchitecture_windirstat' 'x64'
+    Assert-X64Only $Window 'ApplicationArchitecture_windirstat'
+    Wait-Text $Window 'ApplicationInstallHint_windirstat' '*msiexec.exe /i "installer-filename.msi" /qn /norestart'
+    Wait-Text $Window 'ApplicationVersionTags_windirstat' 'Windows, x64'
+    (Wait-EnabledControl $Window 'Id' 'Application_obsidian').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Wait-ComboSelection $Window 'ApplicationArchitecture_obsidian' 'x64'
+    Wait-Text $Window 'ApplicationInstallHint_obsidian' '*"installer-filename.exe" /S /allusers'
+    (Wait-EnabledControl $Window 'Id' 'Application_sysinternals').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Wait-ComboSelection $Window 'ApplicationArchitecture_sysinternals' 'x64'
+    Wait-Text $Window 'ApplicationInstallHint_sysinternals' "*Expand-Archive*SysinternalsSuite.zip*C:\SysInternals*"
+    (Wait-EnabledControl $Window 'Id' 'Application_git').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Wait-ComboSelection $Window 'ApplicationArchitecture_git' 'x64'
+    Wait-Text $Window 'ApplicationInstallHint_git' '*"installer-filename.exe" /SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+    (Wait-EnabledControl $Window 'Id' 'Application_chrome').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Wait-ComboSelection $Window 'ApplicationArchitecture_chrome' 'x64'
+    Wait-Text $Window 'ApplicationInstallHint_chrome' '*msiexec.exe /i "installer-filename.msi" /qn /norestart'
+    (Wait-EnabledControl $Window 'Id' 'Application_brave').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Wait-ComboSelection $Window 'ApplicationArchitecture_brave' 'x64'
+    Wait-Text $Window 'ApplicationInstallHint_brave' '*"installer-filename.exe" /silent /install'
+    (Wait-EnabledControl $Window 'Id' 'Application_libreoffice').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Wait-ComboSelection $Window 'ApplicationArchitecture_libreoffice' 'x64'
+    Wait-Text $Window 'ApplicationInstallHint_libreoffice' '*msiexec.exe /i "installer-filename.msi" /qn /norestart'
+    (Wait-EnabledControl $Window 'Id' 'Application_vscode').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Assert-X64Only $Window 'ApplicationArchitecture_vscode'
     Wait-Text $Window 'ApplicationInstallHint_vscode' 'Example installation command (actual filename is determined at download):*'
     Wait-Text $Window 'ApplicationVersionTags_vscode' 'Windows, x64'
     Wait-Text $Window 'ApplicationAutomationTags_vscode' '*Scheduled Tasks*version tags: x64.*'
     Set-Field $Window 'ApplicationVersionTags_vscode' 'Pilot, X64, Windows, x64'
-    Select-ComboValue $Window 'ApplicationArchitecture_vscode' 'arm64'
-    Wait-Text $Window 'ApplicationVersionTags_vscode' 'Pilot, Windows, arm64'
+    (Find-Control $Window 'Id' 'ApplicationItemTags_vscode').SetFocus()
+    Wait-Text $Window 'ApplicationVersionTags_vscode' 'Pilot, Windows, x64'
     if ((Find-Control $Window 'Id' 'ApplicationAutomationTags_vscode').Current.Name -like '*Language:*') {
         throw 'Nonlocalized applications must not require a language tag.'
     }
@@ -572,26 +625,26 @@ function Test-ApplicationTags {
     (Find-Control $Window 'Id' 'Application_firefox').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     Wait-Text $Window 'ApplicationItemTags_firefox' 'Existing item'
     Wait-Text $Window 'ApplicationVersionTags_firefox' 'Existing version, Windows, x64, en-US'
-    Select-ComboValue $Window 'ApplicationArchitecture_firefox' 'x86'
-    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Existing version, Windows, x86, en-US'
+    Wait-ComboSelection $Window 'ApplicationArchitecture_firefox' 'x64'
+    Assert-X64Only $Window 'ApplicationArchitecture_firefox'
     Select-ComboValue $Window 'ApplicationLanguage_firefox' 'de'
-    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Existing version, Windows, x86, de'
-    Wait-Text $Window 'ApplicationAutomationTags_firefox' '*version tags: x86, de.*'
+    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Existing version, Windows, x64, de'
+    Wait-Text $Window 'ApplicationAutomationTags_firefox' '*version tags: x64, de.*'
     Save-TaskScreenshot $Window 'application-tags'
     Select-ComboValue $Window 'ApplicationLanguage_firefox' 'es-ES'
-    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Existing version, Windows, x86, es-ES'
+    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Existing version, Windows, x64, es-ES'
     Select-ComboValue $Window 'ApplicationLanguage_firefox' 'de'
     Set-Field $Window 'ApplicationVersionTags_firefox' 'Pilot, en-US, Language:fr, de, Windows, x86'
     (Find-Control $Window 'Id' 'ApplicationItemTags_firefox').SetFocus()
-    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Pilot, Windows, x86, de'
+    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Pilot, Windows, x64, de'
     (Find-Control $Window 'Id' 'ApplicationVersionTags_firefox').SetFocus()
     Set-Field $Window 'ApplicationVersionTags_firefox' ''
     (Find-Control $Window 'Id' 'ApplicationItemTags_firefox').SetFocus()
-    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Windows, x86, de'
+    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Windows, x64, de'
     Invoke-Control $Window 'Id' 'ApplicationsRefresh'
     Open-Applications $Window
-    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Windows, x86, de'
-    Wait-Text $Window 'ApplicationVersionTags_vscode' 'Pilot, Windows, arm64'
+    Wait-Text $Window 'ApplicationVersionTags_firefox' 'Windows, x64, de'
+    Wait-Text $Window 'ApplicationVersionTags_vscode' 'Pilot, Windows, x64'
     if (Test-Path (Join-Path $Root 'writes.log')) { throw 'Editing application tags wrote to the server.' }
     Close-Window $Window
     Write-Host 'PASS: Application version tags follow architecture/language, preserve custom edits across refresh, and explain scheduled auto-update requirements'
@@ -876,7 +929,7 @@ function Test-Persistence {
     Toggle-Checkbox $Window 'ApplicationSelect_firefox'
     Toggle-Checkbox $Window 'ApplicationSelect_thunderbird'
     (Find-Control $Window 'Id' 'Application_firefox').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-    Select-ComboValue $Window 'ApplicationArchitecture_firefox' 'x86'
+    Select-ComboValue $Window 'ApplicationLanguage_firefox' 'de'
     Set-Field $Window 'ApplicationItemTags_firefox' 'Session-only tags'
     Toggle-Checkbox $Window 'ApplicationNewVersion_firefox'
     Select-Navigation $Window 'Id' 'StepsNav'
@@ -2590,6 +2643,8 @@ public static class CompanionWindowIcon {
             Wait-HiddenControl $window 'AutomationRun'
             Wait-ComboSelection $window 'AutomationVersionMode' 'Append'
             Wait-ComboSelection $window 'AutomationVersionStatus' 'In Development'
+            Assert-X64Only $window 'AutomationArchitecture_firefox'
+            Assert-X64Only $window 'AutomationArchitecture_vscode'
             Save-TaskScreenshot $window 'new-task'
             Set-Field $window 'AutomationName' 'Unsaved native task draft'
             Select-ComboValue $window 'AutomationVersionMode' 'Overwrite'

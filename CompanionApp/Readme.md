@@ -612,7 +612,9 @@ selected server profile. It does not change server authentication settings.
 
 1. Create the applications manually in DeployR first. Each must be a folder-type
    Application with a completed upload and a recognized numeric application build.
-   The uploaded version needs its architecture tag (`x64`, `x86`, or `arm64`).
+   New tasks use `x64`; existing tasks configured for `x86` or `arm64` retain
+   their architecture and continue to run. The uploaded version needs its matching
+   architecture tag.
    Firefox/Thunderbird also need a matching language-code tag such as `en-US`.
    New Companion uploads use plain codes without a `Language:` prefix. Scheduled
    checks also recognize legacy tags such as `Language:en-US`; existing versions
@@ -620,7 +622,7 @@ selected server profile. It does not change server authentication settings.
    Use **Bulk edit content** to label untagged older versions after verifying
    their language.
 2. Open **Scheduled Tasks**, select **+ New task**, and give the task a name.
-   Choose applications, architecture/language, daily or weekly timing in the
+   Choose applications, language when applicable, daily or weekly timing in the
    server's local time zone, completed-run retention (1-365 days; default 30), and
    **Content version handling**:
    - **Append** (default, including existing tasks): always create a new content version.
@@ -769,7 +771,9 @@ For official guidance, see the
 ### Create or update applications
 
 The **Applications > Custom** page provides expandable cards for Firefox, Thunderbird,
-Notepad++, VLC Media Player, 7-Zip, Jiffshot, Paint.NET, OBS Studio, and VS Code.
+Notepad++, VLC Media Player, 7-Zip, Jiffshot, Devolutions Remote Desktop Manager,
+Microsoft PowerToys, WinDirStat, Obsidian, Sysinternals Suite, Git for Windows,
+Google Chrome, Brave, LibreOffice, Paint.NET, OBS Studio, and VS Code.
 The initial catalog follows the applications in the
 [application-generation script](https://github.com/2pintsoftware/2Pint-DeployR/blob/main/Automation/Generate-AppContentItems.ps1)
 in the separate 2Pint-DeployR repository; that script is not executed by the app.
@@ -786,7 +790,21 @@ in the separate 2Pint-DeployR repository; that script is not executed by the app
    list identifies those apps without suggesting the entire refresh failed.
    Update errors are also shown on their cards; a preflight error stops the review
    before any uploads, while errors after confirmation leave other apps running.
-3. Expand a card to choose its supported architecture, Mozilla language (when
+   Remote Desktop Manager selects the highest versioned Windows x64 MSI linked
+   on the Devolutions download page. This page is not a version API and changes
+   to its format may require an update to Companion.
+   PowerToys uses the machine-wide x64 installer; WinDirStat uses its x64 MSI.
+   Obsidian uses its multi-architecture installer in machine-wide mode. Sysinternals
+   uses the complete Microsoft ZIP (including non-x64 tools); its UTC download
+   modification timestamp is used as the version. Companion checks the archive's
+   ETag and verifies Microsoft signatures on its executable binaries. Its
+   deployment command extracts the ZIP into `C:\SysInternals`, overwriting
+   matching files but leaving unrelated files in place.
+   Chrome uses the x64 enterprise MSI and checks its product version against
+   Google's stable release feed before packaging. Brave uses the machine-wide
+   offline installer. LibreOffice uses its stable x64 MSI from the OSU Open Source
+   Lab mirror and checks the SHA-256 published by The Document Foundation.
+3. Expand a card to review its x64 architecture, choose a Mozilla language (when
    applicable), and separate **Content item tags** and **Version tags**. These
    fields load the content item's tags and version 1's tags from DeployR; if
    version 1 is absent, version tags come from the latest uploaded version. These
@@ -795,7 +813,7 @@ in the separate 2Pint-DeployR repository; that script is not executed by the app
    DeployR when connected. Changing architecture/language invalidates the displayed
    online version; refresh to check again.
    **Version tags** automatically includes `Windows`, the selected architecture
-   (`x64`, `x86`, or `arm64`), and the plain language code (for example `en-US`)
+   (`x64`), and the plain language code (for example `en-US`)
    for Firefox/Thunderbird, without a `Language:` prefix.
    Each card explains that architecture/language version tags are required for
    **Automation > Scheduled Tasks** auto-updates. Changing these selections
@@ -836,6 +854,8 @@ in the separate 2Pint-DeployR repository; that script is not executed by the app
 
 Downloads require an HTTPS vendor/release source and a matching published SHA-256
 digest, or a valid expected-publisher signature when no digest is published.
+The Sysinternals ZIP has no published SHA-256 in this workflow; its executable
+binaries are signature-checked, while its help and text files are not individually signed.
 Internet access and sufficient local/server space are required. Vendor naming
 changes, missing architecture-specific assets, or public GitHub API rate limits
 cause explicit lookup errors; retry refresh when appropriate. Application uploads

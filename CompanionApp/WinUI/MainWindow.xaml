@@ -1569,6 +1569,14 @@
                                                AutomationProperties.AutomationId="MozillaHostsText" />
                                     <TextBlock Text="VideoLAN (VLC): download.videolan.org"
                                                FontFamily="Consolas" IsTextSelectionEnabled="True" TextWrapping="Wrap" />
+                                    <TextBlock Text="Devolutions (Remote Desktop Manager):&#x0a;devolutions.net&#x0a;cdn.devolutions.net"
+                                               FontFamily="Consolas" IsTextSelectionEnabled="True" TextWrapping="Wrap" />
+                                    <TextBlock Text="Sysinternals Suite: download.sysinternals.com"
+                                               FontFamily="Consolas" IsTextSelectionEnabled="True" TextWrapping="Wrap" />
+                                    <TextBlock Text="Google Chrome: chromiumdash.appspot.com, dl.google.com"
+                                               FontFamily="Consolas" IsTextSelectionEnabled="True" TextWrapping="Wrap" />
+                                    <TextBlock Text="LibreOffice: download.documentfoundation.org, ftp.osuosl.org"
+                                               FontFamily="Consolas" IsTextSelectionEnabled="True" TextWrapping="Wrap" />
                                     <TextBlock Text="Visual Studio Code:&#x0a;update.code.visualstudio.com&#x0a;vscode.download.prss.microsoft.com&#x0a;az764295.vo.msecnd.net"
                                                FontFamily="Consolas" IsTextSelectionEnabled="True" TextWrapping="Wrap"
                                                AutomationProperties.AutomationId="VsCodeHostsText" />

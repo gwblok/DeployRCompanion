@@ -54,6 +54,29 @@ internal static class AutomationTests
         }
         else Console.WriteLine("SKIP: shared-data filesystem ACL checks require an elevated test process.");
         var store = new AutomationStore(Path.Combine(root, "automation"));
+        var legacyArchitectures = new AutomationJob
+        {
+            Name = "Legacy architectures", Server = "https://example.test:7281",
+            RunnerPath = @"C:\Program Files\DeployRCompanionAutomation\fixture\DeployRCompanion.Runner.exe",
+            Applications = [
+                new AutomationApplication { AppId = "firefox", ContentId = Guid.NewGuid().ToString(), Architecture = "x86", Language = "en-US" },
+                new AutomationApplication { AppId = "vscode", ContentId = Guid.NewGuid().ToString(), Architecture = "arm64" }
+            ]
+        };
+        var legacyStore = new AutomationStore(Path.Combine(root, "legacy-automation"));
+        legacyStore.SaveJob(legacyArchitectures);
+        Check(legacyStore.LoadJob(legacyArchitectures.Id).Applications.Select(app => app.Architecture).SequenceEqual(["x86", "arm64"]),
+            "An existing non-x64 job could not be saved and loaded.");
+        var allApplications = new AutomationJob
+        {
+            Name = "All applications", Server = "https://example.test:7281",
+            RunnerPath = legacyArchitectures.RunnerPath,
+            Applications = ApplicationPackage.Catalog.Select(app => new AutomationApplication
+            {
+                AppId = app.Id, ContentId = Guid.NewGuid().ToString(), Language = app.Localized ? "en-US" : ""
+            }).ToList()
+        };
+        allApplications.Validate();
         var job = new AutomationJob
         {
             Name = "Nightly apps", Server = "https://example.test:7281",

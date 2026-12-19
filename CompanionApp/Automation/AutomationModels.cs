@@ -89,7 +89,7 @@ public sealed class AutomationJob
             throw new InvalidDataException("Choose Append or Overwrite for content version handling.");
         if (VersionStatus is not ("In Development" or "Active"))
             throw new InvalidDataException("Choose In Development or Active for uploaded version status.");
-        if (Applications is null || Applications.Count is < 1 or > 9)
+        if (Applications is null || Applications.Count < 1 || Applications.Count > ApplicationPackage.Catalog.Length)
             throw new InvalidDataException("Select at least one supported application.");
         foreach (var binding in Applications)
         {
