@@ -1686,7 +1686,15 @@
                                                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                                             <StackPanel Spacing="4">
-                                                <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Ellipse Width="9" Height="9" Fill="{Binding StatusBrush}" VerticalAlignment="Top" Margin="0,6,0,0"
+                                                             AutomationProperties.AccessibilityView="Raw" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding Heading}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                </Grid>
                                                 <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                                                 <Button Content="Sign in to test API" Visibility="{Binding AuthTestVisibility}"
                                                         AutomationProperties.AutomationId="TroubleshootingTestApiAuth"

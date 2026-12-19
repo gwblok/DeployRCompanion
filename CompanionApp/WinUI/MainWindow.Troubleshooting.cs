@@ -14,6 +14,14 @@ public sealed partial class MainWindow
     {
         public string Heading => $"{Status} | {Category} | {Name}";
         public Visibility AuthTestVisibility => AuthTestUri is not null ? Visibility.Visible : Visibility.Collapsed;
+        // Same palette as the connection indicator.
+        public Microsoft.UI.Xaml.Media.SolidColorBrush StatusBrush => new(Status switch
+        {
+            "Pass" => Microsoft.UI.Colors.MediumSeaGreen,
+            "Warning" => Microsoft.UI.Colors.Goldenrod,
+            "Fail" => Microsoft.UI.Colors.IndianRed,
+            _ => Microsoft.UI.Colors.Gray
+        });
     }
 
     private sealed record DiagnosticReport(string Machine, DateTimeOffset CheckedAt, List<DiagnosticCheck> Checks);

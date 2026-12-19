@@ -1642,7 +1642,8 @@ current Windows user, so that account needs dashboard access.
 Server health checks work even when the DeployR API is down. Connect in
 Companion to include the boot-image checks.
 
-Results show **Fail**, **Warning**, **Pass**, or **Skipped**. Check details
+Results show **Fail**, **Warning**, **Pass**, or **Skipped**, each with a red,
+yellow, green, or gray status dot. Check details
 explain what was verified and what to review. For example, a local HTTP response
 doesn't prove a client can connect, and an integrated SQL connection tests the
 current Windows user, not the DeployR service account.
