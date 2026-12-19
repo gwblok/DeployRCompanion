@@ -183,7 +183,7 @@ public sealed partial class MainWindow : Window
         {
             "scripts" => ("Scripts", "Import reusable scripts into your DeployR environment."),
             "tasks" => ("Task sequences", "Create and import task sequences for DeployR."),
-            "troubleshooting" => ("Troubleshooting", "Run troubleshooting and health checks inside Companion."),
+            "troubleshooting-events" => ("Troubleshooting - Event logs", "Review recent DeployR, StifleR, iPXE, and 2PXE errors and warnings on this server."),
             _ => null
         };
         var nextServerSection = tag?.StartsWith("server-", StringComparison.Ordinal) == true ? tag["server-".Length..] : null;
@@ -207,6 +207,8 @@ public sealed partial class MainWindow : Window
         WinPEPane.Visibility = tag == "driver-packs" ? Visibility.Visible : Visibility.Collapsed;
         TransferPane.Visibility = tag == "transfer" ? Visibility.Visible : Visibility.Collapsed;
         FullBackupPane.Visibility = tag == "full-backup" ? Visibility.Visible : Visibility.Collapsed;
+        TroubleshootingPane.Visibility = TroubleshootingScope(tag) is not null ? Visibility.Visible : Visibility.Collapsed;
+        UpdateTroubleshootingActions(tag);
         ServerPane.Visibility = serverSection is not null and not "edit" ? Visibility.Visible : Visibility.Collapsed;
         ContentEditPane.Visibility = serverSection == "edit" ? Visibility.Visible : Visibility.Collapsed;
         PlaceholderPane.Visibility = placeholder is not null ? Visibility.Visible : Visibility.Collapsed;
@@ -220,6 +222,9 @@ public sealed partial class MainWindow : Window
             "driver-packs" => "WinPE driver packs",
             "transfer" => "Server-to-server transfer",
             "full-backup" => "Server backup",
+            "troubleshooting-prerequisites" => "Troubleshooting - Prerequisites",
+            "troubleshooting-databases" => "Troubleshooting - Databases & certificates",
+            "troubleshooting-boot" => "Troubleshooting - Boot images & content",
             "server-steps" => "Your custom step definitions", "server-content" => "Your content items",
             "server-boot" => "Windows x64 boot images", "server-edit" => "Bulk edit content", _ => "DeployR Companion"
         });
@@ -228,6 +233,9 @@ public sealed partial class MainWindow : Window
             : tag == "driver-packs" ? "Prepare and publish HP, Dell, or Panasonic WinPE drivers."
             : tag == "transfer" ? "Copy task sequences, content items, and step definitions between connected DeployR servers."
             : tag == "full-backup" ? "Back up DeployR and optionally other local 2Pint products."
+            : tag == "troubleshooting-prerequisites" ? "Check services, installed prerequisites, product releases, network, and StifleR integration."
+            : tag == "troubleshooting-databases" ? "Check DeployR and iPXE database connections, server certificates, and live TLS bindings."
+            : tag == "troubleshooting-boot" ? "Check the content volume, runtimes, sync, ADK, x64 boot images, and assigned content."
             : tag == "product-updates" ? "Compare installed and available versions, then review upgrades on this DeployR server."
             : tag == "scheduled" ? "View saved tasks, check their results, or create a new application update task."
             : tag == "office" ? "Create an offline Microsoft 365 Apps application for DeployR."
@@ -1001,6 +1009,7 @@ public sealed partial class MainWindow : Window
         UpdateWinPEActions();
         UpdateTransferState();
         UpdateBackupActions();
+        UpdateTroubleshootingActions();
     }
 
     private void UpdateVersions(JsonObject result)
@@ -1089,6 +1098,7 @@ public sealed partial class MainWindow : Window
         UpdateTransferState();
         FullBackupPane.IsEnabled = !value;
         UpdateBackupActions();
+        UpdateTroubleshootingActions();
         WinPEPane.IsEnabled = !value;
         UpdateWinPEActions();
         StifleRPane.IsEnabled = !value;

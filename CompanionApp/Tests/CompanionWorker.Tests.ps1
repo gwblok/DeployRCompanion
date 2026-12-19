@@ -12,6 +12,9 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-19 - Verify troubleshooting page scopes run only their check groups and reject unknown scopes.
+    2026-12-19 - Verify exact iPXE SQL database selection and no fallback from invalid advanced settings.
+    2026-12-19 - Verify local-only troubleshooting and diagnostic boot assignment results.
     2026-12-19 - Verify editable inventory carries content purposes.
     2026-12-17 - Verify selected content details preserve all item and version metadata.
     2026-12-17 - Test confirmed boot-image regeneration, stale selections and server failures.
@@ -442,6 +445,95 @@ function Invoke-DeployRRestMethod {
     $inventoryCalls = @(Get-Content $env:COMPANION_TEST_LOG | Select-Object -Skip $beforeInventory)
     if (@($inventoryCalls | Where-Object { $_ -eq 'connect' }).Count -ne 1) { throw 'Inventory did not reuse the authenticated session.' }
     Assert-NoFixtureWrites -Since $beforeInventory
+    $remoteRejected = $false
+    try {
+        $null = Invoke-FixtureOperation -Name 'diagnostics-remote' -Action Troubleshooting -Request @{ server = 'https://diagnostics-remote.invalid:7281' } -Session @{}
+    }
+    catch {
+        if ($_.Exception.Message -notlike '*available only on the selected DeployR server itself*') { throw }
+        $remoteRejected = $true
+    }
+    if (-not $remoteRejected) { throw 'Troubleshooting did not reject a remote profile.' }
+    $scopeRejected = $false
+    try {
+        $null = Invoke-FixtureOperation -Name 'diagnostics-scope' -Action Troubleshooting -Request @{ server = 'https://diagnostics-remote.invalid:7281'; scope = 'Everything' } -Session @{}
+    }
+    catch {
+        if ($_.Exception.Message -notlike '*Invalid troubleshooting scope*') { throw }
+        $scopeRejected = $true
+    }
+    if (-not $scopeRejected) { throw 'Troubleshooting accepted an unknown scope.' }
+    & {
+        . (Join-Path (Split-Path $PSScriptRoot) 'CompanionTroubleshooting.ps1')
+        function Get-ItemProperty { [pscustomobject]@{} }
+        function Test-Path { $false }
+        function Get-Service { @() }
+        function Get-DiagnosticPrerequisiteHealth { 'Prerequisites' }
+        function Get-DiagnosticDatabaseHealth { 'Databases' }
+        function Get-DiagnosticContentHealth { 'Boot' }
+        foreach ($scope in 'Prerequisites', 'Databases', 'Boot') {
+            $groups = @(Get-DiagnosticHealth -Scope $scope)
+            if ($groups.Count -ne 1 -or $groups[0] -ne $scope) { throw "Diagnostics scope $scope ran groups: $($groups -join ', ')." }
+        }
+        if ((@(Get-DiagnosticHealth) -join ',') -ne 'Prerequisites,Databases,Boot') { throw 'The full diagnostics report did not run every group.' }
+    }
+    & {
+        . (Join-Path (Split-Path $PSScriptRoot) 'CompanionTroubleshooting.ps1')
+        function Get-BackupContentLocation { Join-Path $root 'diagnostic-content' }
+        function Write-CommandTrace {}
+        function Get-CompanionBootReferenceFields {
+            [ordered]@{ certificateContentItem = 'Certificate'; driversContentItem = 'Drivers'; winREContentItem = 'Recovery'; extraFilesContentItem = 'Extra files' }
+        }
+        function Get-DeployRMetadata {
+            param($Type, $Id, $ErrorAction)
+            if ($Type -eq 'BootImage') {
+                @{ name = 'Fixture'; platform = 'Windows'; architecture = 'x64'; status = 'Pending'; lastGeneratedStatus = 'Generating...'
+                    relativePath = '..\outside.wim'; driversContentItem = "${contentId}:1"; extraFilesContentItem = "${contentId}:3" }
+                @{ name = 'ARM'; platform = 'Windows'; architecture = 'arm64' }
+            }
+            elseif ($Type -eq 'ContentItem' -and $Id -eq $contentId) {
+                [pscustomobject]@{ id = $Id; name = 'Fixture drivers'; versions = @(@{ versionNo = 1 }) }
+            }
+            else { throw 'Unexpected metadata request.' }
+        }
+        $rows = @(Get-DiagnosticBootHealth)
+        $expected = @{ generation = 'Warning'; 'local image file' = 'Warning'; Certificate = 'Warning'; Drivers = 'Pass'; Recovery = 'Skipped'; 'Extra files' = 'Fail' }
+        if ($rows.Count -ne $expected.Count) { throw 'Diagnostics returned the wrong number of x64 boot-image checks.' }
+        foreach ($entry in $expected.GetEnumerator()) {
+            $check = $rows | Where-Object { $_.name -eq "Fixture: $($entry.Key)" }
+            if ($check.status -ne $entry.Value -or $check.category -ne 'x64 boot images' -or -not $check.detail) {
+                throw "Unexpected boot diagnostic for $($entry.Key): $($check | ConvertTo-Json -Compress)."
+            }
+        }
+        $check = Invoke-DiagnosticCheck Database 'Error fixture' { throw 'sensitive probe data' }
+        if ($check.status -ne 'Warning' -or $check.detail -like '*sensitive probe data*') {
+            throw 'A failed probe was not classified safely.'
+        }
+        $sql = New-DiagnosticIntegratedSqlBuilder '.\Fixture' 'DeployR'
+        if ($sql['Data Source'] -ne '.\Fixture' -or $sql['Initial Catalog'] -ne 'DeployR' -or -not $sql['Integrated Security']) {
+            throw 'The instance-based database probe produced an invalid integrated connection.'
+        }
+        $invalidSql = Test-DiagnosticSql 'Server=ignored;UnsupportedSetting=fixture-secret'
+        if ($invalidSql.status -ne 'Warning' -or $invalidSql.detail -like '*fixture-secret*') {
+            throw 'The SQL probe exposed an invalid connection string.'
+        }
+        & {
+            function Test-DiagnosticSql {
+                param([string]$ConnectionString, [switch]$ShowDatabase)
+                if (-not $ShowDatabase) { throw 'iPXE SQL diagnostics did not request the database name.' }
+                $builder = [System.Data.SqlClient.SqlConnectionStringBuilder]::new($ConnectionString)
+                "$($builder['Data Source'])/$($builder['Initial Catalog'])"
+            }
+            $legacy = @{ ConnectionString = 'Server=Legacy;Database=OldDB' }
+            if ((Test-DiagnosticIpxeDatabase @{ ConnectionInstance = '.\Fixture' } $legacy) -ne '.\Fixture/iPXEAnywhere' -or
+                (Test-DiagnosticIpxeDatabase @{ SqlConnectionBy = 0; ConnectionInstance = '.\Fixture'; ConnectionDB = 'CustomDB' } $legacy) -ne '.\Fixture/CustomDB' -or
+                (Test-DiagnosticIpxeDatabase @{ SqlConnectionBy = 1; AdvancedConnectionString = 'Server=Advanced;Database=ExactDB' } $legacy) -ne 'Advanced/ExactDB' -or
+                (Test-DiagnosticIpxeDatabase @{ SqlConnectionBy = 'Advanced'; ConnectionInstance = '.\Fixture' } $legacy).status -ne 'Warning') {
+                throw 'iPXE SQL diagnostics did not honor the configured database or product default.'
+            }
+        }
+    }
+    Write-Host 'PASS: local-only diagnostics, x64 filtering, path boundaries, assigned versions and safe probe errors'
     $regenerateRequest = @{
         server = $request.server; modulePath = $module; imageId = $inventory.items[0].id
         name = $inventory.items[0].name; references = @($inventory.items[0].references); confirmed = $false

@@ -60,6 +60,8 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-19 - Verify the Troubleshooting sub-pages block checks for a remote profile and show the Event logs placeholder.
+    2026-12-19 - Verify the Troubleshooting page blocks checks for a remote profile.
     2026-12-19 - Verify content-type filtering in inventory and bulk editing.
     2026-12-19 - Verify Git, Chrome, Brave, and LibreOffice application commands.
     2026-12-19 - Verify Obsidian and Sysinternals application commands.
@@ -438,6 +440,11 @@ function Select-Navigation {
     param($Window, [string]$Property, [string]$Value)
     if ($Property -eq 'Id' -and $Value -in @('OfficeNav', 'CustomApplicationsNav', 'WinGetApplicationsNav')) {
         $parent = Wait-EnabledControl $Window 'Id' 'ApplicationsNav'
+        $expand = $parent.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if ($expand.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Collapsed) { $expand.Expand() }
+    }
+    if ($Property -eq 'Id' -and $Value -like 'Troubleshooting?*Nav') {
+        $parent = Wait-EnabledControl $Window 'Id' 'TroubleshootingNav'
         $expand = $parent.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
         if ($expand.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Collapsed) { $expand.Expand() }
     }
@@ -1697,8 +1704,14 @@ function Get-TwoPintProductStatus {
         Assert-PowerShellGuideParses $window
         Select-Navigation $window 'Id' 'ServerTransferNav'
         Wait-Text $window 'PowerShellGuideText' '*Export-DeployRContentItem*'
-        Select-Navigation $window 'Id' 'TroubleshootingNav'
+        Select-Navigation $window 'Id' 'TroubleshootingPrerequisitesNav'
         Wait-Text $window 'PowerShellGuideText' '*Test-NetConnection*'
+        Select-Navigation $window 'Id' 'TroubleshootingDatabasesNav'
+        Wait-Text $window 'PowerShellGuideText' '*Cert:\LocalMachine\My*'
+        Assert-PowerShellGuideParses $window
+        Select-Navigation $window 'Id' 'TroubleshootingEventLogsNav'
+        Wait-Text $window 'PowerShellGuideText' '*Get-WinEvent*'
+        Assert-PowerShellGuideParses $window
         Select-Navigation $window 'Id' 'SupportNav'
         Wait-Text $window 'PowerShellGuideText' '*Get-Command -Module DeployR.Utility*'
         Select-Navigation $window 'Name' 'Settings'
@@ -2118,7 +2131,8 @@ function Get-TwoPintProductStatus {
         }
         foreach ($key in @('home', 'steps', 'applications', 'winget', 'office', 'tasks', 'driver-packs',
                 'stifler-application', 'server-steps', 'server-content', 'server-boot', 'server-edit',
-                'scheduled', 'scripts', 'full-backup', 'transfer', 'troubleshooting',
+                'scheduled', 'scripts', 'full-backup', 'transfer', 'troubleshooting-prerequisites',
+                'troubleshooting-databases', 'troubleshooting-boot', 'troubleshooting-events',
                 'product-updates', 'support', 'settings')) {
             if ($null -eq (Find-Control $window 'Id' "HelpSection_$key")) {
                 throw "The guide is missing the '$key' section."
@@ -2484,7 +2498,6 @@ public static class CompanionWindowIcon {
         foreach ($page in @(
             @{ Id = 'ScriptsNav'; Title = 'Scripts'; Description = '*reusable scripts*' }
             @{ Id = 'TaskSequencesNav'; Title = 'Task sequences'; Description = '*task sequences*' }
-            @{ Id = 'TroubleshootingNav'; Title = 'Troubleshooting'; Description = '*troubleshooting and health checks*' }
         )) {
             Select-Navigation $window 'Id' $page.Id
             Wait-Text $window 'PageTitle' $page.Title
@@ -2501,6 +2514,19 @@ public static class CompanionWindowIcon {
             Wait-Text $window 'FullBackupAvailability' '*only on the selected local DeployR server*'
             if ((Find-Control $window 'Id' 'FullBackupCreate').Current.IsEnabled) { throw 'Remote full backup was enabled.' }
         }
+        foreach ($page in @(
+                @{ Nav = 'TroubleshootingPrerequisitesNav'; Title = 'Troubleshooting - Prerequisites' }
+                @{ Nav = 'TroubleshootingDatabasesNav'; Title = 'Troubleshooting - Databases & certificates' }
+                @{ Nav = 'TroubleshootingBootNav'; Title = 'Troubleshooting - Boot images & content' })) {
+            Select-Navigation $window 'Id' $page.Nav
+            Wait-Text $window 'PageTitle' $page.Title
+            Wait-Text $window 'TroubleshootingAvailability' '*running directly on the selected DeployR server*'
+            if ((Find-Control $window 'Id' 'TroubleshootingRun').Current.IsEnabled) { throw "Troubleshooting was enabled for a remote server on $($page.Title)." }
+            if ((Find-Control $window 'Id' 'TroubleshootingExport').Current.IsEnabled) { throw "Troubleshooting export was enabled for a remote server on $($page.Title)." }
+        }
+        Select-Navigation $window 'Id' 'TroubleshootingEventLogsNav'
+        Wait-Text $window 'PageTitle' 'Troubleshooting - Event logs'
+        Wait-Text $window 'PlaceholderStatus' 'Coming soon'
         Select-Navigation $window 'Id' 'ServerTransferNav'
         Wait-Text $window 'PageTitle' 'Server-to-server transfer'
         Wait-Text $window 'TransferSourceName' 'Not connected*'

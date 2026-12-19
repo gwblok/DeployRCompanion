@@ -145,11 +145,21 @@ internal static class PowerShellGuideCatalog
             "transfer" =>
                 "Export-DeployRContentItem -Id '<content-item-guid>' -DestinationFolder 'C:\\DeployRExport' -Compressed\n" +
                 "# Use the matching DeployR export/import cmdlets for task sequences and step definitions.",
-            "troubleshooting" =>
+            "troubleshooting-prerequisites" =>
                 "$server = (Get-ItemProperty -LiteralPath 'HKLM:\\SOFTWARE\\2Pint Software\\DeployR\\GeneralSettings').ClientURL\n" +
                 "$serverHost = ([uri]$server).DnsSafeHost\n" +
                 "Test-NetConnection -ComputerName $serverHost -Port 7281\n" +
                 "Get-Service -Name 'DeployRService' -ErrorAction SilentlyContinue",
+            "troubleshooting-databases" =>
+                "$settings = Get-ItemProperty -LiteralPath 'HKLM:\\SOFTWARE\\2Pint Software\\DeployR\\GeneralSettings'\n" +
+                "Get-ChildItem -Path Cert:\\LocalMachine\\My | Where-Object Thumbprint -eq $settings.CertificateThumbprint |\n" +
+                "    Select-Object Subject, NotAfter, HasPrivateKey",
+            "troubleshooting-boot" =>
+                "Get-DeployRMetadata -Type BootImage | Where-Object { $_.platform -eq 'Windows' -and $_.architecture -eq 'x64' } |\n" +
+                "    Select-Object name, status, lastGeneratedStatus, relativePath",
+            "troubleshooting-events" =>
+                "Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2, 3; StartTime = (Get-Date).AddDays(-1) } -MaxEvents 50 -ErrorAction SilentlyContinue |\n" +
+                "    Where-Object ProviderName -Match 'DeployR|StifleR|iPXE|2PXE' | Select-Object TimeCreated, ProviderName, Id, LevelDisplayName",
             "product-updates" =>
                 "Get-Service | Where-Object DisplayName -Like '*2Pint*' | Select-Object Name, Status, StartType\n" +
                 "# Companion offers 2Pint product ZIPs saved in this folder as upgrades, and copies newer ZIPs from your Downloads folder into it.\n" +
@@ -183,13 +193,17 @@ internal static class PowerShellGuideCatalog
             "scripts" => "Scripts",
             "full-backup" => "Server backup",
             "transfer" => "Server transfer",
-            "troubleshooting" => "Troubleshooting",
+            "troubleshooting-prerequisites" => "Troubleshooting - Prerequisites",
+            "troubleshooting-databases" => "Troubleshooting - Databases & certificates",
+            "troubleshooting-boot" => "Troubleshooting - Boot images & content",
+            "troubleshooting-events" => "Troubleshooting - Event logs",
             "product-updates" => "Product updates",
             "support" => "Support",
             "settings" => "Settings",
             _ => "DeployR Companion"
         };
-        var local = tag is "winget" or "scheduled" or "full-backup" or "product-updates" or "troubleshooting" or "settings";
+        var local = tag is "winget" or "scheduled" or "full-backup" or "product-updates" or "settings" or
+            "troubleshooting-prerequisites" or "troubleshooting-databases" or "troubleshooting-events";
         var prefix = local
             ? $"# PowerShell example for {title}.\n# Review the target computer and required privileges before running.\n"
             : $"# PowerShell example for {title}.\n# This is a separate example; running it does not operate Companion.\n{connected}\n\n";

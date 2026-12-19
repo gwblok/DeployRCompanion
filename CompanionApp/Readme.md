@@ -95,12 +95,11 @@ Navigation uses fixed, non-collapsible section headings:
 | Your DeployR Server | Custom step definitions, Content items, x64 boot images, Bulk edit content | None |
 | Automation | Scheduled Tasks | Scripts |
 | Server Maintenance | Server backup, Server transfer and local export | None |
-| Diagnostics | None | Troubleshooting |
+| Diagnostics | Troubleshooting: Prerequisites, Databases & certificates, Boot images & content | Troubleshooting: Event logs |
 | 2Pint Software | Local installed/release versions, confirmed product upgrades from release feeds or ZIP files, and cleanup of old installers | None |
 
 Planned pages are selectable without a server connection and display **Coming soon**,
-with no feature actions enabled. They do not perform backups, restores, or
-troubleshooting.
+with no feature actions enabled.
 
 ### Version and Companion updates
 
@@ -1620,6 +1619,37 @@ The native bridge tests verify DPAPI compatibility with PowerShell
 in both directions, actual worker process reuse, cancellation, and recovery. The
 data-folder lockdown and machine-key protection tests run only in an elevated
 session and are skipped otherwise.
+
+## Local server diagnostics
+
+**Run Companion as administrator directly on the DeployR server.** Select its local
+server profile, expand **Diagnostics > Troubleshooting**, choose a page, and
+select **Run checks**. Each page runs only its own checks:
+
+| Page | Checks |
+| --- | --- |
+| Prerequisites | Services, installed runtimes and tools, 2Pint product releases, endpoint reachability, Windows Firewall rules, and StifleR integration |
+| Databases & certificates | DeployR and iPXE Web Service database connections, certificate validity, and live TLS bindings |
+| Boot images & content | Content volume space, downloaded runtime versions, content sync, ADK paths, and, when connected, Windows x64 boot-image generation, local image files, and assigned content items and versions |
+| Event logs | Coming soon |
+
+Server health checks work even when the DeployR API is down. Connect in
+Companion to include the boot-image checks.
+
+Results show **Fail**, **Warning**, **Pass**, or **Skipped**. Check details
+explain what was verified and what to review. For example, a local HTTP response
+doesn't prove a client can connect, and an integrated SQL connection tests the
+current Windows user, not the DeployR service account.
+
+The iPXE Web Service check uses the SQL connection configured in the registry.
+When only a SQL instance is configured, it checks the product's default
+`iPXEAnywhere` database. It does not search for similarly named databases.
+
+**Export full report**, available on every page, runs all checks and saves them
+to one text file, regardless of the current page or filter. It does not include
+connection strings, credentials, or raw logs. Review machine names, endpoints,
+and content names before sharing it. Checks do not modify server configuration,
+start services, or regenerate boot images.
 
 ## Troubleshooting and limitations
 

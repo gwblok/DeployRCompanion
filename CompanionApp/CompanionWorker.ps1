@@ -37,6 +37,8 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-19 - Scope troubleshooting runs to one diagnostics page or the full report.
+    2026-12-19 - Run read-only health and boot-image diagnostics on the local DeployR server.
     2026-12-19 - Include content purposes in inventory and bulk-edit targets for filtering.
     2026-12-18 - Pass the optional detected StifleR SQL History selection to full backups.
     2026-12-18 - Pass optional DeployR content, StifleR and iPXE selections to full server backups.
@@ -95,7 +97,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'WinGetCheck', 'WinGetUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Session')]
+    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'WinGetCheck', 'WinGetUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Troubleshooting', 'Session')]
     [string]$Action,
 
     [Parameter(Mandatory)]
@@ -906,7 +908,7 @@ if ($Action -eq 'Session') {
         $errorMessage = $null
         $errorKind = $null
         try {
-            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'WinGetCheck', 'WinGetUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate')) { throw 'Invalid session operation.' }
+            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'WinGetCheck', 'WinGetUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Troubleshooting')) { throw 'Invalid session operation.' }
             if ($command.resetConnection) { $connection.Clear() }
             $dashboardCredential = $null
             if ($command.dashboardCredentials) {
@@ -945,6 +947,33 @@ if ($Action -eq 'Session') {
 try {
     $request = Get-Content -LiteralPath (Join-Path $WorkDirectory 'request.json') -Raw | ConvertFrom-Json @jsonTextDates
     switch ($Action) {
+        'Troubleshooting' {
+            . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
+            . (Join-Path $PSScriptRoot 'CompanionBackup.ps1')
+            . (Join-Path $PSScriptRoot 'CompanionTroubleshooting.ps1')
+            $scope = if ($request.scope) { [string]$request.scope } else { 'All' }
+            if ($scope -notin 'All', 'Prerequisites', 'Databases', 'Boot') { throw 'Invalid troubleshooting scope.' }
+            $server = Get-ServerUrl ([string]$request.server)
+            Assert-TwoPintLocalServer -Server $server -Administrator
+            Write-Activity "Running read-only $($scope.ToLowerInvariant()) checks on the local DeployR server."
+            $checks = @(
+                Get-DiagnosticHealth -Scope $scope
+                if ($scope -in 'All', 'Boot') {
+                    Write-Activity 'Checking Windows x64 boot images and content assignments.'
+                    if ($persistent -and $Session.server -eq $server) {
+                        Get-DiagnosticBootHealth
+                    }
+                    else {
+                        Invoke-DiagnosticCheck 'x64 boot images' 'Boot image inventory' {
+                            New-DiagnosticResult Skipped 'Connect to the local DeployR server in Companion to check boot images and assignments.'
+                        }
+                    }
+                }
+            )
+            @{ machine = $env:COMPUTERNAME; checkedAt = [DateTimeOffset]::UtcNow.ToString('o'); scope = $scope; checks = $checks } |
+                ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $resultPath -Encoding utf8
+            Write-Activity "Troubleshooting finished with $($checks.Count) check results."
+        }
         { $_ -in @('BackupStatus', 'BackupCreate', 'FullBackupCreate') } {
             . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
             . (Join-Path $PSScriptRoot 'CompanionBackup.ps1')

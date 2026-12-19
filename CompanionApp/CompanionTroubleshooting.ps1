@@ -1,0 +1,478 @@
+<#
+.SYNOPSIS
+    Runs read-only diagnostics on the selected local DeployR server.
+.DESCRIPTION
+    Dot-sourced by the elevated Companion worker. Returns structured check results,
+    not registry dumps, connection strings, credentials, or raw probe exceptions.
+.EXAMPLE
+    . .\CompanionTroubleshooting.ps1
+.NOTES
+    Author: Copilot
+    Created: 2026-12-19
+    Change History:
+    2026-12-19 - Run diagnostics by page scope: prerequisites, databases and certificates, or boot images and content.
+    2026-12-19 - Probe the exact iPXE Web Service database from registry settings or product defaults.
+    2026-12-19 - Add local server health and x64 boot image checks.
+#>
+
+
+function New-DiagnosticResult {
+    param(
+        [ValidateSet('Pass', 'Warning', 'Fail', 'Skipped')][string]$Status,
+        [string]$Detail
+    )
+    @{ status = $Status; detail = $Detail }
+}
+
+function Invoke-DiagnosticCheck {
+    param([string]$Category, [string]$Name, [scriptblock]$Check)
+    try { $result = & $Check }
+    catch {
+        $result = New-DiagnosticResult Warning "Could not complete this check ($($_.Exception.GetType().Name)). Review the corresponding service, configuration, or event log."
+    }
+    @{ category = $Category; name = $Name; status = $result.status; detail = $result.detail }
+}
+
+function Get-DiagnosticHttpUri {
+    param([string]$Value)
+    $uri = $null
+    if ([uri]::TryCreate($Value, [UriKind]::Absolute, [ref]$uri) -and
+        $uri.Scheme -in @('http', 'https') -and $uri.Host -and -not ($uri.UserInfo -or $uri.Query -or $uri.Fragment)) {
+        return $uri
+    }
+}
+
+function Test-DiagnosticEndpoint {
+    param([string]$Url, [bool]$Optional = $false)
+    if (-not $Url -and $Optional) { return New-DiagnosticResult Skipped 'No endpoint configured.' }
+    $uri = Get-DiagnosticHttpUri $Url
+    if (-not $uri) { return New-DiagnosticResult Fail 'No valid HTTP(S) endpoint is configured.' }
+    try {
+        $response = Invoke-WebRequest -Uri $uri -Method Head -SkipHttpErrorCheck -MaximumRedirection 0 -TimeoutSec 8
+        $code = [int]$response.StatusCode
+    }
+    catch {
+        return New-DiagnosticResult Fail "No HTTP response from $($uri.Authority). Check DNS, the listener, and TLS trust."
+    }
+    $status = if ($code -ge 500) { 'Fail' } elseif ($code -in 401, 403 -or $code -ge 400 -and $code -notin 404, 405) { 'Warning' } else { 'Pass' }
+    New-DiagnosticResult $status "$($uri.Authority) responded with HTTP $code. This tests listener reachability, not sign-in or API health."
+}
+
+function Test-DiagnosticCertificate {
+    param([string]$Thumbprint)
+    if (-not $Thumbprint) { return New-DiagnosticResult Warning 'No certificate thumbprint is configured.' }
+    $thumb = $Thumbprint -replace '[\s\p{Cf}]', ''
+    if ($thumb -notmatch '^[0-9a-f]{40}$') { return New-DiagnosticResult Fail 'The configured thumbprint is not valid.' }
+    $certificate = Get-ChildItem Cert:\LocalMachine\My -ErrorAction Stop | Where-Object Thumbprint -EQ $thumb
+    if (-not $certificate) { return New-DiagnosticResult Fail "Certificate $thumb is missing from Local Computer\Personal." }
+    if (-not $certificate.HasPrivateKey) { return New-DiagnosticResult Fail "Certificate $thumb has no private key in Local Computer\Personal." }
+    $now = Get-Date
+    $status = if ($certificate.NotAfter -le $now -or $certificate.NotBefore -gt $now) { 'Fail' }
+        elseif ($certificate.NotAfter -le $now.AddDays(30)) { 'Warning' } else { 'Pass' }
+    New-DiagnosticResult $status "Certificate $thumb expires $($certificate.NotAfter.ToString('yyyy-MM-dd')). This checks the store entry, not the live binding."
+}
+
+function Test-DiagnosticTlsBinding {
+    param([string]$Url, [string]$Thumbprint)
+    $uri = Get-DiagnosticHttpUri $Url
+    if (-not $uri -or $uri.Scheme -ne 'https' -or -not $Thumbprint) {
+        return New-DiagnosticResult Skipped 'A configured HTTPS endpoint and certificate thumbprint are required.'
+    }
+    $timeout = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(8))
+    $tcp = [Net.Sockets.TcpClient]::new()
+    try {
+        $null = $tcp.ConnectAsync($uri.DnsSafeHost, $uri.Port, $timeout.Token).GetAwaiter().GetResult()
+        $tls = [Net.Security.SslStream]::new($tcp.GetStream())
+        try {
+            $options = [Net.Security.SslClientAuthenticationOptions]::new()
+            $options.TargetHost = $uri.IdnHost
+            $null = $tls.AuthenticateAsClientAsync($options, $timeout.Token).GetAwaiter().GetResult()
+            $actual = $tls.RemoteCertificate.GetCertHashString()
+            if ($actual -ne ($Thumbprint -replace '[\s\p{Cf}]', '')) {
+                return New-DiagnosticResult Warning "$($uri.Authority) presents a different certificate ($actual). Verify the binding or reverse proxy."
+            }
+            New-DiagnosticResult Pass "$($uri.Authority) presents the configured certificate and passed TLS validation."
+        }
+        finally { $tls.Dispose() }
+    }
+    catch { New-DiagnosticResult Warning "Could not verify the TLS certificate presented by $($uri.Authority). Check the listener, hostname, and certificate trust." }
+    finally { $tcp.Dispose(); $timeout.Dispose() }
+}
+
+function Test-DiagnosticSql {
+    param([string]$ConnectionString, [switch]$CheckSystemRoles, [switch]$ShowDatabase)
+    if (-not $ConnectionString) { return New-DiagnosticResult Warning 'No SQL Server connection is configured.' }
+    $connection = $null
+    $target = 'the configured SQL database'
+    try {
+        $builder = [System.Data.SqlClient.SqlConnectionStringBuilder]::new($ConnectionString)
+        $builder['Connect Timeout'] = 5
+        if (-not $builder['Data Source'] -or -not $builder['Initial Catalog'] -or $builder['AttachDbFilename']) {
+            return New-DiagnosticResult Warning 'A configured SQL Server and database name are required; attaching a database file is not supported.'
+        }
+        if ($ShowDatabase) { $target = "SQL database '$($builder['Initial Catalog'])'" }
+        $connection = [System.Data.SqlClient.SqlConnection]::new($builder.ConnectionString)
+        $connection.Open()
+        if (-not $CheckSystemRoles) {
+            return New-DiagnosticResult Pass "Connected to $target."
+        }
+        $serverHost = ([string]$builder['Data Source'] -split '\\', 2)[0]
+        $local = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+        $localFqdn = "$($local.HostName).$($local.DomainName)".TrimEnd('.')
+        if ($serverHost -notin '.', '(local)', 'localhost', $local.HostName, $localFqdn) {
+            return New-DiagnosticResult Pass 'Connected to the configured SQL database. SYSTEM role verification applies only to known local instances.'
+        }
+        $command = $connection.CreateCommand()
+        try {
+            $command.CommandTimeout = 5
+            # IS_ROLEMEMBER defaults to the current user when the principal is NULL; guard it in SQL.
+            $command.CommandText = @'
+SELECT IS_SRVROLEMEMBER('sysadmin', 'NT AUTHORITY\SYSTEM'),
+       IS_SRVROLEMEMBER('dbcreator', 'NT AUTHORITY\SYSTEM'),
+       (SELECT IS_ROLEMEMBER('db_owner', name) FROM sys.database_principals
+        WHERE sid = SUSER_SID('NT AUTHORITY\SYSTEM') AND type = 'U')
+'@
+            $reader = $command.ExecuteReader()
+            try {
+                if (-not $reader.Read()) { return New-DiagnosticResult Warning 'Connected, but no SYSTEM role results were returned.' }
+                $roles = @('sysadmin', 'dbcreator', 'db_owner')
+                $summaries = for ($i = 0; $i -lt $roles.Count; $i++) {
+                    $value = if ($reader.IsDBNull($i)) { 'not verified' } elseif ($reader.GetInt32($i) -eq 1) { 'yes' } else { 'no' }
+                    "$($roles[$i]): $value"
+                }
+                $status = if (-not $reader.IsDBNull(0) -and $reader.GetInt32(0) -eq 1) { 'Pass' }
+                    elseif (-not $reader.IsDBNull(1) -and $reader.GetInt32(1) -eq 1 -and
+                        -not $reader.IsDBNull(2) -and $reader.GetInt32(2) -eq 1) { 'Pass' } else { 'Warning' }
+                New-DiagnosticResult $status "Connected. Local SQL SYSTEM roles: $($summaries -join '; '). Windows group membership and service-account access are not verified."
+            }
+            finally { $reader.Dispose() }
+        }
+        finally { $command.Dispose() }
+    }
+    catch [System.Data.SqlClient.SqlException] {
+        $detail = if ($connection -and $connection.State -eq 'Open') { 'Connected, but could not verify SYSTEM roles' } else { "Could not open $target" }
+        New-DiagnosticResult Warning "$detail (SQL error $($_.Exception.Number)). Integrated authentication runs as the current Windows user, not the service account."
+    }
+    catch [System.ArgumentException] {
+        New-DiagnosticResult Warning 'The configured SQL connection string is invalid or uses settings unsupported by this probe.'
+    }
+    finally { if ($connection) { $connection.Dispose() } }
+}
+
+function New-DiagnosticIntegratedSqlBuilder {
+    param([string]$Instance, [string]$Database)
+    $builder = [System.Data.SqlClient.SqlConnectionStringBuilder]::new()
+    $builder['Data Source'] = $Instance
+    $builder['Initial Catalog'] = $Database
+    $builder['Integrated Security'] = $true
+    $builder['TrustServerCertificate'] = $true
+    return ,$builder
+}
+
+function Test-DiagnosticIpxeDatabase {
+    param($Settings, $LegacySettings)
+    $mode = [string]$Settings.SqlConnectionBy
+    if ($mode -in '1', 'Advanced') {
+        if ($Settings.AdvancedConnectionString) { return Test-DiagnosticSql $Settings.AdvancedConnectionString -ShowDatabase }
+        return New-DiagnosticResult Warning 'iPXE Web Service is configured for advanced SQL mode, but its advanced connection string is missing.'
+    }
+    if ($mode -notin '', '0', 'ServerInstanceAndDB') {
+        return New-DiagnosticResult Warning 'The iPXE Web Service SQL connection mode is not recognized.'
+    }
+    if (-not $mode -and $Settings.AdvancedConnectionString) {
+        return Test-DiagnosticSql $Settings.AdvancedConnectionString -ShowDatabase
+    }
+    if (-not $mode -and $Settings.ConnectionString) {
+        return Test-DiagnosticSql $Settings.ConnectionString -ShowDatabase
+    }
+    if (-not $mode -and -not $Settings.ConnectionInstance -and -not $Settings.ConnectionDB) {
+        $legacyString = if ($LegacySettings.AdvancedConnectionString) { $LegacySettings.AdvancedConnectionString } else { $LegacySettings.ConnectionString }
+        if ($legacyString) { return Test-DiagnosticSql $legacyString -ShowDatabase }
+    }
+    $instance = if ($Settings.ConnectionInstance) { $Settings.ConnectionInstance } else { '.' }
+    $database = if ($Settings.ConnectionDB) { $Settings.ConnectionDB } else { 'iPXEAnywhere' }
+    $builder = New-DiagnosticIntegratedSqlBuilder $instance $database
+    Test-DiagnosticSql $builder.ConnectionString -ShowDatabase
+}
+
+function Get-DiagnosticHealth {
+    param([ValidateSet('All', 'Prerequisites', 'Databases', 'Boot')][string]$Scope = 'All')
+    $key = 'HKLM:\SOFTWARE\2Pint Software\DeployR\GeneralSettings'
+    $settings = Get-ItemProperty -LiteralPath $key -ErrorAction Stop
+    $stifleKey = 'HKLM:\SOFTWARE\2Pint Software\StifleR\Server\GeneralSettings'
+    $stifleSettings = if (Test-Path -LiteralPath $stifleKey) { Get-ItemProperty -LiteralPath $stifleKey }
+    $services = @(Get-Service -ErrorAction Stop)
+    if ($Scope -in 'All', 'Prerequisites') { Get-DiagnosticPrerequisiteHealth $settings $stifleSettings $services }
+    if ($Scope -in 'All', 'Databases') { Get-DiagnosticDatabaseHealth $settings $stifleSettings $services }
+    if ($Scope -in 'All', 'Boot') { Get-DiagnosticContentHealth $settings }
+}
+
+function Get-DiagnosticPrerequisiteHealth {
+    param($settings, $stifleSettings, $services)
+    foreach ($service in @(
+        @{ id = 'DeployRService'; name = 'DeployR'; required = $true }
+        @{ id = 'StifleRServer'; name = 'StifleR Server'; required = [bool]$stifleSettings }
+        @{ id = '2PXE'; name = '2PXE'; required = $false }
+        @{ id = 'iPXEWS'; name = 'iPXE Web Service'; required = $false }
+    )) {
+        Invoke-DiagnosticCheck Services $service.name {
+            $match = $services | Where-Object Name -EQ $service.id
+            if (-not $match) {
+                if ($service.required) { return New-DiagnosticResult Fail 'Service not installed.' }
+                return New-DiagnosticResult Skipped 'Optional service not installed locally.'
+            }
+            $status = if ($match.Status -eq 'Running') { 'Pass' } else { 'Fail' }
+            New-DiagnosticResult $status "Service is $($match.Status); startup type: $($match.StartType)."
+        }
+    }
+
+    Invoke-DiagnosticCheck Prerequisites 'Installed runtimes and tools' {
+        $apps = @(Get-ItemProperty -Path @(
+            'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+        ) -ErrorAction Stop)
+        $required = @(
+            '^Microsoft \.NET Runtime.*\(x64\)', '^Microsoft Windows Desktop Runtime.*\(x64\)',
+            '^Microsoft ASP\.NET Core.*(x64)', '^PowerShell 7.*x64',
+            '^Windows Assessment and Deployment Kit(?!.*Preinstallation)', '^Windows Assessment and Deployment Kit.*Preinstallation',
+            '^Microsoft Visual C\+\+.*Redistributable.*\(x64\)'
+        )
+        $labels = @('.NET Runtime x64', 'Desktop Runtime x64', 'ASP.NET Core x64', 'PowerShell 7 x64', 'Windows ADK', 'Windows PE add-on', 'Visual C++ Redistributable x64')
+        $missing = @()
+        $installed = for ($i = 0; $i -lt $required.Count; $i++) {
+            $matchesFound = @($apps | Where-Object DisplayName -Match $required[$i] | ForEach-Object DisplayVersion | Sort-Object -Unique)
+            if ($matchesFound.Count) { "$($labels[$i]): $($matchesFound -join ', ')" }
+            else { $missing += $labels[$i] }
+        }
+        if ($missing.Count) { return New-DiagnosticResult Warning "Not detected in installed-app inventory: $($missing -join ', '). Detected: $($installed -join '; ')." }
+        New-DiagnosticResult Pass "Detected: $($installed -join '; '). Compare versions with the requirements for your DeployR release."
+    }
+    $products = @(Get-TwoPintInstalledApps)
+    Invoke-DiagnosticCheck Prerequisites 'StifleR Client on the server' {
+        if ($products.Name -match 'StifleR Client') { return New-DiagnosticResult Warning 'StifleR Client is installed on the DeployR server. Review the server prerequisite guidance before removing it.' }
+        New-DiagnosticResult Pass 'StifleR Client was not detected locally.'
+    }
+    foreach ($product in Get-TwoPintDefinitions) {
+        Invoke-DiagnosticCheck Prerequisites "$($product.Name) release" {
+            $installed = @($products | Where-Object Name -Match $product.Components[0].Pattern | ForEach-Object {
+                ConvertTo-TwoPintVersion $_.Version
+            } | Sort-Object -Descending)
+            if (-not $installed.Count) { return New-DiagnosticResult Skipped 'No comparable local product version was detected.' }
+            if ("$($settings.DisconnectedMode)" -match '^(true|1)$') { return New-DiagnosticResult Skipped "Installed: $($installed[0]). Online lookup skipped in disconnected mode." }
+            $latest = Get-TwoPintRelease $product $false
+            $status = if ($installed[0] -lt (ConvertTo-TwoPintVersion $latest.Version)) { 'Warning' } else { 'Pass' }
+            New-DiagnosticResult $status "Installed: $($installed[0]); latest non-preview release: $($latest.Version). Review Product updates before upgrading."
+        }
+    }
+
+    Invoke-DiagnosticCheck Network 'DeployR endpoint' { Test-DiagnosticEndpoint $settings.ClientURL }
+    Invoke-DiagnosticCheck Network 'StifleR API endpoint' { Test-DiagnosticEndpoint $settings.StifleRServerApiUrl $true }
+    Invoke-DiagnosticCheck Network '2Pint API endpoint' {
+        if ("$($settings.DisconnectedMode)" -match '^(true|1)$') { return New-DiagnosticResult Skipped 'Online probe skipped in disconnected mode.' }
+        Test-DiagnosticEndpoint 'https://api.service.2pintsoftware.com'
+    }
+    Invoke-DiagnosticCheck Network 'Windows Firewall profiles' {
+        $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop)
+        if (-not $profiles.Count) { return New-DiagnosticResult Warning 'No effective Windows Firewall profiles were returned.' }
+        $status = if ($profiles.Enabled -contains 'False') { 'Warning' } else { 'Pass' }
+        New-DiagnosticResult $status (($profiles | ForEach-Object { "$($_.Name): enabled=$($_.Enabled)" }) -join '; ')
+    }
+    Invoke-DiagnosticCheck Network 'DeployR inbound firewall rule' {
+        $uri = Get-DiagnosticHttpUri $settings.ClientURL
+        if (-not $uri) { return New-DiagnosticResult Skipped 'A valid DeployR endpoint is required.' }
+        $rules = @(Get-NetFirewallRule -PolicyStore ActiveStore -Enabled True -Direction Inbound -Action Allow -ErrorAction Stop)
+        $match = $rules | Get-NetFirewallPortFilter -ErrorAction Stop | Where-Object {
+            $_.Protocol -in 'TCP', '6', 'Any' -and @($_.LocalPort | Where-Object {
+                $_ -in 'Any', $uri.Port -or ($_ -match '^(\d+)-(\d+)$' -and $uri.Port -ge [int]$Matches[1] -and $uri.Port -le [int]$Matches[2])
+            }).Count
+        } | Select-Object -First 1
+        if (-not $match) { return New-DiagnosticResult Warning "No enabled inbound allow rule covers TCP $($uri.Port)." }
+        New-DiagnosticResult Pass "An enabled inbound allow rule covers TCP $($uri.Port). Profile, address, program, and blocking rules can still restrict access."
+    }
+    Get-DiagnosticStifleRHealth $settings
+}
+
+function Get-DiagnosticDatabaseHealth {
+    param($settings, $stifleSettings, $services)
+    Invoke-DiagnosticCheck Certificates 'DeployR certificate' { Test-DiagnosticCertificate $settings.CertificateThumbprint }
+    Invoke-DiagnosticCheck Certificates 'StifleR certificate' {
+        if (-not $stifleSettings) { return New-DiagnosticResult Skipped 'Local StifleR configuration not detected.' }
+        Test-DiagnosticCertificate $stifleSettings.WSCertificateThumbprint
+    }
+    Invoke-DiagnosticCheck Certificates 'DeployR live TLS binding' { Test-DiagnosticTlsBinding $settings.ClientURL $settings.CertificateThumbprint }
+    Invoke-DiagnosticCheck Certificates 'StifleR live TLS binding' { Test-DiagnosticTlsBinding $settings.StifleRServerApiUrl $stifleSettings.WSCertificateThumbprint }
+    Invoke-DiagnosticCheck Database 'DeployR database' {
+        $mode = [string]$settings.SqlConnectionBy
+        if ($mode -in '1', 'SQLite') {
+            $found = Test-Path -LiteralPath (Join-Path (Get-BackupContentLocation) 'DeployR.db') -PathType Leaf
+            if ($found) { return New-DiagnosticResult Pass 'The configured SQLite database file exists. SQL Server checks do not apply.' }
+            return New-DiagnosticResult Fail 'DeployR.db was not found under the configured content root.'
+        }
+        $connectionString = [string]$settings.ConnectionString
+        if ($mode -in '3', 'Advanced' -and $settings.AdvancedConnectionString) { $connectionString = [string]$settings.AdvancedConnectionString }
+        if (-not $connectionString -and $mode -in '2', 'ServerInstanceAndDB') {
+            $instance = if ($settings.ConnectionInstance) { $settings.ConnectionInstance } else { '.\SQLExpress' }
+            $database = if ($settings.ConnectionDB) { $settings.ConnectionDB } else { 'DeployR' }
+            $builder = New-DiagnosticIntegratedSqlBuilder $instance $database
+            $connectionString = $builder.ConnectionString
+        }
+        Test-DiagnosticSql $connectionString -CheckSystemRoles
+    }
+    Invoke-DiagnosticCheck Database 'iPXE Web Service database' {
+        if ($services.Name -notcontains 'iPXEWS') { return New-DiagnosticResult Skipped 'iPXE Web Service is not installed locally.' }
+        $parent = 'HKLM:\SOFTWARE\2Pint Software\iPXE Anywhere Web Service'
+        if (-not (Test-Path -LiteralPath $parent)) {
+            return New-DiagnosticResult Warning 'The iPXE Web Service registry configuration was not found.'
+        }
+        $legacy = Get-ItemProperty -LiteralPath $parent
+        $ws = if (Test-Path -LiteralPath "$parent\GeneralSettings") { Get-ItemProperty -LiteralPath "$parent\GeneralSettings" } else { $legacy }
+        Test-DiagnosticIpxeDatabase $ws $legacy
+    }
+}
+
+function Get-DiagnosticContentHealth {
+    param($Settings)
+    Invoke-DiagnosticCheck Content 'Content root and disk space' {
+        $root = Get-BackupContentLocation
+        if (-not (Test-Path -LiteralPath $root -PathType Container)) { return New-DiagnosticResult Fail 'The configured content root does not exist.' }
+        $volume = Get-Volume -FilePath $root -ErrorAction Stop
+        $status = if ($volume.SizeRemaining -lt 10GB) { 'Warning' } else { 'Pass' }
+        New-DiagnosticResult $status ('{0:N1} GiB free on the content volume. Below 10 GiB is flagged for review.' -f ($volume.SizeRemaining / 1GB))
+    }
+    Invoke-DiagnosticCheck Content 'Downloaded deployment runtimes' {
+        $disconnected = "$($Settings.DisconnectedMode)" -match '^(true|1)$'
+        $mode = if ($disconnected) { 'Disconnected mode is on; refresh downloads manually after upgrades.' } else { 'Disconnected mode is off.' }
+        $infoPath = Join-Path (Get-BackupContentLocation) 'Downloads\DownloadInfo.json'
+        if (-not (Test-Path -LiteralPath $infoPath -PathType Leaf)) { return New-DiagnosticResult Fail "$mode No DownloadInfo.json was found." }
+        $downloadPath = Join-Path $env:ProgramFiles '2Pint Software\DeployR\WebServer\Scripts\Download.ps1'
+        if (-not (Test-Path -LiteralPath $downloadPath -PathType Leaf)) { return New-DiagnosticResult Warning "$mode Could not locate the installed runtime version definitions." }
+        $script = Get-Content -LiteralPath $downloadPath -Raw
+        $info = Get-Content -LiteralPath $infoPath -Raw | ConvertFrom-Json
+        $dotNet = [regex]::Match($script, '(?m)^\s*\$DotNetVersion\s*=\s*"([\d.]+)"').Groups[1].Value
+        $pwsh = [regex]::Match($script, '(?m)^\s*\$PwshVersion\s*=\s*"([\d.]+)"').Groups[1].Value
+        if (-not $dotNet -or -not $pwsh) { return New-DiagnosticResult Warning "$mode Could not determine the runtime versions expected by this DeployR build." }
+        $status = if ($info.DotNetVersion -eq $dotNet -and $info.PowerShellVersion -eq $pwsh) { 'Pass' } else { 'Fail' }
+        $result = if ($status -eq 'Pass') { 'Download metadata matches' } else { 'Download metadata does not match' }
+        New-DiagnosticResult $status "$mode $result expected .NET $dotNet and PowerShell $pwsh."
+    }
+    Invoke-DiagnosticCheck Content 'Content sync' {
+        $path = Join-Path (Get-BackupContentLocation) 'Logs\Sync.log'
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return New-DiagnosticResult Warning 'Sync.log has not been created.' }
+        $log = Get-Item -LiteralPath $path
+        $completed = @(Get-Content -LiteralPath $path -Tail 100 | Where-Object { $_ -match 'All sync scripts completed' }).Count -gt 0
+        $status = if ($completed) { 'Pass' } else { 'Warning' }
+        $state = if ($completed) { 'Completion marker found near the end of the log.' } else { 'No completion marker in the last 100 lines; sync may still be running. Review Sync.log.' }
+        New-DiagnosticResult $status "$state Log last modified $($log.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))."
+    }
+    Invoke-DiagnosticCheck Content 'ADK boot-image tools' {
+        $keys = @('HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots', 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots')
+        $kit = $keys | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object {
+            (Get-ItemProperty -LiteralPath $_).KitsRoot10
+        } | Where-Object { $_ } | Select-Object -First 1
+        if (-not $kit) { return New-DiagnosticResult Fail 'No ADK KitsRoot10 location was detected.' }
+        $path = Join-Path $kit 'Assessment and Deployment Kit'
+        $missing = @('Windows Preinstallation Environment\amd64\en-us\winpe.wim', 'Deployment Tools\amd64\Oscdimg',
+            'Deployment Tools\amd64\DISM', 'User State Migration Tool\amd64' | Where-Object { -not (Test-Path -LiteralPath (Join-Path $path $_)) })
+        if ($missing.Count) { return New-DiagnosticResult Warning "Missing expected ADK paths: $($missing -join '; ')." }
+        New-DiagnosticResult Pass 'The expected x64 WinPE, Oscdimg, DISM, and USMT paths exist.'
+    }
+}
+
+function Get-DiagnosticStifleRHealth {
+    param($Settings)
+    Invoke-DiagnosticCheck 'StifleR integration' 'Dashboard API configuration' {
+        $key = 'HKLM:\SOFTWARE\2Pint Software\StifleR\Dashboard'
+        if (-not (Test-Path -LiteralPath $key)) { return New-DiagnosticResult Skipped 'No local dashboard configuration detected.' }
+        $dashboard = Get-DiagnosticHttpUri (Get-ItemProperty -LiteralPath $key).ServiceUrl
+        $api = Get-DiagnosticHttpUri $Settings.StifleRServerApiUrl
+        if (-not $dashboard -or -not $api) { return New-DiagnosticResult Warning 'Dashboard and DeployR must both have a valid StifleR API URL to compare.' }
+        if ($dashboard.AbsoluteUri.TrimEnd('/') -ine $api.AbsoluteUri.TrimEnd('/')) { return New-DiagnosticResult Warning 'Dashboard and DeployR reference different StifleR API URLs.' }
+        New-DiagnosticResult Pass 'Dashboard and DeployR reference the same StifleR API URL.'
+    }
+    Invoke-DiagnosticCheck 'StifleR integration' 'Infrastructure approval' {
+        $api = Get-DiagnosticHttpUri $Settings.StifleRServerApiUrl
+        if (-not $api) { return New-DiagnosticResult Skipped 'No valid StifleR API URL is configured.' }
+        $uri = [uri]($api.AbsoluteUri.TrimEnd('/') + '/api/infrastructureService')
+        try {
+            $result = Invoke-RestMethod -Uri $uri -UseDefaultCredentials -MaximumRedirection 0 -TimeoutSec 8
+        }
+        catch { return New-DiagnosticResult Warning 'Could not query the StifleR infrastructure API with the current Windows credentials.' }
+        if ($result -is [string]) { return New-DiagnosticResult Warning 'The infrastructure endpoint did not return API records. Check dashboard sign-in.' }
+        $local = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+        $localFqdn = "$($local.HostName).$($local.DomainName)".TrimEnd('.')
+        $registrations = @($result | Where-Object {
+            $_.Type -eq 11 -and ($_.hostname -eq $localFqdn -or
+                ($_.hostname -eq $local.HostName -and [string]$_.domain -eq [string]$local.DomainName))
+        })
+        if ($registrations.Count -ne 1) { return New-DiagnosticResult Warning 'No unique DeployR registration matched this machine. Review infrastructure services in StifleR.' }
+        if ($registrations[0].status -ne '50') { return New-DiagnosticResult Warning 'The DeployR registration for this machine is not approved.' }
+        New-DiagnosticResult Pass 'StifleR reports an approved DeployR registration for this machine.'
+    }
+}
+
+function Get-DiagnosticBootHealth {
+    $category = 'x64 boot images'
+    try {
+        Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'BootImage' }) -Why 'Reads x64 Windows boot-image status and content assignments.'
+        $images = @(Get-DeployRMetadata -Type BootImage -ErrorAction Stop |
+            Where-Object { $_.platform -eq 'Windows' -and $_.architecture -eq 'x64' } | Sort-Object name)
+    }
+    catch {
+        Invoke-DiagnosticCheck $category 'Boot image inventory' { New-DiagnosticResult Warning 'Boot image metadata could not be read. Reconnect to DeployR and retry.' }
+        return
+    }
+    if (-not $images.Count) {
+        Invoke-DiagnosticCheck $category 'Boot image inventory' { New-DiagnosticResult Warning 'No Windows x64 boot images were found.' }
+        return
+    }
+    $fields = Get-CompanionBootReferenceFields
+    $contentCache = @{}
+    foreach ($image in $images) {
+        Invoke-DiagnosticCheck $category "$($image.name): generation" {
+            if ($image.status -eq 'Generated' -and $image.lastGeneratedStatus -in '', $null, 'Generated', 'Completed', 'Success', 'Succeeded') {
+                return New-DiagnosticResult Pass 'DeployR reports a generated image.'
+            }
+            New-DiagnosticResult Warning "Image status: $($image.status); last generation: $($image.lastGeneratedStatus). Review x64 boot images and the DeployR logs."
+        }
+        Invoke-DiagnosticCheck $category "$($image.name): local image file" {
+            $relative = [string]$image.relativePath
+            if (-not $relative) { return New-DiagnosticResult Skipped 'DeployR did not report a relative image path.' }
+            $root = Get-BackupContentLocation
+            $path = [IO.Path]::GetFullPath((Join-Path $root $relative))
+            if ([IO.Path]::IsPathRooted($relative) -or -not $path.StartsWith($root.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
+                return New-DiagnosticResult Warning 'The reported image path is not inside the content root.'
+            }
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return New-DiagnosticResult Fail 'The reported image file does not exist under the local content root.' }
+            New-DiagnosticResult Pass ('Local image exists ({0:N1} MiB).' -f ((Get-Item -LiteralPath $path).Length / 1MB))
+        }
+        foreach ($field in $fields.Keys) {
+            Invoke-DiagnosticCheck $category "$($image.name): $($fields[$field])" {
+                $reference = [string]$image.$field
+                if (-not $reference) {
+                    if ($field -eq 'certificateContentItem') { return New-DiagnosticResult Warning 'No certificate content is assigned. Verify that WinPE trusts the server certificate.' }
+                    return New-DiagnosticResult Skipped 'No optional content is assigned.'
+                }
+                $parts = $reference -split ':', 2
+                $id = [guid]::Empty
+                $version = 0
+                if ($parts.Count -ne 2 -or -not [guid]::TryParse($parts[0], [ref]$id) -or $id -eq [guid]::Empty -or
+                    -not [int]::TryParse($parts[1], [ref]$version) -or $version -lt 1) {
+                    return New-DiagnosticResult Fail 'The content assignment is not a valid item and version reference.'
+                }
+                if (-not $contentCache.ContainsKey($id)) {
+                    Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem'; Id = $id.ToString() }) -Why 'Verifies the item and version assigned to a boot image.'
+                    try { $contentCache[$id] = Get-DeployRMetadata -Type ContentItem -Id $id.ToString() -ErrorAction Stop }
+                    catch {
+                        if ((Get-HttpStatusCode $_.Exception) -ne 404) { throw }
+                        $contentCache[$id] = $null
+                    }
+                }
+                $item = $contentCache[$id]
+                if (-not $item -or [string]$item.id -ne $id.ToString()) { return New-DiagnosticResult Fail 'The assigned content item was not found.' }
+                if (-not $item.PSObject.Properties['versions']) { return New-DiagnosticResult Warning 'DeployR did not return versions for the assigned item.' }
+                if ($item.versions.versionNo -notcontains $version) { return New-DiagnosticResult Fail "Assigned version $version was not found on '$($item.name)'." }
+                New-DiagnosticResult Pass "'$($item.name)', version $version, exists."
+            }
+        }
+    }
+}
