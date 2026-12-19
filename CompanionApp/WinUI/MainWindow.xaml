@@ -109,10 +109,7 @@
                 </NavigationViewItem>
                 <NavigationViewItemSeparator />
                 <NavigationViewItemHeader Content="SERVER MAINTENANCE" />
-                <NavigationViewItem Content="Database backups" Tag="database-backup" AutomationProperties.AutomationId="DatabaseBackupsNav">
-                    <NavigationViewItem.Icon><SymbolIcon Symbol="Save" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="Full server backup" Tag="full-backup" AutomationProperties.AutomationId="FullBackupNav">
+                <NavigationViewItem Content="Server backup" Tag="full-backup" AutomationProperties.AutomationId="FullBackupNav">
                     <NavigationViewItem.Icon><SymbolIcon Symbol="Save" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="Server transfer" Tag="transfer" AutomationProperties.AutomationId="ServerTransferNav">
@@ -1406,38 +1403,30 @@
                                        AutomationProperties.AutomationId="FullBackupDestination" />
                             <TextBlock Text="DeployRService stops for the backup and is restarted afterwards. Active deployments will be interrupted. Run as administrator and connect to this local server."
                                        TextWrapping="Wrap" FontWeight="SemiBold" />
-                            <TextBlock Text="Robocopy updates one latest copy and retains files deleted from the source; it does not keep earlier versions. Built-in content is excluded. Configuration outside the content root, registry settings, and other product databases are not included. Test a restore separately."
+                            <CheckBox x:Name="FullBackupContent" Content="Include DeployR content folder"
+                                      AutomationProperties.AutomationId="FullBackupContent" />
+                            <TextBlock Text="For installing DeployR updates, a database and registry backup is generally sufficient. Include the content folder for a broader recovery backup."
+                                       TextWrapping="Wrap" />
+                            <CheckBox x:Name="FullBackupStifleR" Content="Include StifleR registry and databases"
+                                      Checked="FullBackupSelection_Changed" Unchecked="FullBackupSelection_Changed"
+                                      AutomationProperties.AutomationId="FullBackupStifleR" IsEnabled="False" />
+                            <TextBlock x:Name="FullBackupStifleRInfo" TextWrapping="Wrap" />
+                            <CheckBox x:Name="FullBackupStifleRHistory" Content="Include detected StifleR SQL History database"
+                                      Checked="FullBackupSelection_Changed" Unchecked="FullBackupSelection_Changed"
+                                      AutomationProperties.AutomationId="FullBackupStifleRHistory" IsEnabled="False" />
+                            <TextBlock x:Name="FullBackupStifleRHistoryInfo" TextWrapping="Wrap" AutomationProperties.AutomationId="FullBackupStifleRHistoryInfo" />
+                            <CheckBox x:Name="FullBackupIpxe" Content="Include iPXE Anywhere (2PXE and Web Service) registry and database"
+                                      Checked="FullBackupSelection_Changed" Unchecked="FullBackupSelection_Changed"
+                                      AutomationProperties.AutomationId="FullBackupIpxe" IsEnabled="False" />
+                            <TextBlock x:Name="FullBackupIpxeInfo" TextWrapping="Wrap" />
+                            <ComboBox x:Name="FullBackupIpxeDatabase" Header="iPXE Web Service SQL database" MinWidth="280"
+                                      PlaceholderText="Select a database" AutomationProperties.AutomationId="FullBackupIpxeDatabase" IsEnabled="False" />
+                            <TextBlock Text="Robocopy updates one latest DeployR content copy and retains files deleted from the source; it does not keep earlier versions. When content is not selected, any older content remains but is not updated. Selected additional products are stored in a separate folder for each run. Built-in content and configuration outside the listed registry keys and content root are excluded. Protect backups and test restores."
                                        TextWrapping="Wrap" />
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Button x:Name="FullBackupRefresh" Content="Refresh detection" Click="BackupRefresh_Click" AutomationProperties.AutomationId="FullBackupRefresh" />
                                 <Button x:Name="FullBackupCreate" Content="Create or update backup" Click="FullBackupCreate_Click"
                                         Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="FullBackupCreate" IsEnabled="False" />
-                            </StackPanel>
-                        </StackPanel>
-                    </ScrollViewer>
-                    <ScrollViewer x:Name="BackupPane" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
-                                  AutomationProperties.AutomationId="BackupPane">
-                        <StackPanel Spacing="16" MaxWidth="900" HorizontalAlignment="Stretch">
-                            <TextBlock x:Name="BackupAvailability" TextWrapping="Wrap" AutomationProperties.AutomationId="BackupAvailability" />
-                            <TextBlock x:Name="BackupDeployRInfo" Text="Refresh to detect the DeployR database." TextWrapping="Wrap"
-                                       IsTextSelectionEnabled="True" AutomationProperties.AutomationId="BackupDeployRInfo" />
-                            <TextBlock x:Name="BackupLocationInfo" TextWrapping="Wrap" IsTextSelectionEnabled="True"
-                                       AutomationProperties.AutomationId="BackupLocationInfo" />
-                            <CheckBox x:Name="BackupStifleR" Content="Include StifleR Server databases (service will stop and restart)"
-                                      AutomationProperties.AutomationId="BackupStifleR" IsEnabled="False" />
-                            <TextBlock x:Name="BackupStifleRInfo" TextWrapping="Wrap" />
-                            <CheckBox x:Name="BackupIpxe" Content="Include iPXE Anywhere Web Service SQL database"
-                                      AutomationProperties.AutomationId="BackupIpxe" IsEnabled="False" />
-                            <TextBlock x:Name="BackupIpxeInfo" TextWrapping="Wrap" />
-                            <ComboBox x:Name="BackupIpxeDatabase" Header="iPXE SQL database" MinWidth="280"
-                                      PlaceholderText="Select a database" AutomationProperties.AutomationId="BackupIpxeDatabase" IsEnabled="False" />
-                            <TextBlock Text="DeployR is always included. SQL backups require the SqlServer PowerShell module and permissions for the SQL Server service account. Only local SQL instances are supported. StifleR SQL History, configuration, and DeployR content files are not included."
-                                       TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button x:Name="BackupRefresh" Content="Refresh detection" Click="BackupRefresh_Click" AutomationProperties.AutomationId="BackupRefresh" />
-                                <Button x:Name="BackupCreate" Content="Create backup" Click="BackupCreate_Click" Style="{StaticResource AccentButtonStyle}"
-                                        AutomationProperties.AutomationId="BackupCreate" IsEnabled="False" />
-                                <Button x:Name="BackupOpen" Content="Open latest backup" Click="BackupOpen_Click" AutomationProperties.AutomationId="BackupOpen" IsEnabled="False" />
                             </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
@@ -1469,7 +1458,7 @@
                                        AutomationProperties.AutomationId="StorageFallbackText" />
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                <TextBox x:Name="BackupPathBox" Header="Database backup folder on this computer"
+                                <TextBox x:Name="BackupPathBox" Header="Server backup folder on this computer"
                                          AutomationProperties.AutomationId="BackupPathBox" />
                                 <Button Grid.Column="1" Content="Browse..." VerticalAlignment="Bottom" Click="BrowseBackupPath_Click" />
                             </Grid>

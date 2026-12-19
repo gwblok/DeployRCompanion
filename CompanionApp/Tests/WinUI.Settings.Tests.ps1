@@ -60,6 +60,9 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-18 - Verify Server backup navigation and removal of the database-only page.
+    2026-12-18 - Verify full backup defaults and detected SQL History availability.
+    2026-12-18 - Verify optional content and product controls on the full backup page.
     2026-12-18 - Verify the Office configuration label and profile guidance.
     2026-12-18 - Verify contextual help for passcodes, step definitions, boot regeneration, and product upgrades.
     2026-12-18 - Verify the shared help guide, page-specific scrolling, and contextual help links.
@@ -1619,11 +1622,8 @@ function Get-TwoPintProductStatus {
         Select-Navigation $window 'Id' 'ServerBootNav'
         Wait-Text $window 'PowerShellGuideText' '*lastGeneratedStatus*'
         Assert-PowerShellGuideParses $window
-        Select-Navigation $window 'Id' 'DatabaseBackupsNav'
-        Wait-Text $window 'PowerShellGuideText' '*DatabaseType = $settings.SqlConnectionBy*'
-        Assert-PowerShellGuideParses $window
         Select-Navigation $window 'Id' 'FullBackupNav'
-        Wait-Text $window 'PowerShellGuideText' '*Full backups are local-server maintenance*'
+        Wait-Text $window 'PowerShellGuideText' '*Server backups are local-server maintenance*'
         Assert-PowerShellGuideParses $window
         Select-Navigation $window 'Id' 'ServerTransferNav'
         Wait-Text $window 'PowerShellGuideText' '*Export-DeployRContentItem*'
@@ -1811,24 +1811,53 @@ function Get-TwoPintProductStatus {
     }
     if ($BackupOnly) {
         Wait-Text $window 'ActivityBox' '*Fixture authentication rejected*'
-        Select-Navigation $window 'Id' 'DatabaseBackupsNav'
+        if ($null -ne (Find-Control $window 'Id' 'DatabaseBackupsNav')) { throw 'The database-only backup page was not removed.' }
+        Select-Navigation $window 'Id' 'FullBackupNav'
+        Wait-Text $window 'PageTitle' 'Server backup'
         $expectedType = if ($localSettings.SqlConnectionBy -eq 'SQLite') { 'SQLite' } else { 'SQL Server' }
-        Wait-Text $window 'BackupDeployRInfo' "DeployR database: $expectedType*" 90
-        Wait-Text $window 'BackupLocationInfo' "*$(Join-Path $data 'Backups')*"
+        Wait-Text $window 'FullBackupDatabase' "DeployR database: $expectedType*" 90
+        Wait-Text $window 'FullBackupDestination' "*$(Join-Path $data 'Backups')*"
         if (Get-Service -Name 'iPXEWS' -ErrorAction SilentlyContinue) {
             $ipxe = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\2Pint Software\iPXE Anywhere Web Service\GeneralSettings'
             $names = @(Get-SqlDatabase -ServerInstance $ipxe.ConnectionInstance -TrustServerCertificate -ErrorAction Stop |
                 Where-Object Name -Like 'iPXEAnywhere*' | Sort-Object Name | ForEach-Object Name)
             if ($names.Count -gt 1) {
-                Wait-ComboSelection $window 'BackupIpxeDatabase' ''
-                Select-ComboValue $window 'BackupIpxeDatabase' $names[-1]
-                Wait-ComboSelection $window 'BackupIpxeDatabase' $names[-1]
+                Wait-ComboSelection $window 'FullBackupIpxeDatabase' ''
+                Select-ComboValue $window 'FullBackupIpxeDatabase' $names[-1]
+                Wait-ComboSelection $window 'FullBackupIpxeDatabase' $names[-1]
             }
         }
-        Select-Navigation $window 'Id' 'FullBackupNav'
-        Wait-Text $window 'FullBackupDatabase' "DeployR database: $expectedType*" 90
         Wait-Text $window 'FullBackupSource' "*$($localSettings.ContentLocation)*"
         Wait-Text $window 'FullBackupDestination' '*DeployR-Full-Backup*'
+        $contentToggle = (Find-Control $window 'Id' 'FullBackupContent').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+        if ($contentToggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) { throw 'DeployR content should be excluded by default.' }
+        Toggle-Checkbox $window 'FullBackupContent'
+        if ($contentToggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) { throw 'DeployR content could not be included.' }
+        $stiflerOption = Find-Control $window 'Id' 'FullBackupStifleR'
+        if ($stiflerOption.Current.IsEnabled) {
+            if ($stiflerOption.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::On) {
+                throw 'Detected StifleR should be selected by default.'
+            }
+            $historyOption = Find-Control $window 'Id' 'FullBackupStifleRHistory'
+            $historyText = (Find-Control $window 'Id' 'FullBackupStifleRHistoryInfo').Current.Name
+            if ($historyOption.Current.IsEnabled -ne ($historyText -like 'Configured SQL History:*')) {
+                throw 'SQL History availability did not match the detected database.'
+            }
+            if ($historyOption.Current.IsEnabled -and
+                $historyOption.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::On) {
+                throw 'Detected SQL History should be selected by default.'
+            }
+            Toggle-Checkbox $window 'FullBackupStifleR'
+            if ($historyOption.Current.IsEnabled) { throw 'SQL History remained enabled after deselecting StifleR.' }
+        }
+        $ipxeOption = Find-Control $window 'Id' 'FullBackupIpxe'
+        if ($ipxeOption.Current.IsEnabled) {
+            if ($ipxeOption.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::On) {
+                throw 'Detected iPXE should be selected by default.'
+            }
+            Toggle-Checkbox $window 'FullBackupIpxe'
+            $null = Find-Control $window 'Id' 'FullBackupIpxeDatabase'
+        }
         Select-Navigation $window 'Name' 'Settings'
         $newBackupPath = Join-Path $root 'custom-backups'
         Set-Field $window 'BackupPathBox' $newBackupPath
@@ -2019,11 +2048,14 @@ function Get-TwoPintProductStatus {
         }
         foreach ($key in @('home', 'steps', 'applications', 'winget', 'office', 'tasks', 'driver-packs',
                 'stifler-application', 'server-steps', 'server-content', 'server-boot', 'server-edit',
-                'scheduled', 'scripts', 'database-backup', 'full-backup', 'transfer', 'troubleshooting',
+                'scheduled', 'scripts', 'full-backup', 'transfer', 'troubleshooting',
                 'product-updates', 'support', 'settings')) {
             if ($null -eq (Find-Control $window 'Id' "HelpSection_$key")) {
                 throw "The guide is missing the '$key' section."
             }
+        }
+        if ($null -ne (Find-Control $window 'Id' 'HelpSection_database-backup')) {
+            throw 'The database-only backup help section was not removed.'
         }
         Select-Navigation $window 'Id' 'OfficeNav'
         Wait-Text $window 'PageTitle' 'Office'
@@ -2393,11 +2425,9 @@ public static class CompanionWindowIcon {
                 if ($null -eq (Find-Control $window 'Id' 'ScriptsSourceLink')) { throw 'The scripts repository link is missing.' }
             }
             if ($null -ne (Find-Control $window 'Id' 'DatabaseRestoresNav')) { throw 'The database restore navigation was not removed.' }
-            Select-Navigation $window 'Id' 'DatabaseBackupsNav'
-            Wait-Text $window 'PageTitle' 'Database backups'
-            Wait-Text $window 'BackupAvailability' '*only when Companion is running on the selected DeployR server*'
-            if ((Find-Control $window 'Id' 'BackupCreate').Current.IsEnabled) { throw 'Remote database backup was enabled.' }
+            if ($null -ne (Find-Control $window 'Id' 'DatabaseBackupsNav')) { throw 'The database-only backup page was not removed.' }
             Select-Navigation $window 'Id' 'FullBackupNav'
+            Wait-Text $window 'PageTitle' 'Server backup'
             Wait-Text $window 'FullBackupAvailability' '*only on the selected local DeployR server*'
             if ((Find-Control $window 'Id' 'FullBackupCreate').Current.IsEnabled) { throw 'Remote full backup was enabled.' }
         }
@@ -3156,7 +3186,7 @@ catch {
     Write-Host "FAIL: $($_.Exception.Message)"
     Write-Host $_.ScriptStackTrace
     if ($BackupOnly -and $null -ne $window) {
-        foreach ($id in @('ConnectionText', 'BackupAvailability', 'BackupDeployRInfo', 'ActivityBox')) {
+        foreach ($id in @('ConnectionText', 'FullBackupAvailability', 'FullBackupDatabase', 'ActivityBox')) {
             $control = Find-Control $window 'Id' $id
             if ($null -ne $control) {
                 $pattern = $null

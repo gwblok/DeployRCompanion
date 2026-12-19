@@ -202,7 +202,6 @@ public sealed partial class MainWindow : Window
         StifleRPane.Visibility = tag == "stifler-application" ? Visibility.Visible : Visibility.Collapsed;
         WinPEPane.Visibility = tag == "driver-packs" ? Visibility.Visible : Visibility.Collapsed;
         TransferPane.Visibility = tag == "transfer" ? Visibility.Visible : Visibility.Collapsed;
-        BackupPane.Visibility = tag == "database-backup" ? Visibility.Visible : Visibility.Collapsed;
         FullBackupPane.Visibility = tag == "full-backup" ? Visibility.Visible : Visibility.Collapsed;
         ServerPane.Visibility = serverSection is not null and not "edit" ? Visibility.Visible : Visibility.Collapsed;
         ContentEditPane.Visibility = serverSection == "edit" ? Visibility.Visible : Visibility.Collapsed;
@@ -216,8 +215,7 @@ public sealed partial class MainWindow : Window
             "stifler-application" => "StifleR application",
             "driver-packs" => "WinPE driver packs",
             "transfer" => "Server-to-server transfer",
-            "database-backup" => "Database backups",
-            "full-backup" => "Full server backup",
+            "full-backup" => "Server backup",
             "server-steps" => "Your custom step definitions", "server-content" => "Your content items",
             "server-boot" => "Windows x64 boot images", "server-edit" => "Bulk edit content", _ => "DeployR Companion"
         });
@@ -225,8 +223,7 @@ public sealed partial class MainWindow : Window
             : tag == "stifler-application" ? "Package the StifleR Client with your settings and publish it as a DeployR application."
             : tag == "driver-packs" ? "Prepare and publish HP, Dell, or Panasonic WinPE drivers."
             : tag == "transfer" ? "Copy task sequences, content items, and step definitions between connected DeployR servers."
-            : tag == "database-backup" ? "Back up local DeployR and optional 2Pint product databases."
-            : tag == "full-backup" ? "Back up the DeployR database and content root on this server."
+            : tag == "full-backup" ? "Back up DeployR and optionally other local 2Pint products."
             : tag == "product-updates" ? "Compare installed and available versions, then review upgrades on this DeployR server."
             : tag == "scheduled" ? "View saved tasks, check their results, or create a new application update task."
             : tag == "office" ? "Create an offline Microsoft 365 Apps application for DeployR."
@@ -267,7 +264,7 @@ public sealed partial class MainWindow : Window
             InitializeTransferPage();
             if (connected) await ExecuteAsync(RefreshTransferSourceAsync);
         }
-        else if (tag is "database-backup" or "full-backup")
+        else if (tag == "full-backup")
             await ExecuteAsync(RefreshBackupStatusAsync);
     }
 
@@ -1078,7 +1075,6 @@ public sealed partial class MainWindow : Window
     {
         busy = value;
         UpdateTransferState();
-        BackupPane.IsEnabled = !value;
         FullBackupPane.IsEnabled = !value;
         UpdateBackupActions();
         WinPEPane.IsEnabled = !value;

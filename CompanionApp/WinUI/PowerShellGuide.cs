@@ -135,18 +135,13 @@ internal static class PowerShellGuideCatalog
             "scripts" =>
                 "# Scripts are not currently imported by Companion.\n" +
                 "# Browse the DeployR Companion Scripts repository and run a reviewed script separately.",
-            "database-backup" =>
-                "$settings = Get-ItemProperty -LiteralPath 'HKLM:\\SOFTWARE\\2Pint Software\\DeployR\\GeneralSettings' -ErrorAction Stop\n" +
-                "$contentRoot = if ($settings.ContentLocation) { [Environment]::ExpandEnvironmentVariables($settings.ContentLocation) } else { Join-Path $env:ProgramData '2Pint Software\\DeployR' }\n" +
-                "[pscustomobject]@{ DatabaseType = $settings.SqlConnectionBy; ContentRoot = $contentRoot }\n" +
-                "Get-Service -Name 'DeployRService' -ErrorAction Stop | Select-Object Name, Status",
             "full-backup" =>
-                "# Full backups are local-server maintenance. Review the service interruption before proceeding.\n" +
+                "# Server backups are local-server maintenance. Review the service interruption before proceeding.\n" +
                 "$settings = Get-ItemProperty -LiteralPath 'HKLM:\\SOFTWARE\\2Pint Software\\DeployR\\GeneralSettings' -ErrorAction Stop\n" +
                 "$contentRoot = if ($settings.ContentLocation) { [Environment]::ExpandEnvironmentVariables($settings.ContentLocation) } else { Join-Path $env:ProgramData '2Pint Software\\DeployR' }\n" +
                 "[pscustomobject]@{ DatabaseType = $settings.SqlConnectionBy; ContentRoot = $contentRoot }\n" +
                 "Get-Service -Name 'DeployRService' -ErrorAction Stop | Select-Object Name, Status\n" +
-                "# A full backup combines a database backup with a content-file copy.",
+                "# DeployR database and registry are always backed up; content and other local products are optional.",
             "transfer" =>
                 "Export-DeployRContentItem -Id '<content-item-guid>' -DestinationFolder 'C:\\DeployRExport' -Compressed\n" +
                 "# Use the matching DeployR export/import cmdlets for task sequences and step definitions.",
@@ -186,8 +181,7 @@ internal static class PowerShellGuideCatalog
             "server-edit" => "Bulk edit content",
             "scheduled" => "Scheduled tasks",
             "scripts" => "Scripts",
-            "database-backup" => "Database backups",
-            "full-backup" => "Full server backup",
+            "full-backup" => "Server backup",
             "transfer" => "Server transfer",
             "troubleshooting" => "Troubleshooting",
             "product-updates" => "Product updates",
@@ -195,7 +189,7 @@ internal static class PowerShellGuideCatalog
             "settings" => "Settings",
             _ => "DeployR Companion"
         };
-        var local = tag is "winget" or "scheduled" or "database-backup" or "full-backup" or "product-updates" or "troubleshooting" or "settings";
+        var local = tag is "winget" or "scheduled" or "full-backup" or "product-updates" or "troubleshooting" or "settings";
         var prefix = local
             ? $"# PowerShell example for {title}.\n# Review the target computer and required privileges before running.\n"
             : $"# PowerShell example for {title}.\n# This is a separate example; running it does not operate Companion.\n{connected}\n\n";
@@ -308,6 +302,7 @@ internal static class PowerShellGuideCatalog
                 "# SQLite and ESE databases require offline copies; stop the owning service only after reviewing the impact.",
             "FullBackupCreate" =>
                 "Backup-SqlDatabase -ServerInstance '<sql-instance>' -Database '<database>' -BackupFile '<backup-file.bak>' -CopyOnly -Checksum\n" +
+                "reg.exe export 'HKEY_LOCAL_MACHINE\\SOFTWARE\\2Pint Software\\DeployR' '<backup-folder>\\DeployR-Registry.reg' /y\n" +
                 "robocopy '<DeployR-content-root>' '<backup-content-root>' /E /COPY:DAT /DCOPY:DAT /R:2 /W:2",
             "StifleRClientStatus" =>
                 "# Companion checks installed StifleR Server versions, vendor release metadata, and cached client bundles.\n" +

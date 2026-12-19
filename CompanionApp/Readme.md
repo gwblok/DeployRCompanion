@@ -94,7 +94,7 @@ Navigation uses fixed, non-collapsible section headings:
 | Content Creation | Step definitions, Applications, Office, StifleR Client application, WinPE driver packs | Task sequences |
 | Your DeployR Server | Custom step definitions, Content items, x64 boot images, Bulk edit content | None |
 | Automation | Scheduled Tasks | Scripts |
-| Server Maintenance | Database backups, Full server backup, Server transfer and local export | None |
+| Server Maintenance | Server backup, Server transfer and local export | None |
 | Diagnostics | None | Troubleshooting |
 | 2Pint Software | Local installed/release versions, confirmed product upgrades from release feeds or ZIP files, and cleanup of old installers | None |
 
@@ -140,55 +140,69 @@ To update:
    than, or missing from, the new build as **Automation runner needs updating**.
    Select each task, choose **Edit task**, save it, and then verify SYSTEM again.
 
-### Database backups
-
-On the selected local DeployR server, open **Database backups** to detect the
-DeployR database type. Run Companion as administrator to create a backup.
-DeployR is always included; optionally include the locally installed iPXE Anywhere
-Web Service SQL database and StifleR Server ESE databases. StifleR is stopped
-for an offline copy and restarted if it was running. Running dependent services
-must be stopped separately before the backup.
-When multiple iPXE databases are found, select the one used by the Web Service.
-
-The default location is `%ProgramData%\DeployRCompanion\Backups`; change and
-save it in Settings. Each backup uses a separate folder restricted to the current
-user, administrators, SYSTEM, and any local SQL Server service accounts needed
-to write the backup. Protect backup destinations and copy them off the server.
-SQL backups require an installed SqlServer PowerShell module, permissions to back
-up the database, and a local SQL instance; remote SQL instances are not supported.
-SQLite uses the installed DeployR SQLite library and an integrity check. SQL
-backups use copy-only, checksummed backups and `RESTORE VERIFYONLY`. StifleR copies
-are checked for matching file sizes; test restores separately.
-
-Only databases are included: DeployR content, product configuration, and optional
-StifleR SQL History are not included. Failed backups retain partial files. There
-is no automatic retention, restore, or rollback.
-
-### Full server backup
+### Server backup
 
 On the selected local DeployR server, run Companion as administrator and connect
-to DeployR. **Full server backup** detects the database and registry
+to DeployR. **Server backup** detects the database and registry
 `ContentLocation`, falling back to `%ProgramData%\2Pint Software\DeployR` only
-when no location is configured. It backs up the database separately and copies
-the entire content root, excluding the live SQLite database files and content
-items marked read-only by DeployR. Unrecognized GUID-named content folders stop
-the backup rather than risk copying built-in content.
+when no location is configured. It always backs up the database and exports
+`HKEY_LOCAL_MACHINE\SOFTWARE\2Pint Software\DeployR` and its subkeys to
+`DeployR-Registry.reg`. A database and registry backup is generally sufficient
+before installing DeployR updates. For broader recovery, select **Include
+DeployR content folder**, which is off by default. The copy excludes live SQLite database files
+and content items marked read-only by DeployR. Unrecognized GUID-named content
+folders stop the content backup rather than risk copying built-in content.
+
+Detected StifleR and iPXE products are selected by default; clear their
+checkboxes to exclude them:
+
+- **StifleR:** exports the entire StifleR registry subtree, including Server,
+  ActionHub, and Dashboard settings. If StifleR Server is installed, it also
+  copies the ESE databases offline. Companion checks `SqlHistory` and
+  `SqlHistoryDatabaseConnection` under the StifleR Server `GeneralSettings`
+  registry key. When SQL History is enabled and its configured local database
+  is accessible, it is selected for backup by default. Clear the SQL History
+  checkbox to exclude it. A missing, inaccessible, or remote database is
+  reported and is not included; only local SQL instances are supported.
+- **iPXE Anywhere:** exports detected 2PXE and Web Service registry subtrees.
+  If the Web Service is installed, select its SQL database. A 2PXE-only
+  installation does not require the Web Service database.
+
+StifleR Server is stopped for its ESE copy and restarted if it was running.
+Stop dependent services first. SQL backups require the SqlServer module,
+access to each local SQL instance and database, and permission for its service
+account to write the backup. Legacy iPXE file-based configuration and
+installation scripts are not included; an installed component without a
+registry key causes the iPXE backup to fail.
+
+The backup location defaults to `%ProgramData%\DeployRCompanion\Backups` and
+can be changed in Settings. SQLite backups use the installed DeployR SQLite
+library and an integrity check. SQL backups are copy-only, checksummed, and
+verified with `RESTORE VERIFYONLY`. StifleR copies are checked for matching
+file sizes. There is no automatic restore or rollback.
 
 Confirming the operation stops DeployRService, interrupting active deployments;
 Companion attempts to restart it even if the backup fails. Stop dependent
-services separately. External writers can still change the database or files
-while DeployR is stopped. An abrupt termination can prevent service restart;
-check and restart it manually if necessary.
+services separately. External writers can still change the database, files, or
+registry while DeployR is stopped. An abrupt termination can prevent service
+restart; check and restart it manually if necessary.
 
-Robocopy updates one `DeployR-Full-Backup` folder under the Settings backup
-location. It skips unchanged files based on file attributes and timestamps, not
+Under the Settings backup location, `DeployR-Full-Backup` contains the latest
+DeployR database and registry backup. When selected, Robocopy updates the
+content copy, skipping unchanged files based on attributes and timestamps, not
 block-level changes. It does not delete files removed from the source or retain
-previous versions. The backup's `backup-status.json` says `Complete` only after
-the copy and service restart succeed; incomplete copies must not be used as a
-restore point. SQL requirements match database backups. Directory links and
-junctions are rejected. The backup does not include registry settings or
-configuration outside the content root; restoring also requires compatible
-DeployR built-in content. Copy backups off the server and test restores.
+previous versions. If content is not selected, any older `ContentRoot` remains
+but is not updated and is not part of that run. Each run with additional products
+creates a separate `AdditionalProducts-*` folder; old and partial folders are
+retained and must be managed manually.
+
+Check `backup-status.json` for `Complete`, `contentIncluded`, the selected
+products, and the current `additionalProductsFolder`; do not use an incomplete
+run as a restore point. Directory links and junctions are rejected. Registry
+exports can contain secrets and must be protected. Other registry settings and
+configuration outside the selected content root are not included; restoring
+content also requires compatible DeployR built-in content. Copy backups off the
+server and test restores.
 
 ### Server transfer
 
@@ -224,7 +238,7 @@ block their dependents. The DeployR Entra enrollment-token item is an exception:
 its content is never exported or transferred, and Companion does not block dependent
 items based on its absence or read-only status. DeployR may still reject an import
 if it requires a missing reference. The task sequence retains the reference; configure
-the token separately on the destination if enrollment is needed. Full backups also
+the token separately on the destination if enrollment is needed. Server backups also
 exclude the token's content folder. If a single-file source has no hash and DeployR generates
 one during import, Companion verifies it against the staged file's SHA-256.
 Skipping a

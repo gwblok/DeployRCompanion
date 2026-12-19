@@ -37,6 +37,8 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-18 - Pass the optional detected StifleR SQL History selection to full backups.
+    2026-12-18 - Pass optional DeployR content, StifleR and iPXE selections to full server backups.
     2026-12-18 - Add WinGet identity-conflict reporting, architecture-scoped duplicate checks, and append-only uploads with stale checks.
     2026-12-18 - Publish Office content through the connected DeployR API without Dashboard credentials.
     2026-12-17 - Return all selected content-item and version metadata for the details view.
@@ -962,7 +964,8 @@ try {
                 $lock = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
                 try {
                     if ($Action -eq 'FullBackupCreate') {
-                        $result = New-CompanionFullBackup -Root ([string]$request.root) -Server $server -ExpectedType ([string]$request.expectedType) -ExpectedDetails ([string]$request.expectedDetails) -ExpectedContentRoot ([string]$request.expectedContentRoot) -Activity ${function:Write-Activity}
+                        $includeContent = [bool]$request.includeContent
+                        $result = New-CompanionFullBackup -Root ([string]$request.root) -Server $server -ExpectedType ([string]$request.expectedType) -ExpectedDetails ([string]$request.expectedDetails) -ExpectedContentRoot ([string]$request.expectedContentRoot) -IncludeContent $includeContent -IncludeStifleR ([bool]$request.includeStifler) -ExpectedStifleRServer ([bool]$request.expectedStifleRServer) -IncludeStifleRSqlHistory ([bool]$request.includeStifleRSqlHistory) -StifleRSqlInstance ([string]$request.stiflerSqlInstance) -StifleRSqlDatabase ([string]$request.stiflerSqlDatabase) -IncludeIpxe ([bool]$request.includeIpxe) -ExpectedIpxeWs ([bool]$request.expectedIpxeWs) -ExpectedTwoPxe ([bool]$request.expectedTwoPxe) -IpxeInstance ([string]$request.ipxeInstance) -IpxeDatabase ([string]$request.ipxeDatabase) -Activity ${function:Write-Activity}
                     }
                     else {
                         $result = New-CompanionDatabaseBackup -Root ([string]$request.root) -ExpectedType ([string]$request.expectedType) -ExpectedDetails ([string]$request.expectedDetails) -IncludeStifleR ([bool]$request.includeStifler) -IncludeIpxe ([bool]$request.includeIpxe) -IpxeInstance ([string]$request.ipxeInstance) -IpxeDatabase ([string]$request.ipxeDatabase) -Activity ${function:Write-Activity}
