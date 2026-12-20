@@ -889,7 +889,14 @@ computer running Companion.
 
 WinGet and the PowerShell modules `Microsoft.WinGet.Client` and `powershell-yaml`
 must already be available; Companion does not install or update them or accept
-WinGet agreements. Search uses the WinGet community source, and installer metadata
+WinGet agreements. To install both modules for the current user, run this in
+PowerShell 7 (`pwsh`):
+
+```powershell
+Install-Module -Name Microsoft.WinGet.Client, powershell-yaml -Scope CurrentUser -Repository PSGallery
+```
+
+Search uses the WinGet community source, and installer metadata
 is read from Microsoft's `winget-pkgs` repository via `api.github.com` and
 `raw.githubusercontent.com`. Installer downloads contact their publishers.
 Unsupported or

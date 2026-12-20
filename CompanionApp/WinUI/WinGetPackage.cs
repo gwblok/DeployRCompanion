@@ -19,7 +19,7 @@ public static class WinGetPackage
     internal const string SearchPowerShellScript = """
         $ErrorActionPreference = 'Stop'
         if (-not (Get-Module -ListAvailable -Name Microsoft.WinGet.Client)) {
-            [Console]::Error.WriteLine('The Microsoft.WinGet.Client PowerShell module is required for WinGet search. Install it yourself for the current user using your approved process, then retry. Companion will not install modules or make machine-wide changes.')
+            [Console]::Error.WriteLine('The Microsoft.WinGet.Client PowerShell module is required for WinGet search. To install it for the current user, run this in PowerShell 7 (pwsh), then retry: Install-Module -Name Microsoft.WinGet.Client -Scope CurrentUser -Repository PSGallery. Companion will not install modules or make machine-wide changes.')
             exit 41
         }
         Import-Module Microsoft.WinGet.Client -ErrorAction Stop
@@ -242,7 +242,7 @@ public static class WinGetPackage
         const string script = """
             $ErrorActionPreference = 'Stop'
             if (-not (Get-Module -ListAvailable -Name powershell-yaml)) {
-                [Console]::Error.WriteLine('The powershell-yaml PowerShell module is required to review WinGet manifests. Install it yourself for the current user using your approved process, then retry. Companion will not install modules or make machine-wide changes.')
+                [Console]::Error.WriteLine('The powershell-yaml PowerShell module is required to review WinGet manifests. To install it for the current user, run this in PowerShell 7 (pwsh), then retry: Install-Module -Name powershell-yaml -Scope CurrentUser -Repository PSGallery. Companion will not install modules or make machine-wide changes.')
                 exit 43
             }
             Import-Module powershell-yaml -ErrorAction Stop
