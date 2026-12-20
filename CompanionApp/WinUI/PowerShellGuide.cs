@@ -158,8 +158,12 @@ internal static class PowerShellGuideCatalog
                 "Get-DeployRMetadata -Type BootImage | Where-Object { $_.platform -eq 'Windows' -and $_.architecture -eq 'x64' } |\n" +
                 "    Select-Object name, status, lastGeneratedStatus, relativePath",
             "troubleshooting-events" =>
-                "Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2, 3; StartTime = (Get-Date).AddDays(-1) } -MaxEvents 50 -ErrorAction SilentlyContinue |\n" +
-                "    Where-Object ProviderName -Match 'DeployR|StifleR|iPXE|2PXE' | Select-Object TimeCreated, ProviderName, Id, LevelDisplayName",
+                "$start = (Get-Date).AddDays(-3)\n" +
+                "$logs = Get-WinEvent -ListLog 'TwoPintSoftware-*' -ErrorAction SilentlyContinue | Where-Object RecordCount\n" +
+                "Get-WinEvent -FilterHashtable @{ LogName = $logs.LogName; Level = 1, 2, 3; StartTime = $start } -MaxEvents 2000 -ErrorAction SilentlyContinue |\n" +
+                "    Group-Object LogName, Id | Sort-Object Count -Descending | Select-Object Count, Name\n" +
+                "Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = '.NET Runtime', 'Application Error'; Level = 1, 2, 3; StartTime = $start } -ErrorAction SilentlyContinue |\n" +
+                "    Select-Object TimeCreated, ProviderName, Id, LevelDisplayName",
             "troubleshooting-platformr" =>
                 "$api = (Get-ItemProperty -LiteralPath 'HKLM:\\SOFTWARE\\2Pint Software\\DeployR\\GeneralSettings').StifleRServerApiUrl.TrimEnd('/') + '/api'\n" +
                 "Invoke-RestMethod -Uri \"$api/license/\" -UseDefaultCredentials | Select-Object name, type, expirationDate, nodes\n" +

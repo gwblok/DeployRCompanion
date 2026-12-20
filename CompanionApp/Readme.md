@@ -95,7 +95,7 @@ Navigation uses fixed, non-collapsible section headings:
 | Your DeployR Server | Custom step definitions, Content items, x64 boot images, Bulk edit content | None |
 | Automation | Scheduled Tasks | Scripts |
 | Server Maintenance | Server backup, Server transfer and local export | None |
-| Diagnostics | Troubleshooting: Prerequisites, Databases & certificates, Boot images & content, PlatformR Status | Troubleshooting: Event logs |
+| Diagnostics | Troubleshooting: Prerequisites, Databases & certificates, Boot images & content, PlatformR Status, Event logs | None |
 | 2Pint Software | Local installed/release versions, confirmed product upgrades from release feeds or ZIP files, and cleanup of old installers | None |
 
 Planned pages are selectable without a server connection and display **Coming soon**,
@@ -1632,7 +1632,15 @@ select **Run checks**. Each page runs only its own checks:
 | Databases & certificates | DeployR and iPXE Web Service database connections, certificate validity, and live TLS bindings |
 | Boot images & content | Content volume space, downloaded runtime versions, content sync, ADK paths, and, when connected, Windows x64 boot-image generation, local image files, and assigned content items and versions |
 | PlatformR Status | Product license and service certificate expiry (warning within 30 days), licensed node usage (warning at 90%), the online services heartbeat (warning after 24 hours), and every infrastructure service's approval, online state, and heartbeat (warning after 15 minutes). Also confirms that the local DeployR, iPXE Anywhere, and 2PXE services are registered |
-| Event logs | Coming soon |
+| Event logs | Warnings and errors from the DeployR, iPXE Web Service, 2PXE, and StifleR event logs, plus .NET Runtime errors, application crashes and hangs, and failures of 2Pint services from the Windows Application and System logs. Choose the last 24 hours, 3 days (default), 7 days, or 30 days |
+
+Event logs groups repeated events by log and event ID, with the count, first and
+last time, a likely cause for known issues (such as SQL, authentication,
+heartbeat, certificate, access, file, and disk or memory problems), and the
+latest message (shortened). Events within 2 minutes of a service stop, start, or
+Windows restart, and known shutdown noise such as canceled tasks, are marked
+**Info**. .NET errors and crashes from non-2Pint programs are listed for context.
+Changing the window clears the previous Event logs results.
 
 PlatformR is the upcoming name for the StifleR core services, including
 licensing and infrastructure services. StifleR remains the bandwidth and P2P
@@ -1642,8 +1650,8 @@ current Windows user, so that account needs dashboard access.
 Server health checks work even when the DeployR API is down. Connect in
 Companion to include the boot-image checks.
 
-Results show **Fail**, **Warning**, **Pass**, or **Skipped**, each with a red,
-yellow, green, or gray status dot. Check details
+Results show **Fail**, **Warning**, **Info**, **Pass**, or **Skipped**. Fail is
+red, Warning is yellow, Pass is green, and Info and Skipped are gray. Check details
 explain what was verified and what to review. For example, a local HTTP response
 doesn't prove a client can connect, and an integrated SQL connection tests the
 current Windows user, not the DeployR service account.
@@ -1659,7 +1667,8 @@ When only a SQL instance is configured, it checks the product's default
 
 **Export full report**, available on every page, runs all checks and saves them
 to one text file, regardless of the current page or filter. It does not include
-the manual sign-in test, connection strings, credentials, or raw logs. Review machine names, endpoints,
+the manual sign-in test, connection strings, credentials, or raw logs. Event log
+messages are included in shortened form. Review machine names, endpoints,
 and content names before sharing it. Checks do not modify server configuration,
 start services, or regenerate boot images.
 

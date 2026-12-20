@@ -10,6 +10,7 @@
     Author: Copilot
     Created: 2026-12-19
     Change History:
+    2026-12-19 - Summarize recent 2Pint, .NET, application crash, and service-control events with known-issue guidance.
     2026-12-19 - Offer an authenticated StifleR API retry and clarify the StifleR Client prerequisite.
     2026-12-19 - Add PlatformR Status checks for licenses, online heartbeat, and every infrastructure service.
     2026-12-19 - Run diagnostics by page scope: prerequisites, databases and certificates, or boot images and content.
@@ -20,7 +21,7 @@
 
 function New-DiagnosticResult {
     param(
-        [ValidateSet('Pass', 'Warning', 'Fail', 'Skipped')][string]$Status,
+        [ValidateSet('Pass', 'Warning', 'Info', 'Fail', 'Skipped')][string]$Status,
         [string]$Detail
     )
     @{ status = $Status; detail = $Detail }
@@ -206,7 +207,10 @@ function Test-DiagnosticIpxeDatabase {
 }
 
 function Get-DiagnosticHealth {
-    param([ValidateSet('All', 'Prerequisites', 'Databases', 'Boot', 'PlatformR')][string]$Scope = 'All')
+    param(
+        [ValidateSet('All', 'Prerequisites', 'Databases', 'Boot', 'PlatformR', 'Events')][string]$Scope = 'All',
+        [ValidateSet(1, 3, 7, 30)][int]$EventDays = 3
+    )
     $key = 'HKLM:\SOFTWARE\2Pint Software\DeployR\GeneralSettings'
     $settings = Get-ItemProperty -LiteralPath $key -ErrorAction Stop
     $stifleKey = 'HKLM:\SOFTWARE\2Pint Software\StifleR\Server\GeneralSettings'
@@ -216,6 +220,7 @@ function Get-DiagnosticHealth {
     if ($Scope -in 'All', 'Databases') { Get-DiagnosticDatabaseHealth $settings $stifleSettings $services }
     if ($Scope -in 'All', 'Boot') { Get-DiagnosticContentHealth $settings }
     if ($Scope -in 'All', 'PlatformR') { Get-DiagnosticPlatformRHealth $settings $services }
+    if ($Scope -in 'All', 'Events') { Get-DiagnosticEventHealth $services $EventDays }
 }
 
 function Get-DiagnosticPrerequisiteHealth {
@@ -547,6 +552,226 @@ function Get-DiagnosticPlatformRHealth {
             if ($age.TotalMinutes -gt $HeartbeatMinutes) { return New-DiagnosticResult Warning "Approved and online, but the last heartbeat was $when.$version" }
             New-DiagnosticResult Pass "Approved and online; last heartbeat $when.$version"
         }
+    }
+}
+
+$script:DiagnosticEventMax = 2000
+$script:DiagnosticTwoPintPattern = '2Pint|TwoPint|DeployR|StifleR|PlatformR|iPXE|2PXE'
+
+function Get-DiagnosticEventLogList {
+    Get-WinEvent -ListLog 'TwoPintSoftware-*' -ErrorAction SilentlyContinue
+}
+
+function Get-DiagnosticWinEvent {
+    param([hashtable]$Filter, [int]$MaxEvents = $script:DiagnosticEventMax)
+    try { Get-WinEvent -FilterHashtable $Filter -MaxEvents $MaxEvents -ErrorAction Stop }
+    catch { if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { throw } }
+}
+
+function Get-DiagnosticEventRule {
+    param([string]$Message)
+    foreach ($rule in @(
+            @{ Pattern = 'Execution Timeout Expired|network-related or instance-specific|SqlException|Cannot open database|Login failed for user|error occurred using the connection to database'
+                Guidance = 'SQL Server connection or query problem. Check that SQL Server is running and reachable, the database exists, and the service account has access. See Databases & certificates.' }
+            @{ Pattern = 'Failed Windows authentication|logon failure|unknown user name or bad password'
+                Guidance = 'Windows sign-in failed. Check the account password, lockout state, and the client address in the message.' }
+            @{ Pattern = 'Heartbeat failure|actively refused|No such host is known|connection attempt failed'
+                Guidance = 'Could not reach a server or service it depends on, such as the StifleR/PlatformR server. Check that the service is running and the port is reachable. See PlatformR Status.' }
+            @{ Pattern = 'certificate|\bSSL\b|\bTLS\b'
+                Guidance = 'Certificate or TLS binding problem. See Databases & certificates.' }
+            @{ Pattern = 'UnauthorizedAccessException|Access (to the path .{1,260} )?is denied'
+                Guidance = 'Permission denied. Check the service account rights on the path or resource in the message.' }
+            @{ Pattern = 'FileNotFoundException|DirectoryNotFoundException|Could not find (file|a part of the path)'
+                Guidance = 'A file or folder is missing. Check the content location and recent content changes.' }
+            @{ Pattern = 'OutOfMemoryException|not enough space on the disk|disk is full'
+                Guidance = 'The server ran low on memory or disk space. Check free space and memory use.' }
+            @{ Pattern = 'TaskCanceledException|OperationCanceledException|A task was canceled|gave up waiting for its running jobs'
+                Guidance = 'Usually logged while a service stops or restarts. Review it only if it also happens while the service runs normally.'; Noise = $true }
+        )) {
+        if ($Message -match $rule.Pattern) { return $rule }
+    }
+}
+
+function Format-DiagnosticEventMessage {
+    param([string]$Message)
+    $text = ($Message -replace '\s+', ' ').Trim()
+    if (-not $text) { return '(no message text)' }
+    if ($text.Length -gt 300) { $text = $text.Substring(0, 300) + '...' }
+    $text
+}
+
+function Get-DiagnosticServiceTransitions {
+    param([datetime]$Start, [hashtable]$DisplayNames)
+    $times = @{ '*' = [Collections.Generic.List[datetime]]::new() }
+    foreach ($name in $DisplayNames.Keys) { $times[$name] = [Collections.Generic.List[datetime]]::new() }
+    $filter = @{ LogName = 'System'; ProviderName = 'Service Control Manager'; Id = 7036; StartTime = $Start.AddMinutes(-5) }
+    foreach ($event in @(Get-DiagnosticWinEvent $filter 10000)) {
+        $display = [string]$event.Properties[0].Value
+        foreach ($name in $DisplayNames.Keys) { if ($DisplayNames[$name] -eq $display) { $times[$name].Add($event.TimeCreated) } }
+    }
+    # EventLog 6005/6006 mark Windows startup and shutdown, which restart every service.
+    $filter = @{ LogName = 'System'; ProviderName = 'EventLog'; Id = 6005, 6006; StartTime = $Start.AddMinutes(-5) }
+    foreach ($event in @(Get-DiagnosticWinEvent $filter 500)) { $times['*'].Add($event.TimeCreated) }
+    $times
+}
+
+function ConvertTo-DiagnosticEventCheck {
+    param([string]$Category, [string]$Name, [object[]]$Events, [datetime[]]$Transitions, [string]$Status, [string]$Guidance)
+    $sorted = @($Events | Sort-Object TimeCreated)
+    $latest = $sorted[-1]
+    $message = [string]$latest.Message
+    $rule = Get-DiagnosticEventRule $message
+    $count = $sorted.Count
+    $nearRestart = @($sorted | Where-Object {
+            $time = $_.TimeCreated
+            @($Transitions | Where-Object { [Math]::Abs(($_ - $time).TotalMinutes) -le 2 }).Count
+        }).Count
+    if (-not $Status) {
+        $Status = if ($rule.Noise -or $nearRestart -eq $count) { 'Info' }
+        elseif (@($sorted | Where-Object Level -le 2).Count) { 'Fail' }
+        else { 'Warning' }
+    }
+    if (-not $Guidance) { $Guidance = if ($rule) { $rule.Guidance } else { 'No known pattern matched. Review the full event in Event Viewer.' } }
+    $errors = @($sorted | Where-Object Level -le 2).Count
+    $levels = "$errors error$(if ($errors -ne 1) { 's' }), $($count - $errors) warning$(if ($count - $errors -ne 1) { 's' })"
+    $when = if ($count -eq 1) { "Once at $($latest.TimeCreated.ToString('g')) ($levels)." }
+    else { "$count times between $($sorted[0].TimeCreated.ToString('g')) and $($latest.TimeCreated.ToString('g')) ($levels)." }
+    $restart = if ($nearRestart -eq $count) { ' All occurrences were within 2 minutes of a service stop, start, or Windows restart.' }
+    elseif ($nearRestart) { " $nearRestart occurred within 2 minutes of a service stop, start, or Windows restart." }
+    @{ category = $Category; name = $Name; status = $Status
+        detail = "$when$restart $Guidance Source: $($latest.ProviderName). Latest: $(Format-DiagnosticEventMessage $message)" }
+}
+
+function Get-DiagnosticEventHealth {
+    param($Services, [ValidateSet(1, 3, 7, 30)][int]$Days = 3, [datetime]$Now = (Get-Date))
+    $start = $Now.AddDays(-$Days)
+    $window = if ($Days -eq 1) { 'the last 24 hours' } else { "the last $Days days" }
+    $max = $script:DiagnosticEventMax
+    $sources = @(
+        @{ Product = 'DeployR'; Pattern = '^TwoPintSoftware-DeployR-(?<part>Main|Logger|Audit)/'; Service = 'DeployRService' }
+        @{ Product = 'iPXE Web Service'; Pattern = '^TwoPintSoftware-iPXEAnywhere\.WS-(?<part>Main|Logger|Audit)/'; Service = 'iPXEWS' }
+        @{ Product = '2PXE'; Pattern = '^TwoPintSoftware-iPXEAnywhere\.2PXE-(?<part>Main|Logger|Audit)/'; Service = '2PXE' }
+        # PlatformR is the upcoming name for the StifleR core services.
+        @{ Product = 'StifleR'; Pattern = '^TwoPintSoftware-(StifleR|PlatformR)\.Service-(?<part>WinService|WebApi|SignalR)/'; Service = 'StifleRServer' }
+    )
+    $twoPintServices = @{}
+    foreach ($service in $Services) {
+        if ($service.Name -in $sources.Service -or $service.DisplayName -match '^2Pint') { $twoPintServices[$service.Name] = $service.DisplayName }
+    }
+    $transitions = Get-DiagnosticServiceTransitions $start $twoPintServices
+    $allTransitions = @($transitions.Values | ForEach-Object { $_ })
+    $logs = @(Get-DiagnosticEventLogList)
+
+    foreach ($source in $sources) {
+        $category = "$($source.Product) events"
+        $matched = @($logs | Where-Object LogName -match $source.Pattern)
+        if (-not $matched.Count) {
+            @{ category = $category; name = 'Event logs'; status = 'Skipped'; detail = 'No event logs were found for this product. It may not be installed on this server.' }
+            continue
+        }
+        $serviceTimes = @($transitions['*']) + @($transitions[$source.Service] | Where-Object { $_ })
+        $issues = 0
+        foreach ($log in $matched | Sort-Object LogName) {
+            $null = $log.LogName -match $source.Pattern
+            $part = $Matches.part
+            if (-not $log.IsEnabled) {
+                $issues++
+                @{ category = $category; name = "$part log"; status = 'Warning'; detail = "$($log.LogName) is disabled, so these events are not recorded. Enable it in Event Viewer." }
+                continue
+            }
+            try { $events = @(Get-DiagnosticWinEvent @{ LogName = $log.LogName; Level = 1, 2, 3; StartTime = $start } $max) }
+            catch {
+                $issues++
+                @{ category = $category; name = "$part log"; status = 'Warning'; detail = "Could not read $($log.LogName). Review it in Event Viewer." }
+                continue
+            }
+            if ($events.Count -ge $max) {
+                @{ category = $category; name = "$part log"; status = 'Info'; detail = "Only the newest $max warnings and errors from $window were analyzed." }
+            }
+            foreach ($group in $events | Group-Object Id) {
+                $issues++
+                ConvertTo-DiagnosticEventCheck $category "$part event $($group.Name)" $group.Group $serviceTimes
+            }
+        }
+        $display = $twoPintServices[$source.Service]
+        $changes = @($transitions[$source.Service] | Where-Object { $_ -ge $start }).Count
+        if ($display -and $changes) {
+            $times = if ($changes -eq 1) { 'once' } else { "$changes times" }
+            @{ category = $category; name = 'Service state changes'; status = 'Info'
+                    detail = "$display stopped or started $times in $window. Events within 2 minutes of a state change or Windows restart are marked Info." }
+        }
+        if (-not $issues) {
+            @{ category = $category; name = 'Recent warnings and errors'; status = 'Pass'; detail = "No warnings or errors in $($matched.Count) event logs in $window." }
+        }
+    }
+
+    $category = 'Windows events'
+    $groups = @{}
+    $guidance = @{}
+    $statuses = @{}
+    try {
+        $filter = @{ LogName = 'Application'; ProviderName = '.NET Runtime', 'Application Error', 'Application Hang'; Level = 1, 2, 3; StartTime = $start }
+        $appEvents = @(Get-DiagnosticWinEvent $filter $max)
+    }
+    catch {
+        $appEvents = @()
+        @{ category = $category; name = 'Application log'; status = 'Warning'; detail = 'Could not read the Application log. Review it in Event Viewer.' }
+    }
+    foreach ($event in $appEvents) {
+        $message = [string]$event.Message
+        $process = if ($message -match '(?:Application:|Faulting application name:|The program)\s*(?<p>[^\s,]+?\.exe)') { $Matches.p }
+        # Classify by the process or install path, not by incidental product names elsewhere in the message.
+        $is2Pint = if ($process) {
+            $process -match '^(TwoPint|StifleR|PlatformR|DeployR|iPXE|2PXE)' -or $message -match 'application path:[^\r\n]*\\2Pint Software\\'
+        }
+        else { $message -match $script:DiagnosticTwoPintPattern }
+        $label = if ($process) { $process } elseif ($is2Pint) { '2Pint component' } else { 'other process' }
+        $key = "$($event.ProviderName) $($event.Id) - $label"
+        if (-not $groups[$key]) {
+            $groups[$key] = [Collections.Generic.List[object]]::new()
+            $dotNet = $event.ProviderName -eq '.NET Runtime'
+            if ($is2Pint) {
+                $rule = Get-DiagnosticEventRule $message
+                $guidance[$key] = if ($rule) { $rule.Guidance }
+                elseif ($dotNet) { '.NET error from a 2Pint component. Review the exception and the matching product log at the same time.' }
+                else { 'A 2Pint process crashed or stopped responding. Review the matching product log and .NET Runtime events at the same time.' }
+                if (-not $dotNet) { $statuses[$key] = 'Fail' }
+            }
+            else {
+                $statuses[$key] = if ($dotNet) { 'Warning' } else { 'Info' }
+                $guidance[$key] = if ($dotNet) { '.NET error from a process that is not part of 2Pint. Review it if that process runs on or supports this server.' }
+                else { 'A process that is not part of 2Pint crashed or stopped responding.' }
+            }
+        }
+        $groups[$key].Add($event)
+    }
+    $scmIds = 7000, 7001, 7009, 7011, 7022, 7023, 7024, 7031, 7032, 7034, 7043
+    try { $scmEvents = @(Get-DiagnosticWinEvent @{ LogName = 'System'; ProviderName = 'Service Control Manager'; Id = $scmIds; StartTime = $start } $max) }
+    catch {
+        $scmEvents = @()
+        @{ category = $category; name = 'System log'; status = 'Warning'; detail = 'Could not read the System log. Review it in Event Viewer.' }
+    }
+    foreach ($event in $scmEvents) {
+        $display = [string]$event.Properties[0].Value
+        if ($display -notin $twoPintServices.Values) { continue }
+        $key = "Service Control Manager $($event.Id) - $display"
+        if (-not $groups[$key]) {
+            $groups[$key] = [Collections.Generic.List[object]]::new()
+            $statuses[$key] = 'Fail'
+            $guidance[$key] = switch ($event.Id) {
+                { $_ -in 7031, 7034 } { 'The service stopped unexpectedly. Review the product log and .NET Runtime events at the same time.' }
+                { $_ -in 7000, 7001, 7009, 7011, 7022 } { 'The service failed to start or respond in time. Check the service account, dependencies, and SQL Server availability.' }
+                default { 'The service reported a service-control error. Review the product log at the same time.' }
+            }
+        }
+        $groups[$key].Add($event)
+    }
+    foreach ($key in $groups.Keys) {
+        ConvertTo-DiagnosticEventCheck $category $key $groups[$key] $allTransitions $statuses[$key] $guidance[$key]
+    }
+    if (-not $groups.Count) {
+        @{ category = $category; name = '.NET, crashes, and service failures'; status = 'Pass'
+            detail = "No .NET errors, application crashes or hangs, or 2Pint service failures in $window." }
     }
 }
 

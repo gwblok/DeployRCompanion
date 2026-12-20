@@ -183,7 +183,6 @@ public sealed partial class MainWindow : Window
         {
             "scripts" => ("Scripts", "Import reusable scripts into your DeployR environment."),
             "tasks" => ("Task sequences", "Create and import task sequences for DeployR."),
-            "troubleshooting-events" => ("Troubleshooting - Event logs", "Review recent DeployR, StifleR, iPXE, and 2PXE errors and warnings on this server."),
             _ => null
         };
         var nextServerSection = tag?.StartsWith("server-", StringComparison.Ordinal) == true ? tag["server-".Length..] : null;
@@ -226,6 +225,7 @@ public sealed partial class MainWindow : Window
             "troubleshooting-databases" => "Troubleshooting - Databases & certificates",
             "troubleshooting-boot" => "Troubleshooting - Boot images & content",
             "troubleshooting-platformr" => "Troubleshooting - PlatformR Status",
+            "troubleshooting-events" => "Troubleshooting - Event logs",
             "server-steps" => "Your custom step definitions", "server-content" => "Your content items",
             "server-boot" => "Windows x64 boot images", "server-edit" => "Bulk edit content", _ => "DeployR Companion"
         });
@@ -238,6 +238,7 @@ public sealed partial class MainWindow : Window
             : tag == "troubleshooting-databases" ? "Check DeployR and iPXE database connections, server certificates, and live TLS bindings."
             : tag == "troubleshooting-boot" ? "Check the content volume, runtimes, sync, ADK, x64 boot images, and assigned content."
             : tag == "troubleshooting-platformr" ? "Check PlatformR license expiry, node usage, online services, and every infrastructure service."
+            : tag == "troubleshooting-events" ? "Group recent 2Pint, .NET, application crash, and service-control events, with guidance for known issues."
             : tag == "product-updates" ? "Compare installed and available versions, then review upgrades on this DeployR server."
             : tag == "scheduled" ? "View saved tasks, check their results, or create a new application update task."
             : tag == "office" ? "Create an offline Microsoft 365 Apps application for DeployR."

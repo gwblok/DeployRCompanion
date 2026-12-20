@@ -25,7 +25,8 @@ public sealed partial class MainWindow
     }
 
     private sealed record DiagnosticReport(string Machine, DateTimeOffset CheckedAt, List<DiagnosticCheck> Checks);
-    private static readonly string[] DiagnosticStatuses = ["Fail", "Warning", "Pass", "Skipped"];
+    private static readonly string[] DiagnosticStatuses = ["Fail", "Warning", "Info", "Pass", "Skipped"];
+    private static readonly int[] DiagnosticEventWindows = [1, 3, 7, 30];
     private readonly Dictionary<string, DiagnosticReport> diagnosticReports = [];
     private string troubleshootingScope = "Prerequisites";
 
@@ -35,6 +36,7 @@ public sealed partial class MainWindow
         "troubleshooting-databases" => "Databases",
         "troubleshooting-boot" => "Boot",
         "troubleshooting-platformr" => "PlatformR",
+        "troubleshooting-events" => "Events",
         _ => null
     };
 
@@ -45,8 +47,11 @@ public sealed partial class MainWindow
         "Database" or "Certificates" => "Databases",
         "Content" or "x64 boot images" => "Boot",
         "PlatformR licensing" or "PlatformR services" => "PlatformR",
+        _ when category.EndsWith(" events", StringComparison.Ordinal) => "Events",
         _ => null
     };
+
+    private int DiagnosticEventDays => DiagnosticEventWindows[Math.Clamp(TroubleshootingEventWindow.SelectedIndex, 0, DiagnosticEventWindows.Length - 1)];
 
     private void UpdateTroubleshootingActions(string? tag = null)
     {
@@ -65,6 +70,7 @@ public sealed partial class MainWindow
                 ? "The local DeployR server is connected. Ready to check content and x64 boot images."
                 : "Content checks are available. Connect to the local DeployR server to include x64 boot images and their assigned content.",
             "PlatformR" => "Ready to check PlatformR licenses, online services, and every registered infrastructure service.",
+            "Events" => "Ready to group recent warnings and errors from 2Pint event logs, .NET Runtime, application crashes, and 2Pint service failures.",
             _ => "Ready to check services, prerequisites, network, and StifleR integration."
         };
         TroubleshootingAvailability.Text = !local
@@ -76,6 +82,8 @@ public sealed partial class MainWindow
         TroubleshootingRun.IsEnabled = !busy && local && AutomationEnvironment.IsAdministrator;
         TroubleshootingExport.IsEnabled = !busy && local && AutomationEnvironment.IsAdministrator;
         TroubleshootingStatus.IsEnabled = !busy && local && report is not null;
+        TroubleshootingEventWindow.Visibility = troubleshootingScope == "Events" ? Visibility.Visible : Visibility.Collapsed;
+        TroubleshootingEventWindow.IsEnabled = !busy;
         TroubleshootingResults.IsEnabled = !busy;
         if (!local && diagnosticReports.Count > 0)
         {
@@ -87,6 +95,16 @@ public sealed partial class MainWindow
     private void TroubleshootingStatus_Changed(object sender, SelectionChangedEventArgs args)
     {
         if (!loading && TroubleshootingResults is not null) ShowTroubleshootingResults();
+    }
+
+    private void TroubleshootingEventWindow_Changed(object sender, SelectionChangedEventArgs args)
+    {
+        if (loading || TroubleshootingResults is null || !diagnosticReports.Remove("Events")) return;
+        if (troubleshootingScope == "Events")
+        {
+            ShowTroubleshootingResults();
+            UpdateTroubleshootingActions();
+        }
     }
 
     private void ShowTroubleshootingResults()
@@ -102,7 +120,10 @@ public sealed partial class MainWindow
             .Where(check => filter <= 0 || check.Status == DiagnosticStatuses[filter - 1])
             .ToList();
         TroubleshootingSummary.Text = $"{report.Machine} | {report.CheckedAt.ToLocalTime():g} | " +
-            string.Join(" | ", DiagnosticStatuses.Select(status => $"{status}: {report.Checks.Count(check => check.Status == status)}"));
+            string.Join(" | ", DiagnosticStatuses
+                .Select(status => (status, count: report.Checks.Count(check => check.Status == status)))
+                .Where(item => item.status != "Info" || item.count > 0)
+                .Select(item => $"{item.status}: {item.count}"));
     }
 
     private static DiagnosticReport ParseDiagnosticReport(JsonNode? result)
@@ -125,7 +146,7 @@ public sealed partial class MainWindow
         CaptureSettings();
         if (!UsingLocalServer || !AutomationEnvironment.IsAdministrator)
             throw new InvalidOperationException("Run Companion as administrator directly on the selected DeployR server.");
-        return ParseDiagnosticReport(await RunOperationAsync("Troubleshooting", new { settings.Server, scope }, token));
+        return ParseDiagnosticReport(await RunOperationAsync("Troubleshooting", new { settings.Server, scope, eventDays = DiagnosticEventDays }, token));
     }
 
     private async void TroubleshootingRun_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
@@ -273,7 +294,8 @@ public sealed partial class MainWindow
             if (group.Key is not null) diagnosticReports[group.Key] = report with { Checks = group.ToList() };
         ShowTroubleshootingResults();
         UpdateTroubleshootingActions();
-        var lines = new[] { "DeployR Companion - Troubleshooting (full report)", $"Server: {report.Machine}", $"Checked: {report.CheckedAt:O}" }
+        var lines = new[] { "DeployR Companion - Troubleshooting (full report)", $"Server: {report.Machine}", $"Checked: {report.CheckedAt:O}",
+                $"Event log window: last {(DiagnosticEventDays == 1 ? "24 hours" : $"{DiagnosticEventDays} days")}" }
             .Concat(report.Checks.SelectMany(check => new[] { "", check.Heading, check.Detail }));
         await File.WriteAllLinesAsync(file.Path, lines, token);
         Notify("Troubleshooting report saved", file.Path, InfoBarSeverity.Success);

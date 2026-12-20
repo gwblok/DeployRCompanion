@@ -60,6 +60,7 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-19 - Verify the Event logs page blocks checks for a remote profile and shows its 3-day window only on that page.
     2026-12-19 - Verify the Troubleshooting sub-pages block checks for a remote profile and show the Event logs placeholder.
     2026-12-19 - Verify the Troubleshooting page blocks checks for a remote profile.
     2026-12-19 - Verify content-type filtering in inventory and bulk editing.
@@ -2518,16 +2519,18 @@ public static class CompanionWindowIcon {
                 @{ Nav = 'TroubleshootingPrerequisitesNav'; Title = 'Troubleshooting - Prerequisites' }
                 @{ Nav = 'TroubleshootingDatabasesNav'; Title = 'Troubleshooting - Databases & certificates' }
                 @{ Nav = 'TroubleshootingBootNav'; Title = 'Troubleshooting - Boot images & content' }
-                @{ Nav = 'TroubleshootingPlatformRNav'; Title = 'Troubleshooting - PlatformR Status' })) {
+                @{ Nav = 'TroubleshootingPlatformRNav'; Title = 'Troubleshooting - PlatformR Status' }
+                @{ Nav = 'TroubleshootingEventLogsNav'; Title = 'Troubleshooting - Event logs' })) {
             Select-Navigation $window 'Id' $page.Nav
             Wait-Text $window 'PageTitle' $page.Title
             Wait-Text $window 'TroubleshootingAvailability' '*running directly on the selected DeployR server*'
             if ((Find-Control $window 'Id' 'TroubleshootingRun').Current.IsEnabled) { throw "Troubleshooting was enabled for a remote server on $($page.Title)." }
             if ((Find-Control $window 'Id' 'TroubleshootingExport').Current.IsEnabled) { throw "Troubleshooting export was enabled for a remote server on $($page.Title)." }
+            $eventWindow = Find-Control $window 'Id' 'TroubleshootingEventWindow'
+            $showsWindow = $null -ne $eventWindow -and -not $eventWindow.Current.IsOffscreen
+            if ($showsWindow -ne ($page.Nav -eq 'TroubleshootingEventLogsNav')) { throw "The event log window visibility was wrong on $($page.Title)." }
         }
-        Select-Navigation $window 'Id' 'TroubleshootingEventLogsNav'
-        Wait-Text $window 'PageTitle' 'Troubleshooting - Event logs'
-        Wait-Text $window 'PlaceholderStatus' 'Coming soon'
+        Wait-ComboSelection $window 'TroubleshootingEventWindow' 'Last 3 days'
         Select-Navigation $window 'Id' 'ServerTransferNav'
         Wait-Text $window 'PageTitle' 'Server-to-server transfer'
         Wait-Text $window 'TransferSourceName' 'Not connected*'

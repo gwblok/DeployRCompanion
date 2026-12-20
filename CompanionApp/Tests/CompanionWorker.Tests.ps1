@@ -490,11 +490,70 @@ function Invoke-DeployRRestMethod {
         function Get-DiagnosticDatabaseHealth { 'Databases' }
         function Get-DiagnosticContentHealth { 'Boot' }
         function Get-DiagnosticPlatformRHealth { 'PlatformR' }
+        function Get-DiagnosticEventHealth { param($Services, $Days) "Events$Days" }
         foreach ($scope in 'Prerequisites', 'Databases', 'Boot', 'PlatformR') {
             $groups = @(Get-DiagnosticHealth -Scope $scope)
             if ($groups.Count -ne 1 -or $groups[0] -ne $scope) { throw "Diagnostics scope $scope ran groups: $($groups -join ', ')." }
         }
-        if ((@(Get-DiagnosticHealth) -join ',') -ne 'Prerequisites,Databases,Boot,PlatformR') { throw 'The full diagnostics report did not run every group.' }
+        if ((@(Get-DiagnosticHealth -Scope Events -EventDays 7) -join ',') -ne 'Events7') { throw 'The Events scope did not pass its time window.' }
+        if ((@(Get-DiagnosticHealth) -join ',') -ne 'Prerequisites,Databases,Boot,PlatformR,Events3') { throw 'The full diagnostics report did not run every group.' }
+    }
+    $windowRejected = $false
+    try {
+        $null = Invoke-FixtureOperation -Name 'diagnostics-window' -Action Troubleshooting -Request @{ server = 'https://diagnostics-remote.invalid:7281'; scope = 'Events'; eventDays = 2 } -Session @{}
+    }
+    catch {
+        if ($_.Exception.Message -notlike '*Invalid event log window*') { throw }
+        $windowRejected = $true
+    }
+    if (-not $windowRejected) { throw 'Troubleshooting accepted an unsupported event log window.' }
+    & {
+        . (Join-Path (Split-Path $PSScriptRoot) 'CompanionTroubleshooting.ps1')
+        $now = [datetime]'2026-12-19T12:00:00'
+        $display = '2Pint Software DeployR Service'
+        function New-FixtureEvent($Id, $Level, $Hours, $Message, $Provider = 'DeployR', $Value) {
+            [pscustomobject]@{ Id = $Id; Level = $Level; TimeCreated = $now.AddHours(-$Hours); ProviderName = $Provider; Message = $Message
+                Properties = @([pscustomobject]@{ Value = $Value }) }
+        }
+        function Get-DiagnosticEventLogList {
+            [pscustomobject]@{ LogName = 'TwoPintSoftware-DeployR-Main/Operational'; IsEnabled = $true }
+            [pscustomobject]@{ LogName = 'TwoPintSoftware-DeployR-Logger/Operational'; IsEnabled = $false }
+            [pscustomobject]@{ LogName = 'TwoPintSoftware-StifleR.Service-WebApi/Operational'; IsEnabled = $true }
+        }
+        function Get-DiagnosticWinEvent {
+            param([hashtable]$Filter, $MaxEvents)
+            switch ($Filter.LogName) {
+                'TwoPintSoftware-DeployR-Main/Operational' {
+                    New-FixtureEvent 100 2 5 'SqlException: Execution Timeout Expired.'
+                    New-FixtureEvent 100 2 1 'SqlException: Execution Timeout Expired.'
+                    New-FixtureEvent 200 3 2 'System.Threading.Tasks.TaskCanceledException: A task was canceled.'
+                    New-FixtureEvent 300 2 10 'Unexpected startup error.'
+                }
+                'Application' {
+                    New-FixtureEvent 1026 2 3 'Application: Other.exe Description: The process was terminated.' '.NET Runtime'
+                    New-FixtureEvent 1000 2 4 'Faulting application name: TwoPint.DeployR.WebServer.exe, version: 1.0' 'Application Error'
+                }
+                'System' {
+                    if ($Filter.Id -contains 7036) { New-FixtureEvent 7036 4 10.02 'Stopped' 'Service Control Manager' $display }
+                }
+            }
+        }
+        $services = @([pscustomobject]@{ Name = 'DeployRService'; DisplayName = $display })
+        $checks = @{}
+        Get-DiagnosticEventHealth $services 3 -Now $now | ForEach-Object { $checks["$($_.category)|$($_.name)"] = $_ }
+        $expected = [ordered]@{
+            'DeployR events|Main event 100' = 'Fail'; 'DeployR events|Main event 200' = 'Info'; 'DeployR events|Main event 300' = 'Info'
+            'DeployR events|Logger log' = 'Warning'; 'DeployR events|Service state changes' = 'Info'
+            'iPXE Web Service events|Event logs' = 'Skipped'; '2PXE events|Event logs' = 'Skipped'; 'StifleR events|Recent warnings and errors' = 'Pass'
+            'Windows events|.NET Runtime 1026 - Other.exe' = 'Warning'; 'Windows events|Application Error 1000 - TwoPint.DeployR.WebServer.exe' = 'Fail'
+        }
+        foreach ($key in $expected.Keys) {
+            if ($checks[$key].status -ne $expected[$key]) { throw "Event check '$key' was '$($checks[$key].status)', expected '$($expected[$key])'." }
+        }
+        if ($checks.Count -ne $expected.Count) { throw "Event checks returned unexpected rows: $($checks.Keys -join ', ')." }
+        $sql = $checks['DeployR events|Main event 100'].detail
+        if ($sql -notlike '2 times between *' -or $sql -notlike '*SQL Server connection*') { throw "The SQL event group detail was unexpected: $sql" }
+        if ($checks['DeployR events|Main event 300'].detail -notlike '*within 2 minutes of a service stop*') { throw 'The restart-correlated event was not explained.' }
     }
     & {
         . (Join-Path (Split-Path $PSScriptRoot) 'CompanionTroubleshooting.ps1')

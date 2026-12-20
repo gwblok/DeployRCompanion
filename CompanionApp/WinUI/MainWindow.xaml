@@ -132,8 +132,7 @@
                         <NavigationViewItem Content="PlatformR Status" Tag="troubleshooting-platformr" AutomationProperties.AutomationId="TroubleshootingPlatformRNav">
                             <NavigationViewItem.Icon><SymbolIcon Symbol="World" /></NavigationViewItem.Icon>
                         </NavigationViewItem>
-                        <NavigationViewItem Content="Event logs" Tag="troubleshooting-events" AutomationProperties.AutomationId="TroubleshootingEventLogsNav"
-                                            ToolTipService.ToolTip="Coming soon">
+                        <NavigationViewItem Content="Event logs" Tag="troubleshooting-events" AutomationProperties.AutomationId="TroubleshootingEventLogsNav">
                             <NavigationViewItem.Icon><SymbolIcon Symbol="List" /></NavigationViewItem.Icon>
                         </NavigationViewItem>
                     </NavigationViewItem.MenuItems>
@@ -1673,8 +1672,17 @@
                                     <ComboBoxItem Content="All results" />
                                     <ComboBoxItem Content="Fail" />
                                     <ComboBoxItem Content="Warning" />
+                                    <ComboBoxItem Content="Info" />
                                     <ComboBoxItem Content="Pass" />
                                     <ComboBoxItem Content="Skipped" />
+                                </ComboBox>
+                                <ComboBox x:Name="TroubleshootingEventWindow" SelectedIndex="1" Visibility="Collapsed"
+                                          SelectionChanged="TroubleshootingEventWindow_Changed"
+                                          AutomationProperties.Name="Event log time window" AutomationProperties.AutomationId="TroubleshootingEventWindow">
+                                    <ComboBoxItem Content="Last 24 hours" />
+                                    <ComboBoxItem Content="Last 3 days" />
+                                    <ComboBoxItem Content="Last 7 days" />
+                                    <ComboBoxItem Content="Last 30 days" />
                                 </ComboBox>
                             </StackPanel>
                             <TextBlock x:Name="TroubleshootingSummary" Text="Checks have not been run." TextWrapping="Wrap"
