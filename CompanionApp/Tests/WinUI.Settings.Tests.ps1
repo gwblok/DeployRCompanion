@@ -89,7 +89,7 @@
     2026-12-17 - Verify boot-image regeneration confirmation, cancellation and selected-image request.
     2026-12-17 - Verify the title bar shows the build version.
     2026-12-17 - Wait for the bulk-edit rows to be exposed by title before selecting them, and for the Office profile selector after a selection.
-    2026-12-17 - Use a per-run HKCU settings key, verify settings.json is imported into the registry and the data folder is locked.
+    2026-12-19 - Use registry-only test settings and verify the data folder is locked.
     2026-12-17 - Verify the WinPE page shows HP, Dell and Panasonic packs already on the server, refreshes them, and clears them on disconnect.
     2026-12-16 - Verify the displayed PowerShell trace and copied script against mock imports, and wait for native layout, filtering and control refreshes.
     2026-12-16 - Verify the PowerShell window brings Live forward for new commands, reopens on Live, and shows the Connect example once.
@@ -1243,7 +1243,6 @@ function Invoke-DeployRRestMethod {
         @{ id = $definitionId; name = $step.name; description = 'Installs a fixture utility for browsing WMI.'; jsonFile = 'StepDefJSONs/first.json'; referencedContentItems = @() },
         @{ id = '753771ea-0a3b-4e34-9931-301e0971c3c3'; name = 'Other fixture'; jsonFile = 'StepDefJSONs/second.json'; referencedContentItems = @() }
     ) } | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $data 'StepDefinitions.json')
-    $settingsFile = Join-Path $data 'settings.json'
     $fixtureSettings = @{
         server = 'https://example.test:7281'; dashboardUrl = 'https://example.test/Dashboard'; downloadPath = (Join-Path $root 'downloads')
         modulePath = $module; theme = 'Dark'; alwaysOverwrite = $false; savePasscode = $true
@@ -1292,12 +1291,10 @@ function Get-TwoPintProductStatus {
                protectedPasscode = ('fixture-alternate-passcode' | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString) }
         )
     }
-    # Earlier versions saved settings.json in the data folder; the app imports it into the registry on first start.
-    $fixtureSettings | ConvertTo-Json -Depth 10 | Set-Content $settingsFile
+    Set-SettingsText ($fixtureSettings | ConvertTo-Json -Depth 10)
 
     $window = Start-Window
     Wait-Text $window 'VersionText' '*Client:*Module: 9.8.7*'
-    if ((Get-SettingsText) -cne (Get-Content -LiteralPath $settingsFile -Raw)) { throw 'The legacy settings.json was not imported unchanged into the registry.' }
     $dataSecurity = Get-Acl -LiteralPath $data
     $usersCanWrite = $dataSecurity.Access | Where-Object {
         $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-545' -and
@@ -2614,12 +2611,7 @@ public static class CompanionWindowIcon {
         Wait-Text $window 'AutomationAvailability' '*'
         $availability = Find-Control $window 'Id' 'AutomationAvailability'
         for ($i = 0; $i -lt 100 -and $availability.Current.Name.Length -eq 0; $i++) { Start-Sleep -Milliseconds 100 }
-        if ($availability.Current.Name -like '*Legacy automation data*') {
-            if ((Find-Control $window 'Id' 'AutomationNew').Current.IsEnabled) {
-                throw 'Job creation must stay disabled while legacy automation data exists.'
-            }
-        }
-        elseif ($availability.Current.Name -notlike '*server*' -and $availability.Current.Name -notlike '*administrator*') {
+        if ($availability.Current.Name -notlike '*server*' -and $availability.Current.Name -notlike '*administrator*') {
             throw "Scheduled Tasks did not explain its local server/elevation requirements. Last text: '$($availability.Current.Name)'."
         }
         Wait-Text $window 'AutomationListTitle' 'Your scheduled tasks'
@@ -3273,7 +3265,7 @@ public static class CompanionWindowIcon {
     Wait-Text $window 'ConnectionText' 'Connected to https://example.test:7281*'
     Test-ConnectionUrlCopy $window
     Test-ServerProfiles $window
-    Write-Host 'PASS: published WinUI app launches and reads legacy settings, encrypted passcodes, client versions, and cached catalogs'
+    Write-Host 'PASS: published WinUI app launches with isolated registry settings, encrypted passcodes, client versions, and cached catalogs'
     Write-Host 'PASS: native search/selection, GUID skip/cancel/overwrite, name-only confirmations, and forbidden-write connection status'
     Write-Host 'PASS: native theme and overwrite persistence, saved-passcode opt-out, cancellation and closing during sign-in'
     Write-Host 'PASS: connection-gated server navigation, server search, boot references, and clearing server views on disconnect'

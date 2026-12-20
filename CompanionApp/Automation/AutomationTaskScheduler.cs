@@ -14,7 +14,6 @@ public sealed record AutomationTaskStatus(string Id, string State, bool Enabled,
 public sealed class AutomationTaskScheduler
 {
     public const string FolderPath = @"\DeployR Companion";
-    private const string LegacyFolderPath = @"\DeployRMarket";
     private const string TaskSecurity = "D:P(A;;GA;;;SY)(A;;GA;;;BA)";
 
     private static dynamic? OpenFolder(bool create = false, string path = FolderPath)
@@ -60,40 +59,27 @@ public sealed class AutomationTaskScheduler
 
     private static dynamic? FindJobTask(string id)
     {
-        dynamic? found = null;
-        foreach (var path in new[] { FolderPath, LegacyFolderPath })
-        {
-            dynamic? folder = OpenFolder(path: path);
-            if (folder is null) continue;
-            foreach (dynamic task in folder.GetTasks(1))
-            {
-                string taskId = ReadTaskId(task);
-                if (!string.Equals(taskId, id, StringComparison.OrdinalIgnoreCase)) continue;
-                if (found is not null)
-                    throw new InvalidOperationException("Multiple tasks refer to this Companion job. Disable and remove the duplicate in Windows Task Scheduler, then refresh.");
-                found = task;
-            }
-        }
-        return found;
+        dynamic? folder = OpenFolder(path: FolderPath);
+        if (folder is null) return null;
+        foreach (dynamic task in folder.GetTasks(1))
+            if (string.Equals(ReadTaskId(task), id, StringComparison.OrdinalIgnoreCase)) return task;
+        return null;
     }
 
     public List<AutomationTaskStatus> List()
     {
         var result = new List<AutomationTaskStatus>();
-        foreach (var path in new[] { FolderPath, LegacyFolderPath })
+        dynamic? folder = OpenFolder(path: FolderPath);
+        if (folder is null) return result;
+        foreach (dynamic task in folder.GetTasks(1))
         {
-            dynamic? folder = OpenFolder(path: path);
-            if (folder is null) continue;
-            foreach (dynamic task in folder.GetTasks(1))
-            {
-                var state = (int)task.State;
-                string id = ReadTaskId(task);
-                DateTime last = task.LastRunTime;
-                DateTime next = task.NextRunTime;
-                result.Add(new AutomationTaskStatus(id,
-                    state switch { 1 => "Disabled", 2 => "Queued", 3 => "Ready", 4 => "Running", _ => "Unknown" },
-                    (bool)task.Enabled, last.Year < 2000 ? null : last, next.Year < 2000 ? null : next, (int)task.LastTaskResult));
-            }
+            var state = (int)task.State;
+            string id = ReadTaskId(task);
+            DateTime last = task.LastRunTime;
+            DateTime next = task.NextRunTime;
+            result.Add(new AutomationTaskStatus(id,
+                state switch { 1 => "Disabled", 2 => "Queued", 3 => "Ready", 4 => "Running", _ => "Unknown" },
+                (bool)task.Enabled, last.Year < 2000 ? null : last, next.Year < 2000 ? null : next, (int)task.LastTaskResult));
         }
         if (result.GroupBy(task => task.Id, StringComparer.OrdinalIgnoreCase).Any(group => group.Count() > 1))
             throw new InvalidOperationException("Multiple tasks refer to the same Companion job. Disable and remove duplicates in Windows Task Scheduler, then refresh.");
@@ -124,14 +110,7 @@ public sealed class AutomationTaskScheduler
                 throw new InvalidOperationException("Stop the running task before changing it.");
             if (target is not null)
                 folder.RegisterTaskDefinition(name, CreateDefinition(job, verification), 4, "SYSTEM", null, 5, TaskSecurity);
-            else
-            {
-                var previousPath = Path.GetDirectoryName((string)previous.Path)!;
-                dynamic previousFolder = OpenFolder(path: previousPath)!;
-                ReplaceTask(folder, previousFolder, (string)previous.Name, name, CreateDefinition(job, verification));
-                if (previousPath == LegacyFolderPath && (int)previousFolder.GetTasks(1).Count == 0)
-                    OpenFolder(path: @"\")!.DeleteFolder(LegacyFolderPath.TrimStart('\\'), 0);
-            }
+            else ReplaceTask(folder, folder, (string)previous.Name, name, CreateDefinition(job, verification));
         }
     }
 
@@ -332,10 +311,7 @@ public sealed class AutomationTaskScheduler
         if (!File.Exists(Path.Combine(source, AutomationEnvironment.RunnerFileName)))
             throw new FileNotFoundException("The portable Runner folder is missing. Extract the complete release.");
         AutomationStore.EnsureNoLinks(source, recursive: true);
-        // Extracting an update over an older build leaves its DeployRMarket.Runner files behind; they are not part of this runner.
-        var legacyPrefix = Path.GetFileNameWithoutExtension(AutomationEnvironment.LegacyRunnerFileName) + ".";
         var files = Directory.GetFiles(source, "*", SearchOption.AllDirectories)
-            .Where(file => !Path.GetFileName(file).StartsWith(legacyPrefix, StringComparison.OrdinalIgnoreCase))
             .Order(StringComparer.OrdinalIgnoreCase).ToArray();
         using var fingerprint = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (var file in files)

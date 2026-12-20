@@ -20,8 +20,6 @@ public sealed class SettingsStore
     private readonly string keyPath;
 
     public string DataRoot { get; }
-    // Settings written by versions before 2026-12-17 and by the archived PowerShell edition; imported once.
-    public string LegacySettingsPath => Path.Combine(DataRoot, "settings.json");
     public string SettingsLocation => $@"{(hive == RegistryHive.LocalMachine ? "HKLM" : "HKCU")}\{keyPath}";
     public string CatalogPath => Path.Combine(DataRoot, "StepDefinitions.json");
 
@@ -48,8 +46,6 @@ public sealed class SettingsStore
     public CompanionSettings Load()
     {
         var json = ReadSettingsJson();
-        var migrating = json is null && File.Exists(LegacySettingsPath);
-        if (migrating) json = ReadLegacySettings();
         var settings = json is not null
             ? JsonSerializer.Deserialize<CompanionSettings>(json, CompanionJson.Options)
                 ?? throw new InvalidDataException("The saved settings contain no settings.")
@@ -64,8 +60,6 @@ public sealed class SettingsStore
         if (settings.BackupPath.Length == 0) settings.BackupPath = Path.Combine(DataRoot, "Backups");
         if (settings.Office.Name == "Microsoft 365 Apps") settings.Office.Name = "Microsoft Office 365";
         EnsureServerProfiles(settings);
-        // The validated file is copied unchanged, so the archived edition's settings.json is never modified.
-        if (migrating) WriteSettingsJson(json!);
         return settings;
     }
 
@@ -286,21 +280,6 @@ public sealed class SettingsStore
                 PropagationFlags.None, AccessControlType.Allow));
         security.SetOwner(Administrators);
         return security;
-    }
-
-    private string ReadLegacySettings()
-    {
-        // The data folder is locked before settings load, but this check also protects a folder that could not be locked yet.
-        var file = new FileInfo(LegacySettingsPath);
-        if (file.LinkTarget is not null)
-            throw new CompanionSecurityException($"{file.FullName} is a link and was not imported. An administrator should delete it.");
-        using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var owner = stream.GetAccessControl().GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
-        if (!DataRootProtection.IsTrustedAccount(owner))
-            throw new CompanionSecurityException($"{file.FullName} is owned by {DataRootProtection.AccountName(owner)}, " +
-                "who is not an administrator, so it was not imported. An administrator should check it, then delete it or take ownership of it.");
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        return reader.ReadToEnd();
     }
 
     public string RestorePasscode(CompanionSettings settings) =>

@@ -133,13 +133,6 @@ public sealed partial class MainWindow
                 return;
             }
             AutomationEnvironment.RequireServer();
-            if (AutomationEnvironment.HasLegacyData)
-            {
-                AutomationManage.IsEnabled = false;
-                AutomationAvailability.Text = $"Legacy automation data exists at {AutomationEnvironment.LegacyDataRoot}. An administrator must migrate it to {AutomationEnvironment.DataRoot} before managing tasks.";
-                AutomationSummary.Text = "This version does not migrate legacy data. Existing tasks and logs have not been changed.";
-                return;
-            }
             AutomationEnvironment.RequireSecureData();
             AutomationAvailability.Text = $"Local server: {registryConnection.Server} | Task Scheduler: {AutomationTaskScheduler.FolderPath} | Logs: {automationStore.Root}\nThese tasks use this server's registry connection, not the selected server profile.";
             var snapshot = await ReadAutomationSnapshotAsync(token);

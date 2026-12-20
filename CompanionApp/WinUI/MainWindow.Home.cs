@@ -74,29 +74,20 @@ public sealed partial class MainWindow
         }
         try
         {
-            if (Directory.Exists(AutomationEnvironment.LegacyDataRoot))
-            {
-                HomeAutomationSummary.Text = $"Legacy automation data exists at {AutomationEnvironment.LegacyDataRoot}.\nAn administrator must migrate it to {AutomationEnvironment.DataRoot} before managing jobs. This version does not migrate legacy data.";
-                homeAutomationAttention = "Legacy automation data requires administrator migration. Existing jobs and logs have not been changed.";
-                Notify("Automation setup required", homeAutomationAttention, InfoBarSeverity.Warning);
-            }
-            else
-            {
-                AutomationEnvironment.RequireSecureData();
-                var snapshot = await ReadAutomationSnapshotAsync(token);
-                var tasks = snapshot.tasks.Where(task => snapshot.jobs.Any(job => job.Id == task.Id)).ToList();
-                HomeAutomationSummary.Text = $"{snapshot.jobs.Count} saved job(s), {tasks.Count(task => task.Enabled)} enabled, {tasks.Count(task => task.Running)} running.";
-                var recent = snapshot.runs.Where(run => run.Kind == "Update").Take(5).ToList();
-                HomeAutomationRecent.Text = recent.Count == 0 ? "No recorded application update runs." : string.Join(Environment.NewLine + Environment.NewLine, recent.Select(run => run.Summary));
-                var failures = snapshot.runs.Count(run => run.Kind == "Update" && run.Started >= DateTimeOffset.UtcNow.AddDays(-7) &&
-                    (run.Outcome is "Failed" or "Partial failure" || run.Outcome.StartsWith("Interrupted", StringComparison.Ordinal)));
-                if (failures > 0) homeAutomationAttention = $"{failures} failed or interrupted automation run(s) in the last 7 days. Open Scheduled Tasks and logs.";
-                if (snapshot.jobs.Any(job => !tasks.Any(task => task.Id == job.Id)))
-                    homeAutomationAttention = string.Join(Environment.NewLine, new[] { homeAutomationAttention, "One or more saved jobs have no scheduled task. Re-save those jobs in Scheduled Tasks." }.Where(message => message is not null));
-                var oldRunners = snapshot.runnerWarnings.Count(pair => pair.Value is not null);
-                if (oldRunners > 0)
-                    homeAutomationAttention = string.Join(Environment.NewLine, new[] { homeAutomationAttention, $"{OldRunnerSummary(oldRunners)} in Scheduled Tasks." }.Where(message => message is not null));
-            }
+            AutomationEnvironment.RequireSecureData();
+            var snapshot = await ReadAutomationSnapshotAsync(token);
+            var tasks = snapshot.tasks.Where(task => snapshot.jobs.Any(job => job.Id == task.Id)).ToList();
+            HomeAutomationSummary.Text = $"{snapshot.jobs.Count} saved job(s), {tasks.Count(task => task.Enabled)} enabled, {tasks.Count(task => task.Running)} running.";
+            var recent = snapshot.runs.Where(run => run.Kind == "Update").Take(5).ToList();
+            HomeAutomationRecent.Text = recent.Count == 0 ? "No recorded application update runs." : string.Join(Environment.NewLine + Environment.NewLine, recent.Select(run => run.Summary));
+            var failures = snapshot.runs.Count(run => run.Kind == "Update" && run.Started >= DateTimeOffset.UtcNow.AddDays(-7) &&
+                (run.Outcome is "Failed" or "Partial failure" || run.Outcome.StartsWith("Interrupted", StringComparison.Ordinal)));
+            if (failures > 0) homeAutomationAttention = $"{failures} failed or interrupted automation run(s) in the last 7 days. Open Scheduled Tasks and logs.";
+            if (snapshot.jobs.Any(job => !tasks.Any(task => task.Id == job.Id)))
+                homeAutomationAttention = string.Join(Environment.NewLine, new[] { homeAutomationAttention, "One or more saved jobs have no scheduled task. Re-save those jobs in Scheduled Tasks." }.Where(message => message is not null));
+            var oldRunners = snapshot.runnerWarnings.Count(pair => pair.Value is not null);
+            if (oldRunners > 0)
+                homeAutomationAttention = string.Join(Environment.NewLine, new[] { homeAutomationAttention, $"{OldRunnerSummary(oldRunners)} in Scheduled Tasks." }.Where(message => message is not null));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or
             System.Text.Json.JsonException or System.Security.SecurityException or COMException)

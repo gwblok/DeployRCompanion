@@ -84,18 +84,13 @@ internal static class AutomationTests
             Applications = new[] { "vlc", "jiffshot", "7zip" }.Select(id =>
                 new AutomationApplication { AppId = id, ContentId = Guid.NewGuid().ToString() }).ToList()
         };
-        // Jobs saved before the runner rename keep loading; any other executable is still refused.
         var currentRunner = job.RunnerPath;
-        job.RunnerPath = Path.Combine(Path.GetDirectoryName(currentRunner)!, AutomationEnvironment.LegacyRunnerFileName);
-        store.SaveJob(job);
-        Check(store.LoadJob(job.Id).RunnerPath == job.RunnerPath, "A job saved with the previous runner name no longer loads.");
         job.RunnerPath = Path.Combine(Path.GetDirectoryName(currentRunner)!, "other.exe");
         var otherRunner = false;
         try { store.SaveJob(job); }
         catch (InvalidDataException) { otherRunner = true; }
         Check(otherRunner, "A job accepted an executable other than the automation runner.");
         job.RunnerPath = currentRunner;
-        Console.WriteLine("PASS: jobs saved with the previous DeployRMarket runner name still load, and other executables are refused");
         store.SaveJob(job);
         var saved = File.ReadAllText(store.JobPath(job.Id));
         var legacyConfiguration = System.Text.Json.Nodes.JsonNode.Parse(saved)!.AsObject();
@@ -240,7 +235,7 @@ internal static class AutomationTests
             Identity = "S-1-5-18", Outcome = "Succeeded", Started = DateTimeOffset.UtcNow.AddDays(-40),
             Finished = DateTimeOffset.UtcNow.AddDays(-40) });
         store.Prune(firstBuildJob, DateTimeOffset.UtcNow);
-        Check(store.IsVerified(firstBuildJob), "Retention removed, or a migrated job ignored, a first-build SYSTEM verification.");
+        Check(store.IsVerified(firstBuildJob), "Retention removed a first-build SYSTEM verification.");
         firstBuildJob.SourceRepo = "https://example.test/repository";
         Check(!store.IsVerified(firstBuildJob), "Adding a source repository reused a first-build SYSTEM verification.");
         firstBuildJob.SourceRepo = "";
@@ -375,7 +370,7 @@ internal static class AutomationTests
             if (child is not null) { if (!child.HasExited) child.Kill(); child.Dispose(); }
         }
         Console.WriteLine("PASS: saved automation jobs, SYSTEM verification gates, partial failures, idempotency, overlap locks, retention, and task definitions");
-        Console.WriteLine("PASS: Windows validates daily, weekly, and SYSTEM verification XML without creating tasks; friendly-name migration disables first and preserves failed registrations");
+        Console.WriteLine("PASS: Windows validates daily, weekly, and SYSTEM verification XML without creating tasks; task renaming disables first and preserves failed registrations");
         Console.WriteLine("PASS: job/task names preserve GUID identity, allow 120 characters, reject invalid names and case-insensitive collisions");
         Console.WriteLine("PASS: unattended worker and descendants terminate when the runner's process-job handle closes");
     }
@@ -477,21 +472,6 @@ internal static class AutomationTests
         Check(!GrantsUsers(lockPath) && new FileInfo(lockPath).GetAccessControl().AreAccessRulesProtected,
             "A pre-existing lock file kept Users access.");
         Console.WriteLine("PASS: unreadable jobs/reports are skipped with warnings, report replacement retries, killed runs are marked and pruned, locks wait and exclude Users");
-
-        var legacy = Path.Combine(root, "legacy");
-        Directory.CreateDirectory(legacy);
-        Check(!AutomationEnvironment.IsLegacyData(legacy), "An empty legacy folder blocked automation.");
-        if (AutomationEnvironment.IsAdministrator)
-        {
-            Directory.CreateDirectory(Path.Combine(legacy, "Jobs"));
-            Check(AutomationEnvironment.IsLegacyData(legacy), "Administrator-owned legacy jobs were ignored.");
-            var security = new DirectoryInfo(legacy).GetAccessControl();
-            security.SetOwner(WindowsIdentity.GetCurrent().User!);
-            new DirectoryInfo(legacy).SetAccessControl(security);
-            Check(!AutomationEnvironment.IsLegacyData(legacy), "A user-created legacy folder blocked automation.");
-            Console.WriteLine("PASS: only administrator-owned legacy data with jobs blocks automation");
-        }
-        else Console.WriteLine("SKIP: legacy-owner checks require an elevated test process.");
 
         var previous = "";
         var activityLog = "";

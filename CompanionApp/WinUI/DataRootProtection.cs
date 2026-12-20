@@ -66,7 +66,7 @@ public static class DataRootProtection
                 "An administrator should remove the link. The app creates a protected folder there on its next start.");
         if (IsLocked(directory.GetAccessControl())) return;
 
-        // One-time migration of a folder created by earlier versions, which inherited write access for Users from ProgramData.
+        // Check a pre-existing folder before replacing inherited permissions or trusting its contents.
         var problems = new List<string>();
         var rootOwner = directory.GetAccessControl(AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
         if (!IsTrustedAccount(rootOwner)) problems.Add($"{directory.FullName}: owned by {AccountName(rootOwner)}");

@@ -726,7 +726,7 @@ try
         "Legacy application state was retained or saving Office settings lost other saved preferences.");
     Console.WriteLine("PASS: legacy application selections are discarded while Office profiles and saved credentials are preserved");
 
-    // The archived PowerShell edition still reads settings.json, so the DPAPI format must stay compatible in both directions.
+    // PowerShell's SecureString format is used to verify passcode interoperability with the worker.
     var exportedSettings = Path.Combine(root, "exported-settings.json");
     File.WriteAllText(exportedSettings, store.ReadSettingsJson());
     var legacyDecoded = await PowerShellAsync(
@@ -768,30 +768,31 @@ try
     Check(rejected, "Invalid ciphertext was silently accepted.");
     Console.WriteLine("PASS: default-off settings, DPAPI compatibility in both directions, opt-out removal, and invalid settings protection");
 
-    var profileStore = new SettingsStore(Path.Combine(root, "profile-data"), RegistryHive.CurrentUser, settingsKeyRoot + @"\profiles");
-    var legacyProfileSettings = new CompanionSettings
-    {
-        Server = "https://first.example.test:7281", DashboardUrl = "https://first.example.test:9000",
-        DownloadPath = Path.Combine(root, "profile-downloads"), OfficePath = Path.Combine(root, "profile-office"),
-        SavePasscode = true, AutoConnect = true, ProtectedPasscode = legacyCipher.Trim()
-    };
-    var legacyProfileJson = JsonSerializer.Serialize(legacyProfileSettings, CompanionJson.Options);
-    File.WriteAllText(profileStore.LegacySettingsPath, legacyProfileJson);
-    Check(profileStore.ReadSettingsJson() is null, "A new settings key already had a value.");
+    var profileData = Path.Combine(root, "profile-data");
+    var profileStore = new SettingsStore(profileData, RegistryHive.CurrentUser, settingsKeyRoot + @"\profiles");
+    var settingsFile = Path.Combine(profileData, "settings.json");
+    File.WriteAllText(settingsFile, "{ not json");
     var multiServer = profileStore.Load();
-    Check(profileStore.ReadSettingsJson() == legacyProfileJson && File.ReadAllText(profileStore.LegacySettingsPath) == legacyProfileJson,
-        "Legacy settings.json was not copied unchanged into the registry, or the file was modified.");
-    File.WriteAllText(profileStore.LegacySettingsPath, "{ not json");
-    Check(profileStore.Load().Server == legacyProfileSettings.Server, "A later settings.json overrode the migrated registry settings.");
-    File.WriteAllText(profileStore.LegacySettingsPath, legacyProfileJson);
-    Console.WriteLine("PASS: legacy settings.json is imported unchanged into the registry once and then ignored");
+    Check(profileStore.ReadSettingsJson() is null && multiServer.Server.Length == 0 && File.Exists(settingsFile),
+        "Settings outside the registry were read or modified.");
+    File.Delete(settingsFile);
+    multiServer.Server = "https://first.example.test:7281";
+    multiServer.DashboardUrl = "https://first.example.test:9000";
+    multiServer.DownloadPath = Path.Combine(root, "profile-downloads");
+    multiServer.OfficePath = Path.Combine(root, "profile-office");
+    multiServer.ModulePath = Path.Combine(root, "profile-modules");
+    multiServer.SavePasscode = true;
+    multiServer.AutoConnect = true;
+    profileStore.Save(multiServer, passcode);
+    multiServer = profileStore.Load();
+    Console.WriteLine("PASS: settings load only from the registry; unrecognized files in the data folder are ignored");
     var firstProfileId = multiServer.DefaultServerProfileId;
     multiServer.ServerProfiles[0].SourceRepo = Path.Combine(root, "server-one-repo");
-    Check(multiServer.ServerProfiles.Count == 1 && multiServer.ServerProfiles[0].ProtectedPasscode == legacyCipher.Trim(),
-        "Legacy connection settings were not migrated without changing the saved passcode.");
+    Check(multiServer.ServerProfiles.Count == 1 && multiServer.ServerProfiles[0].ProtectedPasscode.Length > 0,
+        "The first server profile did not save its protected passcode.");
     SettingsStore.SelectServerProfile(multiServer, firstProfileId);
     Check(profileStore.RestorePasscode(multiServer) == passcode && multiServer.AutoConnect,
-        "The migrated default profile lost its credentials or auto-connect preference.");
+        "The default profile lost its credentials or auto-connect preference.");
     var secondProfile = new ServerProfile
     {
         Name = "Lab", Server = "https://second.example.test:7281", DashboardUrl = "https://second.example.test:9000",
@@ -805,8 +806,8 @@ try
     profileStore.Save(multiServer, "second-fixture-passcode");
     multiServer.DefaultServerProfileId = secondProfile.Id;
     SettingsStore.SelectServerProfile(multiServer, firstProfileId);
-    Check(profileStore.RestorePasscode(multiServer) == passcode && multiServer.Server == legacyProfileSettings.Server &&
-        multiServer.DashboardUrl == legacyProfileSettings.DashboardUrl && multiServer.AutoConnect,
+    Check(profileStore.RestorePasscode(multiServer) == passcode && multiServer.Server == "https://first.example.test:7281" &&
+        multiServer.DashboardUrl == "https://first.example.test:9000" && multiServer.AutoConnect,
         "Switching back did not restore the first server's independent connection settings.");
     Check(profileStore.RestorePasscode(secondProfile) == "second-fixture-passcode" &&
         profileStore.RestorePasscode(multiServer) == passcode && multiServer.SelectedServerProfileId == firstProfileId,
@@ -845,7 +846,7 @@ try
     catch (InvalidDataException) { rejected = true; }
     Check(rejected && multiServer.SelectedServerProfileId == secondProfile.Id,
         "An invalid server selection changed the active profile.");
-    Console.WriteLine("PASS: legacy server migration, independent encrypted passcodes, default selection, opt-out isolation, and shared preferences");
+    Console.WriteLine("PASS: independent encrypted passcodes, default selection, opt-out isolation, and shared preferences");
 
     var savedProfiles = JsonSerializer.Serialize(profileStore.Load().ServerProfiles, CompanionJson.Options);
     var savedDefaultId = multiServer.DefaultServerProfileId;

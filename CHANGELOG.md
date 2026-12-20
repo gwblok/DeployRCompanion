@@ -4,35 +4,27 @@ Brief project updates; each category's changelog has more detail.
 
 ## 2026-12-17
 
-- **The scheduled-task runner is renamed to `DeployRCompanion.Runner.exe`.** It was the last
-  component still using the old DeployRMarket name. Existing tasks keep running the installed
-  `DeployRMarket.Runner.exe` until you edit and save them; **Scheduled Tasks** lists them under
-  **Automation runner needs updating**. Remaining `DeployRMarket` references only find and migrate
-  data and tasks from older installs. See
-  [Scheduled application updates](./CompanionApp/Readme.md#scheduled-application-updates).
-- **The native app shows its version and tells you when a newer release is on GitHub.**
+- **The app shows its version and tells you when a newer release is on GitHub.**
   - The title bar always shows the running version (for example `v1.0.2612.1710`); its tooltip shows
     the build time and commit.
   - On every launch, Companion checks the latest
     [GitHub release](https://github.com/gwblok/DeployRCompanion/releases). When it is newer, Home shows a
     notice with links to the ZIP and release notes. Companion never downloads or installs updates
     itself. The check appears in the PowerShell window's live console.
-  - Scheduled Tasks and Home warn when a saved task still uses an older or missing automation runner
-    after an update, so it can be saved again and verified.
+  - Scheduled Tasks and Home warn when a saved task's automation runner is missing or out of date,
+    so it can be saved again and verified.
   - To publish a release, run the **Release DeployR Companion** GitHub Actions workflow from the
     repository's Actions tab. It runs the tests, builds the ZIP on GitHub, and creates the release,
     with no local GitHub CLI needed. `Build-WinUI.ps1 -Publish` does the same from your own machine
     with the GitHub CLI. See
-    [Build the native edition](./CompanionApp/Readme.md#build-the-native-edition).
-- **Security: the native app now runs as administrator, and its settings and data are protected.**
+    [Build the app](./CompanionApp/Readme.md#build-the-app).
+- **Security: the app runs as administrator, and its settings and data are protected.**
   A deep security review found that standard users could change files in
   `%ProgramData%\DeployRCompanion`, including the settings, the downloaded DeployR client and
   installers, which the app then used with administrator rights.
   - The app always starts elevated (UAC prompt) and refuses to start without elevation.
-  - Settings moved to the registry, `HKLM\SOFTWARE\2Pint Community\DeployRCompanion`, readable and
-    writable only by SYSTEM and Administrators. On first start the existing `settings.json` is imported
-    unchanged and left in place; the archived PowerShell/WPF edition keeps using that file, so the two
-    editions no longer share settings.
+  - Settings are stored in the registry, `HKLM\SOFTWARE\2Pint Community\DeployRCompanion`, readable
+    and writable only by SYSTEM and Administrators.
   - `%ProgramData%\DeployRCompanion` is locked so only SYSTEM and Administrators can change it, and
     users can still read it. An existing folder is checked once first: links, hard links, and items
     owned by or writable by non-administrators stop the lockdown and are listed with `takeown`/`icacls`
@@ -59,8 +51,8 @@ Brief project updates; each category's changelog has more detail.
   - Scheduled Tasks: unreadable jobs or reports are skipped with warnings; report saves retry briefly;
     runs left unfinished for more than two hours are marked **Interrupted** by the job's next run and
     then pruned normally; scheduled runs wait up to 30 minutes for another job; worker output is
-    logged once; a failed task replacement or registration is rolled back; an empty or user-created
-    legacy automation folder no longer blocks jobs; and page refreshes no longer overlap.
+    logged once; failed task replacements or registrations are rolled back; and page refreshes no longer
+    overlap.
   - Scheduled tasks saved before version handling was added keep their SYSTEM verification and run
     history until edited, as documented, instead of requiring verification again.
   - Tags and other text that look like a date and time, such as `2026-12-17T08:30:00Z`, are saved
@@ -79,7 +71,7 @@ Brief project updates; each category's changelog has more detail.
 
 ## 2026-12-16
 
-- Added a live PowerShell console to the native app. The top-bar **PowerShell** button now opens one
+- Added a live PowerShell console to the app. The top-bar **PowerShell** button now opens one
   pop-out window, **DeployR Companion - PowerShell**, with an **Examples** tab (the per-section
   examples that used to be a side panel) and a **Live** tab that shows the real PowerShell commands
   the worker runs for step-definition downloads and imports, server inventory and content-edit
@@ -104,14 +96,6 @@ Brief project updates; each category's changelog has more detail.
   typographic quotes; list rows now read their names (not internal type names) to screen readers;
   and several unguarded version parses, ZIP and temp-folder edge cases were
   hardened.
-- Archived the PowerShell/WPF edition in [CompanionApp/Archive/PowerShell-WPF](./CompanionApp/Archive/PowerShell-WPF/README.md).
-  It is feature complete; new development goes into the native WinUI app.
-
-## 2026-12-13
-
-- Rebranded the app, source folder, launchers, executable, and GitHub sources as DeployR Companion.
-- Added a data migration script that preserves settings, passcodes, profiles, and downloaded content.
-
 ## 2026-12-10
 
 - Added custom step definitions and import guidance: [StepDefinitions changelog](./StepDefinitions/CHANGELOG.md).

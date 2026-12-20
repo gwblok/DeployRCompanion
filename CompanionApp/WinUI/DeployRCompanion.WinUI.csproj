@@ -43,6 +43,5 @@
     <Content Include="..\CompanionProductUpdates.ps1" Link="Worker\CompanionProductUpdates.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\CompanionStifleRClient.ps1" Link="Worker\CompanionStifleRClient.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\CompanionWinPEDrivers.ps1" Link="Worker\CompanionWinPEDrivers.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="..\Migrate-CompanionData.ps1" Link="Migrate-CompanionData.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -4,9 +4,8 @@
 .SYNOPSIS
     Performs catalog, client setup, imports, and content metadata edits for DeployR Companion.
 .DESCRIPTION
-    This helper is launched by the WinUI app and by the archived PowerShell/WPF
-    edition (Archive\PowerShell-WPF\CompanionApp.ps1). Client setup downloads and extracts
-    the server's x64 client WIM and requires administrator rights. Imports connect
+    This helper is launched by DeployR Companion. Client setup downloads and
+    extracts the server's x64 client WIM and requires administrator rights. Imports connect
     to the configured server and can replace existing items after confirmation in
     the app. Session mode retains authentication in a background process. Passcodes
     are received through standard input and are not saved. Confirmed metadata edits

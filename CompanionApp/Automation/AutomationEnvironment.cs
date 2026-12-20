@@ -14,12 +14,8 @@ public static class AutomationEnvironment
     ];
     public static string DataRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
         "DeployRCompanion", "Automation");
-    public static string LegacyDataRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-        "DeployRCompanionAutomation");
     public static string InstallRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "DeployRCompanionAutomation");
     public const string RunnerFileName = "DeployRCompanion.Runner.exe";
-    // Builds before 2026-12-17 named the runner DeployRMarket.Runner. Jobs saved then keep using that installed copy until saved again.
-    public const string LegacyRunnerFileName = "DeployRMarket.Runner.exe";
     public static string ModulePath => new CompanionSettings().ModulePath;
     public static string PowerShellPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"PowerShell\7\pwsh.exe");
     public static bool IsAdministrator => new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
@@ -80,8 +76,6 @@ public static class AutomationEnvironment
 
     public static void RequireSecureData()
     {
-        if (HasLegacyData)
-            throw new InvalidOperationException($"Legacy automation data exists at {LegacyDataRoot}. An administrator must migrate it to {DataRoot}; this version does not perform legacy migration.");
         if (!Directory.Exists(DataRoot)) return;
         RequireSafeDataParent(Path.GetDirectoryName(DataRoot)!);
         AutomationStore.EnsureNoLinks(DataRoot);
@@ -124,22 +118,6 @@ public static class AutomationEnvironment
                 (rule.FileSystemRights & (FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles |
                     FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership)) != 0)
                 throw new UnauthorizedAccessException($"The Companion data root allows non-administrators to replace protected automation data: {path}");
-    }
-
-    // Any user can create folders in ProgramData, so only an administrator-owned folder that holds jobs is legacy data.
-    public static bool HasLegacyData => IsLegacyData(LegacyDataRoot);
-
-    internal static bool IsLegacyData(string path)
-    {
-        var root = new DirectoryInfo(path);
-        if (!root.Exists || (root.Attributes & FileAttributes.ReparsePoint) != 0) return false;
-        try
-        {
-            var owner = root.GetAccessControl(AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier));
-            if (owner is null || !TrustedSids.Contains(owner.Value)) return false;
-        }
-        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or PrivilegeNotHeldException) { return false; }
-        return Directory.Exists(Path.Combine(path, "Jobs"));
     }
 
     /// <summary>
