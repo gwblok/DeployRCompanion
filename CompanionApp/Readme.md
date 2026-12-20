@@ -9,6 +9,8 @@ the same PowerShell 7 worker, and both run without an app installer. The native
 edition always runs as administrator and keeps its settings in the registry; see
 [Administrator rights and protected data](#administrator-rights-and-protected-data).
 
+![DeployR Companion Home page connected to a local DeployR server, showing available product updates, server details, and automation history](./media/home-connected.png)
+
 ## Rebranding and existing data
 
 Both editions now use `%ProgramData%\DeployRCompanion`; executables, scripts,

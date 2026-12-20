@@ -3,6 +3,8 @@
 DeployR Companion helps create applications, import community step definitions,
 and manage content on your DeployR server. The community exports are free to use.
 
+![DeployR Companion Home page connected to a local DeployR server, showing available product updates, server details, and automation history](./CompanionApp/media/home-connected.png)
+
 ## What's available
 
 - [DeployR Companion app](./CompanionApp/Readme.md) - native WinUI app with application
