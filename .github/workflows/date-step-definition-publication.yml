@@ -1,0 +1,45 @@
+name: Prepare step-definition publication dates
+
+on:
+  push:
+    branches: [main]
+    paths: [StepDefinitions/StepDefinitions.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: catalog-publication-dates
+  cancel-in-progress: false
+
+jobs:
+  prepare-date-pull-request:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out main with history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Prepare a date-only branch for review
+        shell: pwsh
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          ALL_UNDATED: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          $parameters = @{
+            RepositoryRoot = $env:GITHUB_WORKSPACE
+          }
+          if ($env:ALL_UNDATED -eq 'true') {
+            $parameters.AllUndated = $true
+          }
+          else {
+            $parameters.Before = $env:PUSH_BEFORE
+            $parameters.After = $env:PUSH_AFTER
+          }
+          & "$env:GITHUB_WORKSPACE/.github/scripts/Prepare-StepDefinitionPublicationDates.ps1" @parameters

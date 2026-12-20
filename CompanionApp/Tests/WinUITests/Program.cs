@@ -43,6 +43,24 @@ var log = Path.Combine(root, "connect.log");
 Environment.SetEnvironmentVariable("COMPANION_NATIVE_TEST_LOG", log);
 try
 {
+    var catalogNow = new DateTimeOffset(2026, 12, 20, 6, 0, 0, TimeSpan.Zero);
+    var catalog = JsonSerializer.Deserialize<CompanionCatalog>("""
+        {"stepDefinitions":[{"name":"A undated"},{"name":"Zulu","addedAt":"2026-12-20T05:00:00Z"},
+        {"name":"Bravo","addedAt":"2026-12-19T23:00:00-06:00"},{"name":"Old","addedAt":"2026-12-06T06:00:00Z"}]}
+        """, CompanionJson.Options)!;
+    Check(CompanionCatalog.Sort(catalog.StepDefinitions, byName: false).Select(item => item.Name)
+        .SequenceEqual(["Bravo", "Zulu", "Old", "A undated"]), "Newest catalog sort lost timestamp ties or undated entries.");
+    Check(CompanionCatalog.Sort(catalog.StepDefinitions, byName: true).Select(item => item.Name)
+        .SequenceEqual(["A undated", "Bravo", "Old", "Zulu"]), "Alphabetical catalog sort still used date order.");
+    Check(CompanionCatalog.LatestAddition(catalog.StepDefinitions, catalogNow) == catalogNow.AddHours(-1),
+        "The badge did not use the latest eligible addition.");
+    Check(CompanionCatalog.LatestAddition(catalog.StepDefinitions.Where(item => item.Name is "A undated" or "Old")
+            .Append(new CompanionDefinition { AddedAt = catalogNow.AddTicks(1) }), catalogNow) is null,
+        "The badge accepted an undated, expired, or future entry.");
+    var oldest = catalog.StepDefinitions.Single(item => item.Name == "Old");
+    Check(CompanionCatalog.LatestAddition([oldest], catalogNow.AddTicks(-1)) == oldest.AddedAt,
+        "The badge excluded an entry still inside its 14-day window.");
+
     using (var metadataJson = JsonDocument.Parse("""
         {"createdDate":1720555744,"contentSize":23639665,"flags":0,"tags":["Windows","x64"],
          "installationCommandLine":"install /quiet","futureField":{"inner":[1,2]},"missing":null}

@@ -15,6 +15,9 @@ and manage content on your DeployR server. The community exports are free to use
 - [Custom step definitions](./StepDefinitions/README.md) - browse the available steps
   and learn how to import them and their referenced content into DeployR.
 
+- [Contributing step definitions](./CONTRIBUTING.md) - export a contribution package,
+  submit it from a fork, and review the automated catalog checks.
+
 ## Coming soon
 
 - [Task sequences](./TaskSequences/README.md)

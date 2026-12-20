@@ -1,0 +1,43 @@
+name: Validate step-definition catalog
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out trusted validator from the base branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+
+      - name: Check out the pull request without running its code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: submission
+          persist-credentials: false
+
+      - name: Validate files and generated manifest
+        shell: pwsh
+        env:
+          SUBMISSION_ROOT: ${{ github.workspace }}/submission
+          TRUSTED_ROOT: ${{ github.workspace }}/trusted
+        run: |
+          & "$env:TRUSTED_ROOT/.github/scripts/Build-StepDefinitionCatalog.ps1" `
+            -Mode Validate `
+            -RepositoryRoot $env:SUBMISSION_ROOT `
+            -BaselineManifestPath "$env:TRUSTED_ROOT/StepDefinitions/StepDefinitions.json"

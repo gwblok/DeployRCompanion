@@ -21,6 +21,7 @@ public sealed partial class MainWindow : Window
     private readonly CompanionSettings settings;
     private readonly DeployRRegistryConnection? registryConnection;
     private List<CompanionDefinition> definitions = [];
+    private readonly DispatcherTimer catalogBadgeTimer = new();
     private List<ServerInventoryItem> serverItems = [];
     private ServerInventoryItem? loadedContentItem;
     private string? serverSection;
@@ -76,6 +77,8 @@ public sealed partial class MainWindow : Window
         SettingsStore.SelectServerProfile(settings, settings.DefaultServerProfileId);
         worker = new WorkerSession(Path.Combine(AppContext.BaseDirectory, "Worker", "CompanionWorker.ps1"), store.DataRoot);
         InitializeComponent();
+        catalogBadgeTimer.Tick += (_, _) => UpdateCatalogBadge();
+        Closed += (_, _) => catalogBadgeTimer.Stop();
         InitializeHelp();
         ShowCompanionVersion();
         LoadPowerShellGuidePage("home");
@@ -550,25 +553,44 @@ public sealed partial class MainWindow : Window
             catalog.StepDefinitions.Any(item => !Guid.TryParse(item.Id, out _) ||
                 string.IsNullOrWhiteSpace(item.Name) || item.ReferencedContentItems is null))
             throw new InvalidDataException("The catalog has missing or invalid step definitions. Refresh the catalog.");
-        definitions = catalog.StepDefinitions.OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        definitions = catalog.StepDefinitions;
+        UpdateCatalogBadge();
         FilterCatalog();
+    }
+
+    private void UpdateCatalogBadge()
+    {
+        catalogBadgeTimer.Stop();
+        var now = DateTimeOffset.UtcNow;
+        var latestAddition = CompanionCatalog.LatestAddition(definitions, now);
+        NewStepsBadge.Visibility = latestAddition.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(StepsNavigationItem,
+            latestAddition.HasValue ? "New step definitions available" : "");
+        if (latestAddition is { } addedAt)
+        {
+            catalogBadgeTimer.Interval = addedAt + CompanionCatalog.NewWindow - now;
+            catalogBadgeTimer.Start();
+        }
     }
 
     private void FilterCatalog()
     {
         if (loading) return;
-        var selected = CatalogList.SelectedItems.Cast<CompanionDefinition>().Select(item => item.Id).ToHashSet();
+        var selected = CatalogList.SelectedItems.Cast<CompanionDefinition>().Select(item => Guid.Parse(item.Id)).ToHashSet();
         var query = SearchBox.Text.Trim();
-        var visible = definitions.Where(item => item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        var matches = definitions.Where(item => item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             (item.Description?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
-            item.ReferenceSummary.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+            item.ReferenceSummary.Contains(query, StringComparison.OrdinalIgnoreCase));
+        var visible = CompanionCatalog.Sort(matches, CatalogSort.SelectedIndex == 1);
         CatalogList.ItemsSource = visible;
-        foreach (var item in visible.Where(item => selected.Contains(item.Id))) CatalogList.SelectedItems.Add(item);
+        foreach (var item in visible.Where(item => selected.Contains(Guid.Parse(item.Id)))) CatalogList.SelectedItems.Add(item);
         CatalogCount.Text = $"{visible.Count} of {definitions.Count} step definitions";
         UpdateSelection();
     }
 
     private void Search_TextChanged(object sender, TextChangedEventArgs args) => FilterCatalog();
+
+    private void CatalogSort_SelectionChanged(object sender, SelectionChangedEventArgs args) => FilterCatalog();
 
     private void Catalog_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
@@ -1229,7 +1251,7 @@ public sealed partial class MainWindow : Window
     private async void Refresh_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
     {
         var result = await RunOperationAsync("Refresh", new { }, token);
-        // Validate the download before replacing the catalog shared with the PowerShell app.
+        // Validate the download before replacing the cached catalog.
         SetCatalog(result.Deserialize<CompanionCatalog>(CompanionJson.Options) ?? throw new InvalidDataException("The catalog is invalid."));
         var temporary = store.CatalogPath + ".tmp";
         await File.WriteAllTextAsync(temporary, result.ToJsonString(CompanionJson.Options), token);

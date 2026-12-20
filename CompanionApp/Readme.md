@@ -257,6 +257,12 @@ The **Step definitions** page links to the GitHub `main` branch used for the
 manifest, exports, and referenced content. Search to filter the catalog; searches
 also match descriptions. Select a row to read its catalog description.
 
+The catalog defaults to **Newest first**, with same-time additions ordered by
+name and undated entries last. Choose **Name (A-Z)** to sort alphabetically without
+clearing your search or selection. **NEW** appears beside **Step definitions**
+when the loaded catalog contains a definition first published less than 14 days
+ago. Use **Refresh catalog** to check for new entries.
+
 The **Scripts** page links to the Companion repository's Scripts folder but remains
 coming soon; the app does not fetch or import standalone scripts from it yet.
 Step-definition support scripts instead come from referenced content under

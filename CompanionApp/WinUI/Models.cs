@@ -99,6 +99,19 @@ public sealed class OfficeSettings
 public sealed class CompanionCatalog
 {
     public List<CompanionDefinition> StepDefinitions { get; set; } = [];
+
+    internal static readonly TimeSpan NewWindow = TimeSpan.FromDays(14);
+
+    internal static DateTimeOffset? LatestAddition(IEnumerable<CompanionDefinition> definitions, DateTimeOffset now) =>
+        definitions.Where(item => item.AddedAt <= now && item.AddedAt > now - NewWindow).Max(item => item.AddedAt);
+
+    internal static List<CompanionDefinition> Sort(IEnumerable<CompanionDefinition> definitions, bool byName)
+    {
+        var names = StringComparer.CurrentCultureIgnoreCase;
+        var ordered = byName ? definitions.OrderBy(item => item.Name, names)
+            : definitions.OrderByDescending(item => item.AddedAt).ThenBy(item => item.Name, names);
+        return ordered.ThenBy(item => item.Id, StringComparer.OrdinalIgnoreCase).ToList();
+    }
 }
 
 public sealed class CompanionDefinition
@@ -106,6 +119,7 @@ public sealed class CompanionDefinition
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string? Description { get; set; }
+    public DateTimeOffset? AddedAt { get; set; }
     public string JsonFile { get; set; } = "";
     public List<CompanionReference> ReferencedContentItems { get; set; } = [];
     public string ReferenceSummary => ReferencedContentItems.Count == 0

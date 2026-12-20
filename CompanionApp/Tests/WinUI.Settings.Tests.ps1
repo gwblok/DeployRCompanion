@@ -60,6 +60,7 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-19 - Verify the Step definitions NEW badge, catalog sorting, and retained search and selection.
     2026-12-19 - Verify the Event logs page blocks checks for a remote profile and shows its 3-day window only on that page.
     2026-12-19 - Verify the Troubleshooting sub-pages block checks for a remote profile and show the Event logs placeholder.
     2026-12-19 - Verify the Troubleshooting page blocks checks for a remote profile.
@@ -942,12 +943,25 @@ function Test-Persistence {
     Set-Field $Window 'ApplicationItemTags_firefox' 'Session-only tags'
     Toggle-Checkbox $Window 'ApplicationNewVersion_firefox'
     Select-Navigation $Window 'Id' 'StepsNav'
-    Set-Field $Window 'SearchBox' 'WMI'
     $list = Find-Control $Window 'Id' 'CatalogList'
     $itemCondition = [Windows.Automation.PropertyCondition]::new(
         [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)
+    if ((Find-Control $Window 'Id' 'StepsNav').Current.ItemStatus -ne 'New step definitions available' -or
+        $list.FindFirst([Windows.Automation.TreeScope]::Descendants, $itemCondition).Current.Name -ne 'WMI Explorer fixture') {
+        throw 'The recent catalog entry did not show the NEW badge and appear first.'
+    }
+    Select-ComboValue $Window 'CatalogSort' 'Name (A-Z)'
+    if ($list.FindFirst([Windows.Automation.TreeScope]::Descendants, $itemCondition).Current.Name -ne 'Other fixture') {
+        throw 'The alphabetical catalog sort did not move the other entry first.'
+    }
+    Set-Field $Window 'SearchBox' 'WMI'
+    Wait-Text $Window 'CatalogCount' '1 of 2 step definitions'
     $row = $list.FindFirst([Windows.Automation.TreeScope]::Descendants, $itemCondition)
     $row.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Wait-Text $Window 'SelectionText' '1 step(s) selected'
+    Select-ComboValue $Window 'CatalogSort' 'Newest first'
+    Wait-Text $Window 'SearchBox' 'WMI'
+    Wait-Text $Window 'CatalogCount' '1 of 2 step definitions'
     Wait-Text $Window 'SelectionText' '1 step(s) selected'
     Close-Window $Window
     if ((Get-SettingsText) -ne $savedAfterOffice) {
@@ -1240,7 +1254,7 @@ function Invoke-DeployRRestMethod {
         ConvertTo-Json -InputObject $winPEItems -Depth 10 | Set-Content (Join-Path $root 'winpe-status.json')
     }
     @{ stepDefinitions = @(
-        @{ id = $definitionId; name = $step.name; description = 'Installs a fixture utility for browsing WMI.'; jsonFile = 'StepDefJSONs/first.json'; referencedContentItems = @() },
+        @{ id = $definitionId; name = $step.name; description = 'Installs a fixture utility for browsing WMI.'; addedAt = [datetime]::UtcNow.AddDays(-1).ToString('o'); jsonFile = 'StepDefJSONs/first.json'; referencedContentItems = @() },
         @{ id = '753771ea-0a3b-4e34-9931-301e0971c3c3'; name = 'Other fixture'; jsonFile = 'StepDefJSONs/second.json'; referencedContentItems = @() }
     ) } | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $data 'StepDefinitions.json')
     $fixtureSettings = @{
