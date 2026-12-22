@@ -6,6 +6,10 @@ what changed. It never runs contributed scripts or content.
 
 ## Export and prepare a contribution
 
+If you have DeployR Companion, you can create the ZIP from **Your DeployR Server →
+Custom step definitions**. Check the GitHub catalog, select unpublished steps,
+choose **Export for GitHub**, then continue with step 2 below.
+
 1. Fork this repository and clone your fork with its full history. On a DeployR server,
    download and run the
    [`PopulateCustomStepDefs.ps1` exporter](https://github.com/gwblok/2PintLabs/blob/main/DeployR/Companion/PopulateCustomStepDefs.ps1)

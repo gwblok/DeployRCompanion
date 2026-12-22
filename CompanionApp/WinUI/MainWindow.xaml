@@ -956,6 +956,28 @@
                         </Grid>
                     </Grid>
                     <Grid x:Name="ServerPane" Visibility="Collapsed" RowSpacing="14">
+                        <Grid.Resources>
+                            <DataTemplate x:Key="ServerInventoryTemplate">
+                                <StackPanel Spacing="4" Margin="4,10">
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding Summary}" FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                            </DataTemplate>
+                            <DataTemplate x:Key="ServerStepContributionTemplate">
+                                <Grid ColumnSpacing="8" Margin="4,10">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                    <CheckBox MinWidth="24" IsEnabled="{Binding CanExport}" IsChecked="{Binding Selected, Mode=TwoWay}"
+                                              AutomationProperties.Name="{Binding CheckboxLabel}"
+                                              AutomationProperties.AutomationId="{Binding AutomationId}" />
+                                    <StackPanel Grid.Column="1" Spacing="4">
+                                        <TextBlock Text="{Binding Item.Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock Text="{Binding Label}" FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </Grid.Resources>
                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                         <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
@@ -975,17 +997,7 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                             <Border CornerRadius="12" Padding="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
                                 <ListView x:Name="ServerList" SelectionMode="Single" SelectionChanged="ServerList_SelectionChanged"
-                                          AutomationProperties.AutomationId="ServerList">
-                                    <ListView.ItemTemplate>
-                                        <DataTemplate>
-                                            <StackPanel Spacing="4" Margin="4,10">
-                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                <TextBlock Text="{Binding Summary}" FontSize="12" TextWrapping="Wrap"
-                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                            </StackPanel>
-                                        </DataTemplate>
-                                    </ListView.ItemTemplate>
-                                </ListView>
+                                          AutomationProperties.AutomationId="ServerList" />
                             </Border>
                             <Border Grid.Column="1" CornerRadius="12" Padding="20" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
                                 <ScrollViewer VerticalScrollBarVisibility="Auto" AutomationProperties.AutomationId="ServerDetailScroll">
@@ -1050,7 +1062,25 @@
                                 </ScrollViewer>
                             </Border>
                         </Grid>
-                        <TextBlock x:Name="ServerCount" Grid.Row="2" TextWrapping="Wrap" AutomationProperties.AutomationId="ServerCount" />
+                        <StackPanel Grid.Row="2" Spacing="8">
+                            <TextBlock x:Name="ServerCount" TextWrapping="Wrap" AutomationProperties.AutomationId="ServerCount" />
+                            <StackPanel x:Name="ServerStepExportBar" Visibility="Collapsed" Spacing="8">
+                                <TextBlock x:Name="StepContributionStatus" TextWrapping="Wrap" AutomationProperties.AutomationId="StepContributionStatus" />
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="StepContributionCheck" Content="Check GitHub catalog" Click="StepContributionCheck_Click"
+                                            AutomationProperties.AutomationId="StepContributionCheck" />
+                                    <CheckBox x:Name="StepContributionUnpublished" Grid.Column="1" Content="Not in catalog"
+                                              Click="StepContributionFilter_Click" AutomationProperties.AutomationId="StepContributionUnpublished" />
+                                    <Button x:Name="StepContributionSelect" Grid.Column="2" Content="Select all unpublished" Click="StepContributionSelect_Click"
+                                            AutomationProperties.AutomationId="StepContributionSelect" />
+                                    <Button x:Name="StepContributionExport" Grid.Column="3" Content="Export for GitHub..." Click="StepContributionExport_Click"
+                                            Style="{ThemeResource AccentButtonStyle}" AutomationProperties.AutomationId="StepContributionExport" />
+                                </Grid>
+                            </StackPanel>
+                        </StackPanel>
                     </Grid>
                     <Grid x:Name="ContentEditPane" Visibility="Collapsed" RowSpacing="12">
                         <Grid.RowDefinitions>

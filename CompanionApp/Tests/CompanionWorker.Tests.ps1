@@ -12,6 +12,7 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-20 - Verify contribution ZIP layout, catalog generation, shared dependencies, publication checks, and payload conflicts.
     2026-12-19 - Verify the StifleR endpoint offers an authenticated retry only for HTTPS authorization failures.
     2026-12-19 - Verify troubleshooting page scopes run only their check groups and reject unknown scopes.
     2026-12-19 - Verify exact iPXE SQL database selection and no fallback from invalid advanced settings.
@@ -76,6 +77,9 @@ function global:Expand-WindowsImage {
 function global:Invoke-RestMethod {
     param($Uri, $Headers, $TimeoutSec)
     $path = [uri]::UnescapeDataString(([uri]$Uri).AbsolutePath)
+    if ($path -eq '/gwblok/DeployRCompanion/main/StepDefinitions/StepDefinitions.json') {
+        return (Get-Content -LiteralPath (Join-Path $global:CompanionTestFixtures 'contribution-catalog.json') -Raw | ConvertFrom-Json)
+    }
     $prefix = '/repos/gwblok/DeployRCompanion/contents/StepDefinitions/StepDefRefContent/Shared'
     # The real cmdlet emits a JSON array as one object; the unary comma reproduces that.
     if ($path -eq "$prefix/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab") {
@@ -128,8 +132,11 @@ function Connect-DeployR {
     $script:authenticated = $true
 }
 function Get-DeployRMetadata {
-    [CmdletBinding()] param([string]$Type, [string]$Id, [int]$Version)
+    [CmdletBinding()] param([string]$Type, [string]$Id, [int]$Version, [switch]$Export)
     if (-not $script:authenticated) { throw 'Authentication state was lost.' }
+    if ($Export) {
+        return (Get-Content -LiteralPath "$env:COMPANION_TEST_LOG.export-$Id.json" -Raw)
+    }
     if ((Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.editor-item") -and $Type -in @('ContentItem', 'ContentItemVersion')) {
         if ($Type -eq 'ContentItemVersion') {
             return (Get-Content -LiteralPath "$env:COMPANION_TEST_LOG.editor-v$Version" -Raw | ConvertFrom-Json)
@@ -166,6 +173,22 @@ function Get-DeployRMetadata {
     Add-Content $env:COMPANION_TEST_LOG 'read'
     if (Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.steps") {
         return (Get-Content -LiteralPath "$env:COMPANION_TEST_LOG.steps" -Raw | ConvertFrom-Json)
+    }
+}
+function Export-DeployRStepDefinition {
+    [CmdletBinding()] param([string]$Id, [string]$DestinationFolder)
+    Get-DeployRMetadata -Type StepDefinition -Id $Id -Export | Set-Content -LiteralPath (Join-Path $DestinationFolder "$Id.json")
+}
+function Export-DeployRContentItem {
+    [CmdletBinding()] param([string]$Id, [string]$DestinationFolder, [switch]$Compressed)
+    if (-not $Compressed) { throw 'Contribution content must remain compressed.' }
+    Add-Content -LiteralPath $env:COMPANION_TEST_LOG -Value "export:$Id"
+    $json = Get-DeployRMetadata -Type ContentItem -Id $Id -Export
+    $json | Set-Content -LiteralPath (Join-Path $DestinationFolder "$Id.json")
+    foreach ($version in ($json | ConvertFrom-Json).versions) {
+        $folder = Join-Path $DestinationFolder $Id ([string]$version.versionNo)
+        New-Item -Path $folder -ItemType Directory -Force | Out-Null
+        "fixture content $($version.versionNo)" | Set-Content -LiteralPath (Join-Path $folder "$Id.wim")
     }
 }
 function Remove-DeployRMetadata {
@@ -296,6 +319,117 @@ function Invoke-DeployRRestMethod {
             ForEach-Object { $_ | ConvertFrom-Json } | Where-Object kind -eq 'Command' | ForEach-Object text)
         if (-not ($commands | Where-Object { $_ -like $Pattern })) { throw "The $Name run did not trace '$Pattern'. Traced: $($commands -join ' | ')" }
     }
+
+    $catalogFixture = Join-Path $global:CompanionTestFixtures 'contribution-catalog.json'
+    $publishedId = 'c06a1e4a-c352-4570-8c15-3cbd759373c9'
+    $contributionCatalog = @{
+        stepDefinitions = @(@{ id = $publishedId; name = 'Fixture publication' })
+        referencedContentItems = @()
+    }
+    $contributionCatalog | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $catalogFixture
+    $contributionContent = @{
+        id = $contentId; name = 'Shared fixture'; contentItemType = 'Folder'
+        versions = @(1, 2 | ForEach-Object {
+            @{ id = [guid]::NewGuid().ToString(); versionNo = $_; relativePath = "Content/$contentId/$_/$contentId.wim"; contentSize = 18 }
+        })
+    }
+    $contributionContent | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$env:COMPANION_TEST_LOG.export-$contentId.json"
+    foreach ($id in $stepIds) {
+        @{
+            id = $id; name = "Fixture step $id"; description = 'Fixture server description'
+            versions = @(1, 2 | ForEach-Object {
+                @{ id = [guid]::NewGuid().ToString(); stepDefinitionId = $id; versionNo = $_
+                    options = @(@{ type = 'Content'; defaultValue = "${contentId}:$_" }) }
+            })
+        } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$env:COMPANION_TEST_LOG.export-$id.json"
+    }
+    $contributionSession = @{}
+    $share = @{ server = $request.server; modulePath = $module; ids = $stepIds }
+    $share.contributor = 'Fixture contributor'
+    $share.testedWithDeployR = 'Fixture DeployR version'
+    $share.definitions = @($stepIds | ForEach-Object { @{ id = $_; description = "Contribution description $_" } })
+    $beforeContribution = @(Get-Content $env:COMPANION_TEST_LOG).Count
+    $review = Invoke-FixtureOperation -Name 'contribution-review' -Action ContributionReview -Request $share -Session $contributionSession
+    if ($review.definitions.Count -ne 2 -or ($review.definitions[0].dependencies[0].versions -join ',') -ne '1,2') {
+        throw 'Contribution review did not include dependencies used by both versions.'
+    }
+    $share.fingerprint = $review.fingerprint
+    $result = Invoke-FixtureOperation -Name 'contribution-zip' -Action ContributionExport -Request $share -Session $contributionSession
+    $archive = [IO.Compression.ZipFile]::OpenRead($result.zipPath)
+    try {
+        $entries = @($archive.Entries.FullName)
+        foreach ($id in $stepIds) {
+            if ("StepDefinitions/StepDefJSONs/$id.json" -cnotin $entries -or
+                "StepDefinitions/DefinitionMetadata/$id.json" -cnotin $entries) { throw "The ZIP is missing definition or metadata $id." }
+        }
+        $entry = $archive.GetEntry("StepDefinitions/DefinitionMetadata/$($stepIds[0]).json")
+        $reader = [IO.StreamReader]::new($entry.Open())
+        try {
+            $sidecar = $reader.ReadToEnd() | ConvertFrom-Json
+            if ($sidecar.description -ne $share.definitions[0].description -or $sidecar.contributor -ne $share.contributor -or
+                $sidecar.testedWithDeployR -ne $share.testedWithDeployR) { throw 'The ZIP did not preserve the reviewed metadata.' }
+        } finally { $reader.Dispose() }
+        foreach ($version in 1, 2) {
+            if ("StepDefinitions/StepDefRefContent/$contentId/$contentId/$version/$contentId.wim" -cnotin $entries) { throw "The ZIP is missing content version $version." }
+        }
+        if ($result.includedContent -ne 1 -or @($entries | Where-Object { $_ -like '*StepDefinitions.json' }).Count -ne 0 -or
+            @(Get-Content $env:COMPANION_TEST_LOG | Select-Object -Skip $beforeContribution | Where-Object { $_ -eq "export:$contentId" }).Count -ne 1) {
+            throw 'Contribution did not deduplicate shared dependencies, or tried to write the public manifest.'
+        }
+    } finally { $archive.Dispose() }
+
+    $catalogRoot = Join-Path $root 'contribution-catalog'
+    [IO.Compression.ZipFile]::ExtractToDirectory($result.zipPath, $catalogRoot)
+    $builder = Join-Path (Split-Path (Split-Path $PSScriptRoot)) '.github\scripts\Build-StepDefinitionCatalog.ps1'
+    & $builder -RepositoryRoot $catalogRoot -Mode Generate
+    $generated = Get-Content (Join-Path $catalogRoot 'StepDefinitions\StepDefinitions.json') -Raw | ConvertFrom-Json
+    if ($generated.stepDefinitions.Count -ne $stepIds.Count -or $generated.referencedContentItems.Count -ne 1 -or
+        $generated.referencedContentItems[0].id -ne $contentId) {
+        throw 'The generated catalog did not include both contributed steps and one shared dependency.'
+    }
+    foreach ($entry in $generated.stepDefinitions) {
+        $expected = $share.definitions | Where-Object id -eq $entry.id
+        if (-not $expected -or $entry.description -cne $expected.description -or $null -ne $entry.addedAt -or
+            $entry.referencedContentItems.Count -ne 1 -or ($entry.referencedContentItems[0].stepDefinitionVersions -join ',') -ne '1,2') {
+            throw "The generated catalog did not preserve the contributed description or version references for '$($entry.id)'."
+        }
+    }
+
+    $contributionCatalog.referencedContentItems = @($reference)
+    $contributionCatalog | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $catalogFixture
+    $publishedMetadata = Join-Path $global:CompanionTestFixtures $metadataFile
+    $contributionContent | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $publishedMetadata
+    foreach ($version in 1, 2) {
+        $folder = Join-Path $global:CompanionTestFixtures $contentFolder ([string]$version)
+        New-Item -Path $folder -ItemType Directory -Force | Out-Null
+        "fixture content $version" | Set-Content -LiteralPath (Join-Path $folder "$contentId.wim")
+    }
+    $share.fingerprint = (Invoke-FixtureOperation -Name 'reuse-review' -Action ContributionReview -Request $share -Session $contributionSession).fingerprint
+    $result = Invoke-FixtureOperation -Name 'reuse-zip' -Action ContributionExport -Request $share -Session $contributionSession
+    $archive = [IO.Compression.ZipFile]::OpenRead($result.zipPath)
+    try {
+        if ($result.reusedContent -ne 1 -or $archive.Entries.FullName -like '*StepDefRefContent/*.json') {
+            throw 'Verified published content was not omitted from the ZIP.'
+        }
+    } finally { $archive.Dispose() }
+    'different payload' | Set-Content -LiteralPath (Join-Path $global:CompanionTestFixtures $contentFolder '2' "$contentId.wim")
+    $failure = try {
+        $null = Invoke-FixtureOperation -Name 'payload-conflict' -Action ContributionExport -Request $share -Session $contributionSession
+        'No failure'
+    } catch { $_.Exception.Message }
+    if ($failure -notlike '*already in GitHub with different metadata or files*' -or
+        (Test-Path -LiteralPath (Join-Path $root 'payload-conflict\contribution.zip'))) { throw "Payload conflict was not blocked: $failure" }
+    $contributionCatalog.stepDefinitions[0].id = $stepIds[0]
+    $contributionCatalog | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $catalogFixture
+    $failure = try {
+        $null = Invoke-FixtureOperation -Name 'already-published' -Action ContributionExport -Request $share -Session $contributionSession
+        'No failure'
+    } catch { $_.Exception.Message }
+    if ($failure -notlike '*is already in the GitHub catalog*') { throw "Newly published GUID was not blocked: $failure" }
+    Assert-NoFixtureWrites -Since $beforeContribution
+    $contentMetadata | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $publishedMetadata
+    'fixture content' | Set-Content -LiteralPath (Join-Path $global:CompanionTestFixtures $contentFolder '1' "$contentId.wim")
+    Write-Host 'PASS: contribution ZIP builds the catalog, packages all versions once, reuses verified content, and blocks conflicts'
 
     # Inventory must reuse authentication, exclude built-ins, and never write metadata.
     $inventorySession = @{}

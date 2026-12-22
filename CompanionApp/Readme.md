@@ -717,6 +717,29 @@ read-only built-in definitions), content items, and Windows x64 boot images.
 - [Custom step definitions inventory](./media/server-step-definitions.png)
 - [Content items inventory](./media/server-content-items.png)
 - [Windows x64 boot image details](./media/server-boot-images.png)
+
+#### Export unpublished step definitions for GitHub
+
+1. On **Custom step definitions**, choose **Check GitHub catalog**. Companion
+   matches definitions by GUID. You can inspect published rows, but only
+   unpublished rows can be checked for export. If the catalog is unavailable,
+   check again before proceeding.
+2. Check individual rows or choose **Select all unpublished**. **Not in catalog**
+   filters the view; searching and filtering do not clear checked rows.
+3. Choose **Export for GitHub**, review the steps and their dependencies, fill in
+   the contributor name, tested DeployR version, and descriptions, then choose
+   where to save the ZIP.
+
+The export includes all versions of referenced content and includes shared
+dependencies only once. If published content matches, Companion reuses it without
+adding it to the ZIP. Missing or conflicting dependencies stop the export.
+Review all exported files for private settings and secrets, then extract the
+package into a working branch, rebuild the manifest, and open a PR as described in
+the [contribution guide](../CONTRIBUTING.md). The app doesn't write to the DeployR
+server or publish anything to GitHub.
+
+#### Content items and boot images
+
 Selecting a content item loads its available metadata and a collapsible section
 for every version, including installation details, attachment information, and
 tags. The view omits ReadOnly and Flags and shows repeated identifiers and version

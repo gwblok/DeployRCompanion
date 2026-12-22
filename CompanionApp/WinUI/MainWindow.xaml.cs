@@ -195,6 +195,7 @@ public sealed partial class MainWindow : Window
             ServerContentTypeFilter.SelectedIndex = 0;
         }
         serverSection = nextServerSection;
+        ServerStepExportBar.Visibility = serverSection == "steps" ? Visibility.Visible : Visibility.Collapsed;
         ServerContentTypeFilter.Visibility = serverSection == "content" ? Visibility.Visible : Visibility.Collapsed;
         HomePane.Visibility = tag == "home" ? Visibility.Visible : Visibility.Collapsed;
         CatalogPane.Visibility = tag == "steps" ? Visibility.Visible : Visibility.Collapsed;
@@ -290,6 +291,7 @@ public sealed partial class MainWindow : Window
     {
         if (!connected || serverSection is null) throw new InvalidOperationException("Connect to DeployR before browsing server items.");
         serverItems = [];
+        contributionRows = [];
         FilterServerInventory();
         ServerCount.Text = "No server inventory loaded. If loading fails, use Refresh server to retry.";
         var result = await RunOperationAsync("Inventory",
@@ -301,6 +303,7 @@ public sealed partial class MainWindow : Window
                 item.References is null || (serverSection == "boot" && !Guid.TryParse(item.Id, out _))))
             throw new InvalidDataException("The server inventory has missing or invalid items.");
         serverItems = inventory.Items;
+        if (serverSection == "steps") RebuildStepContributionRows();
         FilterServerInventory();
         if (serverSection == "boot" && ServerList.Items.Count > 0) ServerList.SelectedIndex = 0;
     }
@@ -314,7 +317,20 @@ public sealed partial class MainWindow : Window
             (item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             item.Summary.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             item.Id.Contains(query, StringComparison.OrdinalIgnoreCase))).ToList();
-        ServerList.ItemsSource = visible;
+        if (serverSection == "steps")
+        {
+            ServerList.ItemTemplate = (DataTemplate)ServerPane.Resources["ServerStepContributionTemplate"];
+            var rows = visible.Select(item => contributionRows[item.Id])
+                .Where(row => StepContributionUnpublished.IsChecked != true || row.CanExport).ToList();
+            ServerList.ItemsSource = rows;
+            visible = rows.Select(row => row.Item).ToList();
+            UpdateStepContributionActions();
+        }
+        else
+        {
+            ServerList.ItemTemplate = (DataTemplate)ServerPane.Resources["ServerInventoryTemplate"];
+            ServerList.ItemsSource = visible;
+        }
         ServerDetailName.Text = "Select an item";
         ServerDetailId.Text = "";
         ServerDetailText.Text = "Read-only information from your connected DeployR server.";
@@ -337,7 +353,13 @@ public sealed partial class MainWindow : Window
     {
         loadedContentItem = null;
         DeleteContentButton.Visibility = Visibility.Collapsed;
-        if (ServerList.SelectedItem is not ServerInventoryItem item) return;
+        var item = ServerList.SelectedItem switch
+        {
+            StepContributionRow row => row.Item,
+            ServerInventoryItem inventoryItem => inventoryItem,
+            _ => null
+        };
+        if (item is null) return;
         ShowServerItem(item);
         if (serverSection != "content" || !connected || busy) return;
         await ExecuteAsync(token => LoadServerContentDetailsAsync(item, token));
@@ -1023,6 +1045,7 @@ public sealed partial class MainWindow : Window
                 card.State.Text = "Not checked";
             }
             serverItems = [];
+            contributionRows = [];
             FilterServerInventory();
             contentEditTargets = [];
             FilterContentEditor();
@@ -1057,12 +1080,13 @@ public sealed partial class MainWindow : Window
     {
         ActivityBox.Text = $"Starting {action}...";
         RecordPowerShellAction(action, request);
-        if (action is "TransferInventory" or "TransferPrepare")
+        if (action is "TransferInventory" or "TransferPrepare" or "ContributionExport")
             ActivityDrawer.IsExpanded = true;
         var serverAction = action is "Connect" or "Inventory" or "EditInventory" or "EditContent" or "Preflight" or "Import" or
             "OfficeStatus" or "OfficeCheck" or "OfficeUpload" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or
             "WinGetCheck" or "WinGetUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or
-            "WinPEDriverStatus" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare";
+            "WinPEDriverStatus" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare" or
+            "ContributionReview" or "ContributionExport";
         if (serverAction)
         {
             ConnectionDot.Fill = new SolidColorBrush(Colors.Goldenrod);
@@ -1143,6 +1167,7 @@ public sealed partial class MainWindow : Window
         ServerSearchBox.IsEnabled = !value;
         ServerContentTypeFilter.IsEnabled = !value;
         ServerRefreshButton.IsEnabled = !value;
+        UpdateStepContributionActions();
         DeleteContentButton.IsEnabled = !value && connected;
         BootRegenerateButton.IsEnabled = !value && connected;
         ContentVersions.IsEnabled = !value;

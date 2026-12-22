@@ -19,6 +19,7 @@
     WinGet preflight is read-only; WinGet publishing uses identity and stale-state
     checks and appends verified installer content only as an In Development version.
     Boot-image regeneration requires confirmation and queues a full rebuild on the connected server.
+    Step-definition contribution review and export read server metadata and stage local ZIPs only.
 .PARAMETER Action
     Operation to perform.
 .PARAMETER WorkDirectory
@@ -36,6 +37,7 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-20 - Add read-only review and ZIP packaging for GitHub step-definition contributions.
     2026-12-19 - Add the Events troubleshooting scope with a 1, 3, 7, or 30 day window.
     2026-12-19 - Add the PlatformR troubleshooting scope for license and infrastructure service checks.
     2026-12-19 - Scope troubleshooting runs to one diagnostics page or the full report.
@@ -98,7 +100,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'WinGetCheck', 'WinGetUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Troubleshooting', 'Session')]
+    [ValidateSet('Refresh', 'ContributionReview', 'ContributionExport', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'WinGetCheck', 'WinGetUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Troubleshooting', 'Session')]
     [string]$Action,
 
     [Parameter(Mandatory)]
@@ -133,6 +135,17 @@ $importContext = $null
 function Write-Activity {
     param([string]$Message)
     Add-Content -LiteralPath $logPath -Value ("{0} {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message) -Encoding utf8
+}
+
+function Get-PublishedStepCatalog {
+    Write-Activity 'Downloading the Companion catalog from GitHub.'
+    $catalogHeaders = $headers.Clone()
+    $catalogHeaders['Cache-Control'] = 'no-cache'
+    $manifest = Invoke-RestMethod -Uri "$repoRoot/StepDefinitions.json" -Headers $catalogHeaders -TimeoutSec 60
+    if ($manifest.stepDefinitions -isnot [array] -or $manifest.stepDefinitions.Count -eq 0) {
+        throw 'The step-definition catalog is empty or invalid.'
+    }
+    return $manifest
 }
 
 function Get-SafePath {
@@ -909,7 +922,7 @@ if ($Action -eq 'Session') {
         $errorMessage = $null
         $errorKind = $null
         try {
-            if ($command.action -notin @('Refresh', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'WinGetCheck', 'WinGetUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Troubleshooting')) { throw 'Invalid session operation.' }
+            if ($command.action -notin @('Refresh', 'ContributionReview', 'ContributionExport', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'WinGetCheck', 'WinGetUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Troubleshooting')) { throw 'Invalid session operation.' }
             if ($command.resetConnection) { $connection.Clear() }
             $dashboardCredential = $null
             if ($command.dashboardCredentials) {
@@ -1120,13 +1133,22 @@ try {
             Invoke-TwoPintCleanup $request | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $resultPath -Encoding utf8
         }
         'Refresh' {
-            Write-Activity 'Downloading companion catalog.'
-            $manifest = Invoke-RestMethod -Uri "$repoRoot/StepDefinitions.json" -Headers $headers -TimeoutSec 60
-            if (-not $manifest.stepDefinitions -or @($manifest.stepDefinitions).Count -eq 0) {
-                throw 'The step-definition catalog is empty or invalid.'
-            }
+            $manifest = Get-PublishedStepCatalog
             $manifest | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $resultPath -Encoding utf8
             Write-Activity "Found $(@($manifest.stepDefinitions).Count) step definitions."
+        }
+        { $_ -in @('ContributionReview', 'ContributionExport') } {
+            . (Join-Path $PSScriptRoot 'CompanionTransfer.ps1')
+            . (Join-Path $PSScriptRoot 'CompanionStepContribution.ps1')
+            $server = Get-ServerUrl ([string]$request.server)
+            $clientInfo = Get-CompanionClientInfo -ModulePath ([string]$request.modulePath)
+            if (-not $PSBoundParameters.ContainsKey('ConnectionPasscode')) { $passcode = [Console]::In.ReadLine() }
+            Connect-CompanionServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
+            $passcode = $null
+            $review = Get-StepContributionReview @($request.ids) (Get-PublishedStepCatalog)
+            $result = if ($Action -eq 'ContributionReview') { $review.result }
+            else { Save-StepContributionZip $review $request $WorkDirectory }
+            $result | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $resultPath -Encoding utf8
         }
         'SetupClient' {
             $server = Get-ServerUrl ([string]$request.server)

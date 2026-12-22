@@ -45,7 +45,7 @@
 .PARAMETER ContentDetailsOnly
     Verify content metadata, version expansion, and activation against a mock server.
 .PARAMETER ServerSearchOnly
-    Verify inventory searches reset on navigation but remain during refresh.
+    Verify inventory search state and the step contribution selection and review against fixtures.
 .PARAMETER ContentBulkEditOnly
     Verify grouped item and version selection, review, and bulk edits against a mock server.
 .PARAMETER BackgroundProductCheckOnly
@@ -60,6 +60,7 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-20 - Verify GitHub contribution selection and review on the connected custom steps page.
     2026-12-19 - Verify the Step definitions NEW badge, catalog sorting, and retained search and selection.
     2026-12-19 - Verify the Event logs page blocks checks for a remote profile and shows its 3-day window only on that page.
     2026-12-19 - Verify the Troubleshooting sub-pages block checks for a remote profile and show the Event logs placeholder.
@@ -1050,10 +1051,12 @@ function Connect-DeployR {
     $script:authenticated = $true
 }
 function Get-DeployRMetadata {
-    [CmdletBinding()] param($Type, $Id, $Version)
+    [CmdletBinding()] param($Type, $Id, $Version, [switch]$Export)
     if (-not $script:authenticated) { throw 'Fixture authentication was lost.' }
     if ($Type -eq 'StepDefinition') {
-        Get-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'server-steps.json') -Raw | ConvertFrom-Json
+        $items = Get-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'server-steps.json') -Raw | ConvertFrom-Json
+        if ($Export) { return $items | Where-Object id -eq $Id | ConvertTo-Json -Depth 10 }
+        $items
     }
     elseif ($Type -eq 'ContentItem') {
         if (Test-Path (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'application-server-failure')) { throw 'Fixture server inventory failed.' }
@@ -1149,6 +1152,17 @@ function Set-DeployRMetadata {
     Add-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'writes.log') "update:$($Object.id)"
 }
 '@ | Set-Content (Join-Path $module 'DeployR.Utility.psm1')
+if ($ServerSearchOnly) {
+    @'
+function Invoke-RestMethod {
+    param($Uri, $Headers, $TimeoutSec)
+    if ($Uri -ne 'https://raw.githubusercontent.com/gwblok/DeployRCompanion/main/StepDefinitions/StepDefinitions.json') {
+        throw "Unexpected GitHub request: $Uri"
+    }
+    Get-Content (Join-Path $env:COMPANION_NATIVE_UI_ROOT 'server-step-catalog.json') -Raw | ConvertFrom-Json
+}
+'@ | Add-Content -LiteralPath (Join-Path $module 'DeployR.Utility.psm1')
+}
 if ($TransferOnly) {
     @'
 $script:server = ''
@@ -1552,6 +1566,40 @@ function Get-TwoPintProductStatus {
         Select-Navigation $window 'Id' 'ServerStepsNav'
         Wait-Text $window 'ServerSearchBox' ''
         Wait-Text $window 'ServerCount' '1 of 1 server item(s)'
+        Wait-Text $window 'StepContributionStatus' 'Catalog status unknown*'
+        if ((Find-Control $window 'Id' 'StepContributionExport').Current.IsEnabled) {
+            throw 'Export was enabled before checking the public catalog.'
+        }
+        $contributionIds = @('a69cefc8-9f0f-4b70-a24a-a73daeb16f19', 'adb76879-43cb-4f11-9de8-077a7f0a2c64')
+        @{
+            stepDefinitions = @(@{ id = $definitionId; name = 'Published under a different name' })
+            referencedContentItems = @()
+        } | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $root 'server-step-catalog.json')
+        @(
+            $step
+            foreach ($id in $contributionIds) {
+                @{ id = $id; name = "Unpublished $id"; description = 'Fixture step description'
+                    versions = @(@{ id = [guid]::NewGuid().ToString(); stepDefinitionId = $id; versionNo = 1; options = @() }) }
+            }
+        ) | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $root 'server-steps.json')
+        Invoke-Control $window 'Id' 'ServerRefreshButton'
+        Wait-Text $window 'ServerCount' '3 of 3 server item(s)'
+        Invoke-Control $window 'Id' 'StepContributionCheck'
+        Wait-Text $window 'StepContributionStatus' '2 not in catalog; 0 checked for export*'
+        if ((Find-Control $window 'Id' "StepContribution_$definitionId").Current.IsEnabled) {
+            throw 'A published GUID was enabled for export after its name changed.'
+        }
+        Toggle-Checkbox $window 'StepContributionUnpublished'
+        Wait-Text $window 'ServerCount' '2 of 3 server item(s)'
+        Toggle-Checkbox $window "StepContribution_$($contributionIds[0])"
+        Wait-Text $window 'StepContributionStatus' '2 not in catalog; 1 checked for export*'
+        Set-Field $window 'ServerSearchBox' $contributionIds[1]
+        Wait-Text $window 'ServerCount' '1 of 3 server item(s)'
+        Invoke-Control $window 'Id' 'StepContributionSelect'
+        Wait-Text $window 'StepContributionStatus' '2 not in catalog; 2 checked for export*'
+        Invoke-Control $window 'Id' 'StepContributionExport'
+        Invoke-DialogAction $window 'Review step contribution' 'Cancel'
+        Wait-Text $window 'StepContributionStatus' '2 not in catalog; 2 checked for export*'
         Set-Field $window 'ServerSearchBox' 'no matching step'
         Wait-Text $window 'ServerCount' 'No items match your search.'
         Select-Navigation $window 'Id' 'ServerContentNav'
@@ -1563,7 +1611,7 @@ function Get-TwoPintProductStatus {
         Select-Navigation $window 'Id' 'ServerContentNav'
         Wait-Text $window 'ServerSearchBox' ''
         Wait-Text $window 'ServerCount' '1 of 1 server item(s)'
-        Write-Host 'PASS: server inventory searches reset on navigation and persist on refresh'
+        Write-Host 'PASS: inventory search state, published GUID exclusion, contribution selection, and review cancellation'
         return
     }
     if ($ContentDetailsOnly) {
