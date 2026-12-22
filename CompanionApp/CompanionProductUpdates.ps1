@@ -38,6 +38,7 @@
     2026-12-16 - Upgrade from product ZIPs in the ZIP folder, copy newer ZIPs from Downloads, and clean up installers older than the two newest versions.
     2026-12-16 - Compare release, ZIP, MSI and installed versions as four-part versions so 3.1.2642 equals 3.1.2642.0.
     2026-12-16 - Verify installs against four-part versions, tolerate unparseable installed versions, and remove a failed online extraction so it never counts as a staged version.
+    2026-12-22 - Report Up to date and Newer than available as separate statuses.
 #>
 
 function Get-TwoPintDefinitions {
@@ -344,7 +345,9 @@ function Get-TwoPintProductStatus {
             # Release versions describe the bundle; auxiliary components can have independent versions.
             $row.CanUpgrade = $null -ne $primary -and $installedVersion -lt $onlineVersion
             $row.Status = if ($null -eq $primary) { 'Base product not installed - component versions listed for reference' }
-                elseif ($row.CanUpgrade) { 'Update available' } else { 'Up to date (or newer)' }
+                elseif ($row.CanUpgrade) { 'Update available' }
+                elseif ($installedVersion -gt $onlineVersion) { 'Newer than available' }
+                else { 'Up to date' }
         }
         else {
             $row.Status = 'Check failed'

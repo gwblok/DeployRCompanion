@@ -133,6 +133,7 @@ public sealed partial class MainWindow
     {
         productCheckIncomplete = false;
         ProductUpdatesList.ItemsSource = null;
+        productLastChecked = null;
         ProductCheckedAt.Text = "Versions have not been checked.";
         UpdateProductUpdateActions();
         UpdateHomeStatus();
@@ -220,7 +221,9 @@ public sealed partial class MainWindow
             var rows = outcome.Result!["products"]?.Deserialize<List<ProductUpdateRow>>(CompanionJson.Options)
                 ?? throw new InvalidDataException("Product status did not return an installed/release inventory.");
             ProductUpdatesList.ItemsSource = rows;
-            ProductCheckedAt.Text = $"Last checked: {DateTime.Now:g}. Select available updates to review the upgrade.";
+            productLastChecked = DateTime.Now;
+            ProductCheckedAt.Text = $"Last checked: {productLastChecked:g}." +
+                (rows.Any(row => row.CanUpgrade) ? " Select available updates to review the upgrade." : "");
             var errors = rows.Where(row => row.Error.Length > 0).Select(row => $"{row.Name}: {row.Error}").ToArray();
             if (errors.Length > 0) throw new InvalidOperationException(string.Join(Environment.NewLine, errors));
             productCheckIncomplete = false;

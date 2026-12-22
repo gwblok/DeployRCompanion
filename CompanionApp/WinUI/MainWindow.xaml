@@ -256,7 +256,7 @@
                                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                     BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="1">
                                 <StackPanel Spacing="12">
-                                    <TextBlock Text="Updates available" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                                    <TextBlock Text="Product updates" Style="{ThemeResource SubtitleTextBlockStyle}" />
                                     <TextBlock x:Name="HomeUpdatesSummary" TextWrapping="Wrap" FontWeight="SemiBold"
                                                AutomationProperties.AutomationId="HomeUpdatesSummary" />
                                     <ItemsControl x:Name="HomeUpdatesDetails">
@@ -276,7 +276,7 @@
                                     <StackPanel Orientation="Horizontal" Spacing="12">
                                         <Button Content="Refresh overview" Click="HomeRefresh_Click"
                                                 AutomationProperties.AutomationId="HomeRefresh" />
-                                        <Button x:Name="HomeReviewUpdates" Content="Review updates" Tag="product-updates"
+                                        <Button x:Name="HomeReviewUpdates" Content="Open Product updates" Tag="product-updates"
                                                 Click="HomeNavigate_Click" AutomationProperties.AutomationId="HomeReviewUpdates" />
                                     </StackPanel>
                                     <TextBlock Text="Checking versions does not change any server, but it can copy newer 2Pint Software ZIPs from your Downloads folder into Companion's ZIP folder. Downloads and installations require your confirmation on the Product updates page."

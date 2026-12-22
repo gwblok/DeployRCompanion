@@ -1415,7 +1415,8 @@ function Get-TwoPintProductStatus {
         for ($i = 0; $i -lt 100 -and @(Get-Content (Join-Path $root 'product-checks.log')).Count -lt 2; $i++) { Start-Sleep -Milliseconds 100 }
         if (@(Get-Content (Join-Path $root 'product-checks.log')).Count -ne 2) { throw 'The local check did not restart after switching profiles.' }
         'release' | Set-Content (Join-Path $root 'release-product-check')
-        Wait-Text $window 'HomeUpdatesSummary' '*No updates available for installed products*'
+        Wait-Text $window 'HomeUpdatesSummary' '*All installed products are up to date*'
+        if ((Find-Control $window 'Id' 'HomeReviewUpdates').Current.Name -ne 'Open Product updates') { throw 'The Home updates button did not reflect that no updates are available.' }
         Select-Navigation $window 'Id' 'ProductUpdatesNav'
         Wait-Text $window 'ProductCheckedAt' 'Last checked:*'
         Remove-Item -LiteralPath (Join-Path $root 'release-product-check')

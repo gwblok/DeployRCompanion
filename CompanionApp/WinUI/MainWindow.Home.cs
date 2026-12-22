@@ -7,6 +7,7 @@ namespace DeployRCompanion;
 public sealed partial class MainWindow
 {
     private string? homeAutomationAttention;
+    private DateTime? productLastChecked;
 
     private void UpdateHomeStatus()
     {
@@ -41,8 +42,21 @@ public sealed partial class MainWindow
                         ? "Versions have not been checked."
                         : available > 0
                             ? $"{available} product update(s) available{(fromZip > 0 ? $" ({fromZip} from a local ZIP)" : "")}. Review installed and available versions before upgrading."
-                            : "No updates available for installed products.";
-        HomeUpdatesCheckedAt.Text = local ? ProductCheckedAt.Text : "Connect locally on the server to compare installed and online versions.";
+                            : "\u2713 All installed products are up to date.";
+        var upToDate = local && products is not null && available == 0 && !productCheckIncomplete && productCheckCancellation is null;
+        var hasUpdates = local && products is not null && available > 0;
+        if (upToDate || hasUpdates)
+            HomeUpdatesSummary.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[
+                upToDate ? "SystemFillColorSuccessBrush" : "AccentTextFillColorPrimaryBrush"];
+        else
+            HomeUpdatesSummary.ClearValue(TextBlock.ForegroundProperty);
+        HomeReviewUpdates.Content = hasUpdates ? "Review updates" : "Open Product updates";
+        HomeReviewUpdates.Style = hasUpdates ? (Style)Application.Current.Resources["AccentButtonStyle"] : null;
+        HomeUpdatesCheckedAt.Text = !local
+            ? "Connect locally on the server to compare installed and online versions."
+            : productLastChecked is { } checkedAt && !productCheckIncomplete
+                ? $"Last checked: {checkedAt:g}.{(hasUpdates ? " Select Review updates to see the upgrade." : "")}"
+                : ProductCheckedAt.Text;
         var attention = new List<string>();
         if (!connected) attention.Add("Connect to your selected server to browse its content and create or update applications.");
         if (!connected && connectionDiagnostic is not null) attention.Add(connectionDiagnostic);

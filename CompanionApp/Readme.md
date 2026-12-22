@@ -195,15 +195,18 @@ the original error. A stopped/paused service has explicit recovery guidance;
 a running service is not reported as the cause. The check never starts, stops,
 or restarts services. Remote service state is not probed and is labeled unchecked.
 
-The prominent **Updates available** card compares installed and online 2Pint
+The prominent **Product updates** card compares installed and online 2Pint
 product versions automatically on startup when running on the selected local
 DeployR server. Companion connects first, then checks product versions independently,
 so slow release feeds do not prevent you from using the connected server. The
 updates card shows when a check is running; product maintenance waits until it
 finishes. Remote profiles show an explicit availability explanation, not a
 misleading zero-update count. Returning Home reuses checked versions; **Refresh
-overview** checks them again and reloads automation reports. **Review updates**
-opens the existing product-update workflow. Checks do not download installers,
+overview** checks them again and reloads automation reports. When everything is
+current, the card says so in green and **Open Product updates** opens the
+product-update page. When updates exist, the count is highlighted and the button
+becomes **Review updates**. Each product shows **Update available**, **Up to date**,
+or **Newer than available** (installed version is ahead of the release feed). Checks do not download installers,
 install software, create tasks, or change saved job configurations. They do copy
 newer 2Pint Software product ZIPs from your Downloads folder into Companion's ZIP
 folder; see [Upgrade from a ZIP file](#upgrade-from-a-zip-file). A failed check
