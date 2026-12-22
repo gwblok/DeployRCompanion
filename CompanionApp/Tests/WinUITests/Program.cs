@@ -35,6 +35,9 @@ if (args.Contains("--check-app-download"))
     return;
 }
 
+DeploymentLogTests.Run();
+if (args.Contains("--deployment-logs")) return;
+
 var root = Path.Combine(Path.GetTempPath(), $"DeployRCompanionNativeTests-{Guid.NewGuid():N}");
 Directory.CreateDirectory(root);
 var settingsKeyRoot = $"{SettingsStore.TestKeyPrefix}{Guid.NewGuid():N}";

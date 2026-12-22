@@ -23,7 +23,7 @@
 .PARAMETER ScreenshotDirectory
     Optional absolute folder for screenshots of the app and its PowerShell window.
 .PARAMETER NavigationOnly
-    Verify fixed category headings, coming-soon pages, and startup/disconnect navigation against the mock server.
+    Verify category headings, offline deployment analysis and its log list, coming-soon pages, and startup/disconnect navigation against the mock server.
 .PARAMETER BackupOnly
     Check local read-only database discovery and backup settings; requires DeployR on this computer.
 .PARAMETER TransferOnly
@@ -60,6 +60,10 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-22 - Verify Diagnostics sits between the server navigation and Automation.
+    2026-12-22 - Verify the DeployR.log overview, steps, and log files sections on a deployment sub-page.
+    2026-12-22 - Verify the deployment log list, filtering, and per-log sub-pages from a fixture Logs folder.
+    2026-12-22 - Verify deployment analysis can be opened without a server connection.
     2026-12-20 - Verify GitHub contribution selection and review on the connected custom steps page.
     2026-12-19 - Verify the Step definitions NEW badge, catalog sorting, and retained search and selection.
     2026-12-19 - Verify the Event logs page blocks checks for a remote profile and shows its 3-day window only on that page.
@@ -219,6 +223,7 @@ $data = Join-Path $root 'DeployRCompanion'
 $originalProgramData = $env:ProgramData
 $originalFixture = $env:COMPANION_NATIVE_UI_ROOT
 $originalSettingsKey = $env:DEPLOYRCOMPANION_TEST_SETTINGS_KEY
+$originalDeploymentLogs = $env:DEPLOYRCOMPANION_TEST_DEPLOYMENT_LOGS
 $originalHttpsProxy = $env:HTTPS_PROXY
 $originalNoProxy = $env:NO_PROXY
 $process = $null
@@ -234,7 +239,50 @@ if ($ApplicationLookupOnly) {
 # The app normally keeps settings in HKLM; this per-run HKCU key keeps the tests away from the real settings.
 $settingsKey = "Software\2Pint Community\DeployRCompanionTests\$([guid]::NewGuid().ToString('N'))"
 $env:DEPLOYRCOMPANION_TEST_SETTINGS_KEY = $settingsKey
+# Honored only with the test settings key; stands in for the DeployR content library's Logs folder.
+$deploymentLogFolder = Join-Path $root 'DeployRLogs'
+$env:DEPLOYRCOMPANION_TEST_DEPLOYMENT_LOGS = $deploymentLogFolder
 $definitionId = 'f773b057-22c4-4a8e-bbcc-a98919189b9e'
+
+function New-DeploymentLogFixture {
+    $null = New-Item -ItemType Directory -Path $deploymentLogFolder -Force
+    $steps = '{"RunId":"run-1","ComputerName":"CLIENT","Status":"Success","Steps":[' +
+        '{"StepName":"Apply OS","State":"Success","StartTime":"2026-12-18T08:00:00Z","EndTime":"2026-12-18T08:20:00Z","ReturnCode":0},' +
+        '{"StepName":"Install certificate","State":"Failed","StartTime":"2026-12-18T08:20:00Z","EndTime":"2026-12-18T08:20:05Z","ReturnCode":1111}]}'
+    $entry = { param($Time, $Message, $Type = 1) "<![LOG[$Message]LOG]!><time=""$Time.000+000"" date=""12-18-2026"" component=""Test"" context="""" type=""$Type"" thread=""0"" file=""Test.cs:1"">`n" }
+    $log = -join @(
+        (& $entry '08:00:00' "Setting COMPUTERNAME = 'CLIENT' (Public), was ''"),
+        (& $entry '08:00:00' "Setting MAKE = 'Contoso' (Public), was ''"),
+        (& $entry '08:00:00' "Setting MODEL = 'Lab 1000' (Public), was ''"),
+        (& $entry '08:00:30' '========== Task Sequence Start =========='),
+        (& $entry '08:00:30' 'Begin execution of Task Sequence Lab TS with run ID 11111111-1111-1111-1111-111111111111'),
+        (& $entry '08:00:30' 'Initializing step Name=Apply OS ID=00000000-0000-0000-0000-00000000000a'),
+        (& $entry '08:00:30' 'Executing Lab TS - Apply OS'),
+        (& $entry '08:00:30' '---------- Step Start ----------'),
+        (& $entry '08:20:00' 'Step result: Success'),
+        (& $entry '08:20:00' '---------- Step End ----------'),
+        (& $entry '08:20:00' 'Initializing step Name=Install certificate ID=00000000-0000-0000-0000-00000000000b'),
+        (& $entry '08:20:00' 'Executing Lab TS - Install certificate'),
+        (& $entry '08:20:00' '---------- Step Start ----------'),
+        (& $entry '08:20:05' 'Certificate store was not found' 3),
+        (& $entry '08:20:05' 'Step result: Failed'),
+        (& $entry '08:20:05' '---------- Step End ----------'),
+        (& $entry '08:20:05' 'Final return code = 1111')
+    )
+    Add-Type -AssemblyName System.IO.Compression
+    foreach ($name in @('20261218_084537_CLIENT.zip', '20261216_082227_MN-Z2G4-2PL-01.zip')) {
+        $zip = [IO.Compression.ZipFile]::Open((Join-Path $deploymentLogFolder $name), [IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $files = [ordered]@{ 'Logs/DeployR-StepResults.json' = $steps }
+            if ($name -like '*CLIENT*') { $files['Logs/DeployR.log'] = $log }
+            foreach ($file in $files.GetEnumerator()) {
+                $writer = [IO.StreamWriter]::new($zip.CreateEntry($file.Key).Open())
+                try { $writer.Write($file.Value) } finally { $writer.Dispose() }
+            }
+        } finally { $zip.Dispose() }
+    }
+    Set-Content -LiteralPath (Join-Path $deploymentLogFolder 'Sync.log') -Value 'not a deployment log'
+}
 
 function Get-SettingsText {
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($settingsKey)
@@ -448,6 +496,11 @@ function Select-Navigation {
     }
     if ($Property -eq 'Id' -and $Value -like 'Troubleshooting?*Nav') {
         $parent = Wait-EnabledControl $Window 'Id' 'TroubleshootingNav'
+        $expand = $parent.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if ($expand.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Collapsed) { $expand.Expand() }
+    }
+    if ($Property -eq 'Id' -and $Value -like 'DeploymentLogNav_*') {
+        $parent = Wait-EnabledControl $Window 'Id' 'DeploymentLogsNav'
         $expand = $parent.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
         if ($expand.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Collapsed) { $expand.Expand() }
     }
@@ -2358,6 +2411,51 @@ public static class CompanionWindowIcon {
         foreach ($id in @('HomeReviewUpdates', 'HomeAutomationOpen', 'HomeContent')) {
             if ((Find-Control $window 'Id' $id).Current.IsEnabled) { throw "Unavailable Home action '$id' was enabled." }
         }
+        Select-Navigation $window 'Id' 'DeploymentLogsNav'
+        Wait-Text $window 'PageTitle' 'Deployment analysis'
+        Wait-Text $window 'DeploymentLogFolder' '*Logs folder was not found*'
+        $null = Wait-EnabledControl $window 'Id' 'DeploymentLogOpen'
+        New-DeploymentLogFixture
+        Invoke-Control $window 'Id' 'DeploymentLogRefresh'
+        Wait-Text $window 'DeploymentLogFolder' "2 deployment logs in $deploymentLogFolder*"
+        Set-Field $window 'DeploymentLogSearch' 'mn-z2'
+        for ($i = 0; $i -lt 50 -and $null -ne (Find-Control $window 'Name' '20261218_084537_CLIENT'); $i++) { Start-Sleep -Milliseconds 100 }
+        if ($null -ne (Find-Control $window 'Name' '20261218_084537_CLIENT')) { throw 'The computer filter did not hide other deployment logs.' }
+        Set-Field $window 'DeploymentLogSearch' ''
+        $entry = $null
+        for ($i = 0; $i -lt 50 -and $null -eq $entry; $i++) { $entry = Find-Control $window 'Name' '20261218_084537_CLIENT'; Start-Sleep -Milliseconds 100 }
+        if ($null -eq $entry) { throw 'The newest deployment log was not listed.' }
+        $openLogEntry = {
+            param([string]$Name)
+            $listItem = $null
+            for ($i = 0; $i -lt 50 -and $null -eq $listItem; $i++) { $listItem = Find-Control $window 'Name' $Name; Start-Sleep -Milliseconds 100 }
+            $invoke = $null
+            while ($null -ne $listItem -and -not $listItem.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+                $listItem = [Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($listItem)
+            }
+            if ($null -eq $invoke) { throw "The deployment log entry '$Name' cannot be invoked." }
+            $invoke.Invoke()
+        }
+        & $openLogEntry '20261218_084537_CLIENT'
+        Wait-Text $window 'PageTitle' 'Deployment analysis - 20261218_084537_CLIENT'
+        Wait-Text $window 'DeploymentLogFile' (Join-Path $deploymentLogFolder '20261218_084537_CLIENT.zip')
+        Wait-Text $window 'DeploymentLogOverviewSummary' '*Contoso Lab 1000*'
+        Wait-Text $window 'DeploymentLogStepsSummary' '2 steps ran | 1 failed*'
+        Wait-Text $window 'DeploymentLogFilesSummary' '2 files*'
+        $null = Wait-EnabledControl $window 'Id' 'DeploymentLogNav_20261218_084537_CLIENT'
+        Wait-HiddenControl $window 'DeploymentLogList'
+        Select-Navigation $window 'Id' 'DeploymentLogsNav'
+        Wait-Text $window 'PageTitle' 'Deployment analysis'
+        Wait-Text $window 'DeploymentLogFolder' '2 deployment logs*'
+        & $openLogEntry '20261216_082227_MN-Z2G4-2PL-01'
+        Wait-Text $window 'PageTitle' 'Deployment analysis - 20261216_082227_MN-Z2G4-2PL-01'
+        $null = Wait-EnabledControl $window 'Id' 'DeploymentLogNav_20261216_082227_MN-Z2G4-2PL-01'
+        Select-Navigation $window 'Id' 'DeploymentLogNav_20261218_084537_CLIENT'
+        Wait-Text $window 'PageTitle' 'Deployment analysis - 20261218_084537_CLIENT'
+        $deploymentLogExpand = (Wait-EnabledControl $window 'Id' 'DeploymentLogsNav').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+        $deploymentLogExpand.Collapse()
+        Select-Navigation $window 'Id' 'HomeNav'
+        Wait-Text $window 'PageTitle' 'Home'
         Invoke-Control $window 'Id' 'HomeSettings'
         Wait-Text $window 'PageTitle' 'Settings'
         foreach ($theme in @('Light', 'Dark')) {
@@ -2511,6 +2609,8 @@ public static class CompanionWindowIcon {
         if ($applicationExpand.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Expanded) {
             $applicationExpand.Collapse()
         }
+        $scrollItem = $null
+        if ($applicationMenu.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scrollItem)) { $scrollItem.ScrollIntoView() }
         $applicationLabelBounds = $applicationMenu.Current.BoundingRectangle
         foreach ($expected in @('Expanded', 'Collapsed')) {
             Click-NavigationLabel $window $applicationLabelBounds
@@ -2541,8 +2641,8 @@ public static class CompanionWindowIcon {
         Select-CatalogStep $window 'Other fixture' 'Other fixture'
         Wait-Text $window 'CatalogDescription' 'No description is available in this catalog.*'
         Set-Field $window 'SearchBox' ''
-        $headers = @('CONTENT CREATION', 'YOUR DEPLOYR SERVER', 'AUTOMATION',
-            'SERVER MAINTENANCE', 'DIAGNOSTICS', '2PINT SOFTWARE')
+        $headers = @('CONTENT CREATION', 'YOUR DEPLOYR SERVER', 'DIAGNOSTICS',
+            'AUTOMATION', 'SERVER MAINTENANCE', '2PINT SOFTWARE')
         Assert-NavigationOrder $window $headers
         Assert-NavigationOrder $window @('AUTOMATION', 'Scheduled Tasks', 'Scripts', 'SERVER MAINTENANCE')
         $contentHeader = Find-Control $window 'Name' 'CONTENT CREATION'
@@ -2665,6 +2765,12 @@ public static class CompanionWindowIcon {
         $lastServerItem = Find-Control $window 'Id' 'ContentEditNav'
         $automationHeader = Find-Control $window 'Name' 'AUTOMATION'
         $scheduledItem = Find-Control $window 'Id' 'ScheduledTasksNav'
+        $diagnosticsHeader = Find-Control $window 'Name' 'DIAGNOSTICS'
+        if ($null -eq $diagnosticsHeader -or $null -eq $automationHeader -or
+            $diagnosticsHeader.Current.BoundingRectangle.Top -le $lastServerItem.Current.BoundingRectangle.Top -or
+            $automationHeader.Current.BoundingRectangle.Top -le $diagnosticsHeader.Current.BoundingRectangle.Top) {
+            throw 'Diagnostics must appear between the server navigation and Automation.'
+        }
         if ($null -eq $automationHeader -or
             $automationHeader.Current.BoundingRectangle.Top -le $lastServerItem.Current.BoundingRectangle.Top -or
             $scheduledItem.Current.BoundingRectangle.Top -le $automationHeader.Current.BoundingRectangle.Top) {
@@ -3373,6 +3479,7 @@ finally {
     $env:ProgramData = $originalProgramData
     $env:COMPANION_NATIVE_UI_ROOT = $originalFixture
     $env:DEPLOYRCOMPANION_TEST_SETTINGS_KEY = $originalSettingsKey
+    $env:DEPLOYRCOMPANION_TEST_DEPLOYMENT_LOGS = $originalDeploymentLogs
     $env:HTTPS_PROXY = $originalHttpsProxy
     $env:NO_PROXY = $originalNoProxy
     if ($proxyGuard) { $proxyGuard.Dispose() }

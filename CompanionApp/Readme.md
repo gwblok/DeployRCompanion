@@ -39,9 +39,9 @@ Navigation uses fixed, non-collapsible section headings:
 | --- | --- | --- |
 | Content Creation | Step definitions, Applications, Office, WinPE driver packs, StifleR Client application | Task sequences |
 | Your DeployR Server | Custom step definitions, Content items, x64 boot images, Bulk edit content | None |
+| Diagnostics | Troubleshooting: Prerequisites, Databases & certificates, Boot images & content, PlatformR Status, Event logs; Deployment analysis | None |
 | Automation | Scheduled Tasks | Scripts |
 | Server Maintenance | Server backup, Server transfer and local export | None |
-| Diagnostics | Troubleshooting: Prerequisites, Databases & certificates, Boot images & content, PlatformR Status, Event logs | None |
 | 2Pint Software | Local installed/release versions, confirmed product upgrades from release feeds or ZIP files, and cleanup of old installers | None |
 
 Planned pages are selectable without a server connection and display **Coming soon**,
@@ -730,6 +730,8 @@ read-only built-in definitions), content items, and Windows x64 boot images.
    the contributor name, tested DeployR version, and descriptions, then choose
    where to save the ZIP.
 
+![Custom step definitions page with GitHub catalog status and export controls](./media/server-step-definitions.png)
+
 The export includes all versions of referenced content and includes shared
 dependencies only once. If published content matches, Companion reuses it without
 adding it to the ZIP. Missing or conflicting dependencies stop the export.
@@ -1156,6 +1158,73 @@ the manual sign-in test, connection strings, credentials, or raw logs. Event log
 messages are included in shortened form. Review machine names, endpoints,
 and content names before sharing it. Checks do not modify server configuration,
 start services, or regenerate boot images.
+
+### Deployment analysis
+
+1. On the DeployR server, open **Diagnostics → Deployment analysis**. Companion
+   lists the computer log ZIPs in the content library's `Logs` folder (for
+   example `D:\DeployRContentLib\Logs`), newest first. DeployR names them
+   `yyyyMMdd_HHmmss_COMPUTERNAME.zip`; other files such as `Sync.log` are
+   ignored. Type in **Filter by computer name** to narrow the list, and select
+   **Refresh** to pick up newly uploaded logs.
+2. Select a log. It opens as its own page under **Deployment analysis**, named
+   after the log file (for example `20261218_084537_CLIENT`). The 8 most
+   recently opened logs stay in the menu so you can switch between them.
+3. To analyze a copied log, choose **Open another file** and select a log ZIP,
+   `DeployR.log`, `DeployR-StepResults.json`, or `DeployR-DownloadStats.json`.
+   When you open a single file, Companion also reads the others if they are in
+   the same folder.
+4. Each log page has four sections:
+   - **Overview** (open by default): total time, restarts, failed steps, and
+     download savings; a time breakdown (starting DeployR, waiting at the web
+     prompt, running steps, downloading, restarting); device, network,
+     deployment, and version details; logged warnings and errors, each linked
+     to its step; and findings with suggested next steps.
+   - **Task sequence steps**: a timeline and every step in run order, indented
+     by group, with its result and duration. Expand a step for its path, times,
+     return code, restart, content, downloads, and its own log lines; download
+     progress lines are collapsed. Use **Problems only**, **Show steps that did
+     not run**, and **Longest first** to narrow the list, and **Copy log lines**
+     to copy a step's lines.
+   - **Download info**: totals from `DeployR.log`, where each download came
+     from (DeployR server, peers, or local cache), speeds, and retries.
+   - **Log files**: the files in the ZIP. **Open** extracts a file to your temp
+     folder and opens it; **Extract all and open folder** extracts the ZIP.
+   Potential improvements and time savings are estimates.
+
+![Deployment analysis overview with hardware, task sequence, timing, and findings](./media/deployment-analysis-overview.png)
+
+![Deployment analysis task sequence steps with outcomes and durations](./media/deployment-analysis-steps.png)
+
+![Deployment analysis download information with sources, speed, and retries](./media/deployment-analysis-downloads.png)
+
+![Deployment analysis log files available to open or extract](./media/deployment-analysis-log-files.png)
+
+`DeployR.log` is the main source. Without it, steps come from
+`DeployR-StepResults.json`, and the overview, step log lines, and restart
+details are not shown. Device details use only the documented
+[task sequence variables](https://documentation.2pintsoftware.com/deployr/reference/task-sequence-variables),
+so they appear for any task sequence. Times are shown in the device's time zone
+(from the `TIMEZONE` variable), or this PC's time if the log does not record it.
+
+Companion also flags:
+
+- **Restarts DeployR did not request**, such as a BIOS update installed by a
+  vendor tool. The interrupted step is shown with an unexpected restart and its
+  running time without the restart.
+- **A boot media version mismatch**, when the DeployR client in the boot image
+  differs from the DeployR server version.
+- Steps that logged an error but did not fail, and logs that end before the task
+  sequence finished.
+
+The content library location comes from the DeployR `ContentLocation` registry
+setting (default `%ProgramData%\2Pint Software\DeployR`). On a computer without
+DeployR, or if the folder cannot be read, the page explains why and
+**Open another file** still works. The timestamp in the list is the one in the
+file name. If only some log files are available, Companion shows the sections it
+can build from them. Analysis runs locally without a DeployR connection and does
+not change the files; it extracts files to your temp folder only when you open
+them from **Log files**.
 
 ## 2Pint Software
 

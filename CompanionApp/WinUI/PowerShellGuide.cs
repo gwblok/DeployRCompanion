@@ -170,6 +170,25 @@ internal static class PowerShellGuideCatalog
                 "Invoke-RestMethod -Uri \"$api/infrastructureService\" -UseDefaultCredentials |\n" +
                 "    Select-Object friendlyName, hostname, type, status, online, heartbeatDate\n" +
                 "# Status 50 means approved. PlatformR is the upcoming name for the StifleR core services.",
+            "deployment-logs" =>
+                "$settings = Get-ItemProperty -LiteralPath 'HKLM:\\SOFTWARE\\2Pint Software\\DeployR\\GeneralSettings'\n" +
+                "$contentRoot = if ($settings.ContentLocation) { [Environment]::ExpandEnvironmentVariables($settings.ContentLocation) } else { Join-Path $env:ProgramData '2Pint Software\\DeployR' }\n" +
+                "Get-ChildItem -LiteralPath (Join-Path $contentRoot 'Logs') -Filter '*.zip' | Where-Object Name -Match '^\\d{8}_\\d{6}_.+\\.zip$' |\n" +
+                "    Sort-Object Name -Descending | Select-Object Name, Length, LastWriteTime\n" +
+                "# Extract a log ZIP, then read its deployment results.\n" +
+                "$folder = Read-Host 'Folder with the extracted DeployR logs'\n" +
+                "$steps = Join-Path $folder 'DeployR-StepResults.json'\n" +
+                "$downloads = Join-Path $folder 'DeployR-DownloadStats.json'\n" +
+                "$log = Join-Path $folder 'DeployR.log'\n" +
+                "# DeployR.log is the fullest record: each step, its result, restarts, and the final return code (times are UTC).\n" +
+                "if (Test-Path -LiteralPath $log) {\n" +
+                "    Select-String -LiteralPath $log -Pattern 'Executing |Step result:|Final return code' | ForEach-Object {\n" +
+                "        if ($_.Line -match '<!\\[LOG\\[(.*?)\\]LOG\\]!><time=\"([^.]+)') { '{0}  {1}' -f $Matches[2], $Matches[1] }\n" +
+                "    }\n" +
+                "}\n" +
+                "if (Test-Path -LiteralPath $steps) { (Get-Content -LiteralPath $steps -Raw | ConvertFrom-Json).Steps | Select-Object StepName, State, StartTime, EndTime, ReturnCode }\n" +
+                "if (Test-Path -LiteralPath $downloads) { (Get-Content -LiteralPath $downloads -Raw | ConvertFrom-Json).Contents | Select-Object ContentName, TotalBytes, ElapsedSeconds, SpeedMbps, Retries }\n" +
+                "if (-not ((Test-Path -LiteralPath $log) -or (Test-Path -LiteralPath $steps) -or (Test-Path -LiteralPath $downloads))) { throw 'No DeployR deployment logs found.' }",
             "product-updates" =>
                 "Get-Service | Where-Object DisplayName -Like '*2Pint*' | Select-Object Name, Status, StartType\n" +
                 "# Companion offers 2Pint product ZIPs saved in this folder as upgrades, and copies newer ZIPs from your Downloads folder into it.\n" +
@@ -207,6 +226,7 @@ internal static class PowerShellGuideCatalog
             "troubleshooting-databases" => "Troubleshooting - Databases & certificates",
             "troubleshooting-boot" => "Troubleshooting - Boot images & content",
             "troubleshooting-events" => "Troubleshooting - Event logs",
+            "deployment-logs" => "Deployment analysis",
             "troubleshooting-platformr" => "Troubleshooting - PlatformR Status",
             "product-updates" => "Product updates",
             "support" => "Support",
@@ -214,7 +234,8 @@ internal static class PowerShellGuideCatalog
             _ => "DeployR Companion"
         };
         var local = tag is "winget" or "scheduled" or "full-backup" or "product-updates" or "settings" or
-            "troubleshooting-prerequisites" or "troubleshooting-databases" or "troubleshooting-events" or "troubleshooting-platformr";
+            "troubleshooting-prerequisites" or "troubleshooting-databases" or "troubleshooting-events" or "troubleshooting-platformr" or
+            "deployment-logs";
         var prefix = local
             ? $"# PowerShell example for {title}.\n# Review the target computer and required privileges before running.\n"
             : $"# PowerShell example for {title}.\n# This is a separate example; running it does not operate Companion.\n{connected}\n\n";

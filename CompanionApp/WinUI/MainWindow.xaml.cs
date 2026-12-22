@@ -180,8 +180,8 @@ public sealed partial class MainWindow : Window
             }
             ShowAutomationList();
         }
-        LoadPowerShellGuidePage(tag);
-        SelectHelpPage(tag);
+        LoadPowerShellGuidePage(NavigationPageTag(tag));
+        SelectHelpPage(NavigationPageTag(tag));
         (string Title, string Description)? placeholder = tag switch
         {
             "scripts" => ("Scripts", "Import reusable scripts into your DeployR environment."),
@@ -211,6 +211,8 @@ public sealed partial class MainWindow : Window
         TransferPane.Visibility = tag == "transfer" ? Visibility.Visible : Visibility.Collapsed;
         FullBackupPane.Visibility = tag == "full-backup" ? Visibility.Visible : Visibility.Collapsed;
         TroubleshootingPane.Visibility = TroubleshootingScope(tag) is not null ? Visibility.Visible : Visibility.Collapsed;
+        DeploymentLogPane.Visibility = NavigationPageTag(tag) == "deployment-logs" ? Visibility.Visible : Visibility.Collapsed;
+        ShowDeploymentLogPage(tag);
         UpdateTroubleshootingActions(tag);
         ServerPane.Visibility = serverSection is not null and not "edit" ? Visibility.Visible : Visibility.Collapsed;
         ContentEditPane.Visibility = serverSection == "edit" ? Visibility.Visible : Visibility.Collapsed;
@@ -230,6 +232,8 @@ public sealed partial class MainWindow : Window
             "troubleshooting-boot" => "Troubleshooting - Boot images & content",
             "troubleshooting-platformr" => "Troubleshooting - PlatformR Status",
             "troubleshooting-events" => "Troubleshooting - Event logs",
+            "deployment-logs" => "Deployment analysis",
+            _ when IsDeploymentLogTag(tag) => $"Deployment analysis - {DeploymentLogTitle(tag)}",
             "server-steps" => "Your custom step definitions", "server-content" => "Your content items",
             "server-boot" => "Windows x64 boot images", "server-edit" => "Bulk edit content", _ => "DeployR Companion"
         });
@@ -243,6 +247,8 @@ public sealed partial class MainWindow : Window
             : tag == "troubleshooting-boot" ? "Check the content volume, runtimes, sync, ADK, x64 boot images, and assigned content."
             : tag == "troubleshooting-platformr" ? "Check PlatformR license expiry, node usage, online services, and every infrastructure service."
             : tag == "troubleshooting-events" ? "Group recent 2Pint, .NET, application crash, and service-control events, with guidance for known issues."
+            : tag == "deployment-logs" ? "Choose a computer's deployment logs from this DeployR server, or open a copied log file."
+            : IsDeploymentLogTag(tag) ? "Deployment timing, step failures, and content downloads from this computer's logs."
             : tag == "product-updates" ? "Compare installed and available versions, then review upgrades on this DeployR server."
             : tag == "scheduled" ? "View saved tasks, check their results, or create a new application update task."
             : tag == "office" ? "Create an offline Microsoft 365 Apps application for DeployR."
@@ -285,6 +291,13 @@ public sealed partial class MainWindow : Window
         }
         else if (tag == "full-backup")
             await ExecuteAsync(RefreshBackupStatusAsync);
+        else if (tag == "deployment-logs")
+        {
+            if (DeploymentLogsNavigationItem.MenuItems.Count > 0) DeploymentLogsNavigationItem.IsExpanded = true;
+            await RefreshDeploymentLogListAsync();
+        }
+        else if (IsDeploymentLogTag(tag))
+            await ShowDeploymentLogAsync(tag!);
     }
 
     private async Task RefreshServerInventoryAsync(CancellationToken token)
@@ -1148,6 +1161,9 @@ public sealed partial class MainWindow : Window
         FullBackupPane.IsEnabled = !value;
         UpdateBackupActions();
         UpdateTroubleshootingActions();
+        DeploymentLogOpen.IsEnabled = !value;
+        DeploymentLogRefresh.IsEnabled = !value;
+        DeploymentLogList.IsEnabled = !value;
         WinPEPane.IsEnabled = !value;
         UpdateWinPEActions();
         StifleRPane.IsEnabled = !value;
