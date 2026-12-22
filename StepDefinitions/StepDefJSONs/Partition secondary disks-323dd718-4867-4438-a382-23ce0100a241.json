@@ -1,0 +1,138 @@
+{
+  "id": "323dd718-4867-4438-a382-23ce0100a241",
+  "name": "Partition secondary disks",
+  "description": "Partitions the other disks as one full-size volume each, labelled DATA-00001, DATA-00002 and so on. Only disks that are blank or hold an old Windows installation are wiped, unless Partition all disks is on. Put it after Partition OS disk.",
+  "readOnly": false,
+  "typeName": "PartitionSecondaryDisks",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "76db0ad5-4b1a-4e7b-b3c7-7cc2f9a5d402",
+      "stepDefinitionId": "323dd718-4867-4438-a382-23ce0100a241",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "SecondaryDisks",
+          "displayName": "Disks",
+          "description": "All, or disk numbers such as 1,2",
+          "required": true,
+          "defaultValue": "All",
+          "type": "Text"
+        },
+        {
+          "name": "SecondaryLabelMask",
+          "displayName": "Label mask",
+          "description": "# is the counter: DATA-##### gives DATA-00001, DATA-00002",
+          "required": false,
+          "defaultValue": "DATA-#####",
+          "type": "Text"
+        },
+        {
+          "name": "SecondaryLabelStart",
+          "displayName": "First number",
+          "description": "Counter for the first disk",
+          "required": false,
+          "defaultValue": "1",
+          "type": "Number"
+        },
+        {
+          "name": "SecondaryFileSystem",
+          "displayName": "File system",
+          "description": "File system for each disk",
+          "required": true,
+          "defaultValue": "NTFS",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "NTFS",
+              "value": "NTFS"
+            },
+            {
+              "displayName": "ReFS",
+              "value": "ReFS"
+            },
+            {
+              "displayName": "exFAT",
+              "value": "exFAT"
+            }
+          ]
+        },
+        {
+          "name": "SecondaryPartitionStyle",
+          "displayName": "Partition style",
+          "description": "GPT works for data disks on UEFI and BIOS devices",
+          "required": true,
+          "defaultValue": "GPT",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "GPT",
+              "value": "GPT"
+            },
+            {
+              "displayName": "MBR",
+              "value": "MBR"
+            }
+          ]
+        },
+        {
+          "name": "SecondaryForceAll",
+          "displayName": "Partition all disks",
+          "description": "Off: only blank disks or disks with an old Windows are wiped; disks that may hold data are skipped. On: every disk except the OS disk is wiped, data and all.",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "SecondaryBusTypeExclusion",
+          "displayName": "Skip bus types (regex)",
+          "description": "Bus types never formatted",
+          "required": false,
+          "defaultValue": "^USB$",
+          "type": "Text"
+        },
+        {
+          "name": "SecondaryMinimumDiskSizeGB",
+          "displayName": "Minimum size (GB)",
+          "description": "Smaller disks are skipped (e.g. cache modules)",
+          "required": false,
+          "defaultValue": "32",
+          "type": "Number"
+        },
+        {
+          "name": "SecondaryOSDisk",
+          "displayName": "OS disk",
+          "description": "Blank uses OSDDiskIndex from Partition OS disk, or the disk holding S:",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "SecondaryPreviewOnly",
+          "displayName": "Preview only",
+          "description": "Log what would be formatted without changing any disk",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "Write-Host \"Partition secondary disks\"\r\n\r\nImport-Module DeployR.Utility\r\n\r\n$ErrorActionPreference = \"Stop\"\r\n\r\n$previewOnly = ${TSEnv:SecondaryPreviewOnly} -ieq \"true\"\r\n$inWinPE = Test-Path \"HKLM:\\System\\CurrentControlSet\\Control\\MiniNT\"\r\nif (-not $inWinPE -and -not $previewOnly) {\r\n\tthrow \"This step only runs in Windows PE.\"\r\n}\r\n\r\n# Drive letters.  Change them here; everything below is built from these.\r\n$osDrive = \"S:\"                  # OS partition, used to find the OS disk when OSDDiskIndex isn't set\r\n$peDrive = \"X:\"                  # Windows PE\r\n$peRoot = \"$peDrive\\_2P\"         # DeployR's working folder in Windows PE\r\n$osLetter = $osDrive.TrimEnd(\":\")\r\n\r\n# Names for the numeric MediaType and BusType values (MSFT_PhysicalDisk)\r\n$mediaTypeNames = @{ \"0\" = \"Unspecified\"; \"3\" = \"HDD\"; \"4\" = \"SSD\"; \"5\" = \"SCM\" }\r\n$busTypeNames = @{\r\n\t\"0\" = \"Unknown\"; \"1\" = \"SCSI\"; \"2\" = \"ATAPI\"; \"3\" = \"ATA\"; \"4\" = \"1394\"; \"5\" = \"SSA\"; \"6\" = \"Fibre Channel\"\r\n\t\"7\" = \"USB\"; \"8\" = \"RAID\"; \"9\" = \"iSCSI\"; \"10\" = \"SAS\"; \"11\" = \"SATA\"; \"12\" = \"SD\"; \"13\" = \"MMC\"; \"14\" = \"MAX\"\r\n\t\"15\" = \"File Backed Virtual\"; \"16\" = \"Storage Spaces\"; \"17\" = \"NVMe\"; \"18\" = \"Microsoft Reserved\"\r\n}\r\n\r\nfunction Get-TypeName($names, $value) {\r\n\t$text = [string]$value\r\n\tif ($names.ContainsKey($text)) {\r\n\t\treturn $names[$text]\r\n\t}\r\n\treturn $text\r\n}\r\n\r\n# Environment variables first, then DeployR variables (which would blank unknown names)\r\nfunction Resolve-Option($value) {\r\n\tif ([string]::IsNullOrWhiteSpace($value)) {\r\n\t\treturn \"\"\r\n\t}\r\n\treturn Resolve-DeployRVariables ([System.Environment]::ExpandEnvironmentVariables($value.Trim()))\r\n}\r\n\r\n#\r\n# The OS disk, which is never touched\r\n#\r\n\r\n$osDisk = Resolve-Option ${TSEnv:SecondaryOSDisk}\r\n$osDiskSource = \"the step's OS disk option\"\r\nif ([string]::IsNullOrWhiteSpace($osDisk)) {\r\n\t$osDisk = ${TSEnv:OSDDiskIndex}\r\n\t$osDiskSource = \"OSDDiskIndex (set by Partition OS disk)\"\r\n}\r\nif ([string]::IsNullOrWhiteSpace($osDisk)) {\r\n\t$osPartition = Get-Partition -DriveLetter $osLetter -ErrorAction SilentlyContinue\r\n\tif ($null -ne $osPartition) {\r\n\t\t$osDisk = $osPartition.DiskNumber\r\n\t\t$osDiskSource = \"the disk holding $osDrive\"\r\n\t}\r\n}\r\nif ([string]::IsNullOrWhiteSpace(\"$osDisk\")) {\r\n\tthrow \"Unable to tell which disk is the OS disk: run Partition OS disk first, or set the OS disk option.\"\r\n}\r\n$osDisk = [int]$osDisk\r\nWrite-Host \"OS disk: $osDisk, from $osDiskSource; it is left alone\"\r\n\r\n#\r\n# The other disks\r\n#\r\n\r\n$selection = Resolve-Option ${TSEnv:SecondaryDisks}\r\n$chosenNumbers = New-Object -TypeName 'System.Collections.Generic.List[System.Int32]'\r\nif (-not [string]::IsNullOrWhiteSpace($selection) -and $selection -ine \"All\") {\r\n\tforeach ($part in $selection -split \"[,; ]+\") {\r\n\t\tif ($part -notmatch \"^\\d+$\") {\r\n\t\t\tthrow \"Disks must be All or disk numbers such as 1,2 (got '$selection').\"\r\n\t\t}\r\n\t\t$chosenNumbers.Add([int]$part)\r\n\t}\r\n}\r\n$exclusion = ${TSEnv:SecondaryBusTypeExclusion}\r\n$minimumGB = [uint64]\"0${TSEnv:SecondaryMinimumDiskSizeGB}\"\r\n$forceAll = ${TSEnv:SecondaryForceAll} -ieq \"true\"\r\nif ($forceAll) {\r\n\tWrite-Warning \"Partition all disks is on: every disk below except the OS disk is wiped, whatever is on it\"\r\n}\r\n\r\n# Why a disk may be wiped without forcing: it is blank, or a volume on it holds a Windows installation (an old OS\r\n# disk); $null when neither, so it may hold data that matters\r\nfunction Get-WipeReason($number) {\r\n\t$disk = Get-Disk -Number $number\r\n\tif ($disk.PartitionStyle -eq \"RAW\") {\r\n\t\treturn \"blank\"\r\n\t}\r\n\tforeach ($partition in Get-Partition -DiskNumber $number -ErrorAction SilentlyContinue) {\r\n\t\tif (-not $partition.DriveLetter -or $partition.DriveLetter -eq [char]0) {\r\n\t\t\tcontinue\r\n\t\t}\r\n\t\t$drive = New-Object -TypeName 'System.IO.DriveInfo' -ArgumentList \"$($partition.DriveLetter):\\\"\r\n\t\tif ($drive.IsReady -and [System.IO.Path]::IsPathRooted($drive.RootDirectory.FullName) -and\r\n\t\t\t[System.IO.Directory]::Exists([System.IO.Path]::Combine($drive.RootDirectory.FullName, \"Windows\", \"System32\"))) {\r\n\t\t\treturn \"holds Windows on $($partition.DriveLetter):\"\r\n\t\t}\r\n\t}\r\n\treturn $null\r\n}\r\n\r\n$disks = New-Object -TypeName 'System.Collections.Generic.List[System.Object]'\r\nforeach ($physicalDisk in Get-PhysicalDisk | Sort-Object -Property { [int]$_.DeviceId }) {\r\n\t$number = [int]$physicalDisk.DeviceId\r\n\t$mediaType = Get-TypeName $mediaTypeNames $physicalDisk.MediaType\r\n\t$busType = Get-TypeName $busTypeNames $physicalDisk.BusType\r\n\t$sizeGB = [Math]::Round($physicalDisk.Size / 1GB, 2)\r\n\t$description = \"Disk ${number}: $($physicalDisk.FriendlyName), $mediaType, $busType, $sizeGB GB\"\r\n\r\n\t$reason = $null\r\n\tif ($number -eq $osDisk) {\r\n\t\t$reason = \"the OS disk\"\r\n\t} elseif ($chosenNumbers.Count -gt 0 -and -not $chosenNumbers.Contains($number)) {\r\n\t\t$reason = \"not in the chosen disks\"\r\n\t} elseif (-not [string]::IsNullOrWhiteSpace($exclusion) -and $busType -match $exclusion) {\r\n\t\t$reason = \"bus type excluded\"\r\n\t} elseif ($physicalDisk.Size -lt ($minimumGB * 1GB)) {\r\n\t\t$reason = \"smaller than $minimumGB GB\"\r\n\t}\r\n\tif ($null -ne $reason) {\r\n\t\tWrite-Host \"$description - skipped, $reason\"\r\n\t\tcontinue\r\n\t}\r\n\t$wipeReason = Get-WipeReason $number\r\n\tif ($null -eq $wipeReason) {\r\n\t\tif (-not $forceAll) {\r\n\t\t\tWrite-Host \"$description - skipped, it has partitions and no Windows installation, so it may hold data (Partition all disks overrides this)\"\r\n\t\t\tcontinue\r\n\t\t}\r\n\t\t$wipeReason = \"Partition all disks is on\"\r\n\t}\r\n\tWrite-Host \"$description - will be partitioned ($wipeReason)\"\r\n\t$disks.Add([pscustomobject]@{ Number = $number; Description = $description })\r\n}\r\nif ($disks.Count -eq 0) {\r\n\tWrite-Host \"No other disks to format\"\r\n\t$global:LASTEXITCODE = 0\r\n\treturn\r\n}\r\n\r\n#\r\n# Labels: DATA-##### gives DATA-00001, DATA-00002...; a mask without # gets the number added\r\n#\r\n\r\n$mask = Resolve-Option ${TSEnv:SecondaryLabelMask}\r\nif ([string]::IsNullOrWhiteSpace($mask)) {\r\n\t$mask = \"DATA-#####\"\r\n}\r\n$counter = [int]\"0${TSEnv:SecondaryLabelStart}\"\r\nif ($counter -lt 1) {\r\n\t$counter = 1\r\n}\r\n$fileSystem = ${TSEnv:SecondaryFileSystem}\r\nif ([string]::IsNullOrWhiteSpace($fileSystem)) {\r\n\t$fileSystem = \"NTFS\"\r\n}\r\n$maxLabel = if ($fileSystem -ieq \"exFAT\") { 11 } else { 32 }\r\n$style = if (${TSEnv:SecondaryPartitionStyle} -ieq \"MBR\") { \"mbr\" } else { \"gpt\" }\r\n\r\nfunction Get-Label($number) {\r\n\t$match = [regex]::Match($mask, \"#+\")\r\n\tif ($match.Success) {\r\n\t\treturn $mask.Substring(0, $match.Index) + $number.ToString().PadLeft($match.Length, \"0\") + $mask.Substring($match.Index + $match.Length)\r\n\t}\r\n\treturn \"$mask$number\"\r\n}\r\n\r\n# Diskpart scripts and output are kept beside Partition OS disk's, in DeployR's working folder\r\n$workingFolder = ${TSEnv:DeployRRoot}\r\nif ([string]::IsNullOrWhiteSpace($workingFolder)) {\r\n\t$workingFolder = $peRoot\r\n}\r\n$diskpartFolder = [System.IO.Path]::Combine($workingFolder, \"PartitionDisks\")\r\n$diskpartEncoding = [System.Text.Encoding]::GetEncoding([System.Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage)\r\n\r\nfunction Save-DiskpartFile($builder, $fileName) {\r\n\tif (-not [System.IO.Directory]::Exists($diskpartFolder)) {\r\n\t\t$null = [System.IO.Directory]::CreateDirectory($diskpartFolder)\r\n\t}\r\n\t$path = Join-Path -Path $diskpartFolder -ChildPath $fileName\r\n\t[System.IO.File]::WriteAllText($path, $builder.ToString(), $diskpartEncoding)\r\n\treturn $path\r\n}\r\n\r\n$formatted = New-Object -TypeName 'System.Collections.Generic.List[System.String]'\r\nforeach ($disk in $disks) {\r\n\t$label = Get-Label $counter\r\n\tif ($label.Length -gt $maxLabel) {\r\n\t\tthrow \"Label '$label' is longer than the $maxLabel characters $fileSystem allows.\"\r\n\t}\r\n\t$counter++\r\n\r\n\t$diskpart = New-Object -TypeName 'System.Text.StringBuilder'\r\n\t\t$null = $diskpart.AppendLine(\"select disk $($disk.Number)\")\r\n\t\t$null = $diskpart.AppendLine(\"online disk noerr\")\r\n\t\t$null = $diskpart.AppendLine(\"attributes disk clear readonly noerr\")\r\n\t\t$null = $diskpart.AppendLine(\"clean\")\r\n\t\t$null = $diskpart.AppendLine(\"convert $style\")\r\n\t\t$null = $diskpart.AppendLine(\"create partition primary\")\r\n\t\t$null = $diskpart.AppendLine(\"format quick fs=$($fileSystem.ToLower()) label=\"\"$label\"\"\")\r\n\t\t$null = $diskpart.AppendLine(\"exit\")\r\n\r\n\tWrite-Host \"Disk $($disk.Number): whole disk, $style, $fileSystem, label '$label'\"\r\n\tif ($previewOnly) {\r\n\t\tforeach ($line in $diskpart.ToString().TrimEnd() -split \"\\r?\\n\") {\r\n\t\t\tWrite-Host \"  $line\"\r\n\t\t}\r\n\t\tcontinue\r\n\t}\r\n\r\n\t$scriptPath = Save-DiskpartFile $diskpart \"PartitionSecondaryDisk-$($disk.Number).txt\"\r\n\tWrite-Host \"Running diskpart ($scriptPath)\"\r\n\t$output = & diskpart.exe /s $scriptPath\r\n\t$exitCode = $LASTEXITCODE\r\n\r\n\t# Leave diskpart's repeated \"N percent completed\" and blank lines out of the step log\r\n\t$log = New-Object -TypeName 'System.Text.StringBuilder'\r\n\tforeach ($line in $output) {\r\n\t\tforeach ($part in \"$line\" -split \"`r\") {\r\n\t\t\tif ($part.Trim() -eq \"\" -or $part -match \"^\\s*\\d+\\s+percent completed\") {\r\n\t\t\t\tcontinue\r\n\t\t\t}\r\n\t\t\tWrite-Host $part\r\n\t\t\t$null = $log.AppendLine($part)\r\n\t\t}\r\n\t}\r\n\t$null = $log.AppendLine(\"Exit code: $exitCode\")\r\n\t$null = Save-DiskpartFile $log \"PartitionSecondaryDisk-$($disk.Number).log\"\r\n\tif ($exitCode -ne 0) {\r\n\t\tthrow \"Diskpart failed on disk $($disk.Number), rc = $exitCode (see $diskpartFolder\\PartitionSecondaryDisk-$($disk.Number).log)\"\r\n\t}\r\n\t$formatted.Add(\"$($disk.Number)=$label\")\r\n}\r\n\r\nif ($previewOnly) {\r\n\tWrite-Host \"Preview only, no disk was changed\"\r\n} else {\r\n\t$tsenv:SecondaryDisksFormatted = $formatted -join \",\"\r\n\tWrite-Host \"Formatted: $($formatted -join ', ')\"\r\n}\r\n$global:LASTEXITCODE = 0\r\n",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1794778358,
+      "lastModifiedDate": 1794778358
+    }
+  ],
+  "createdDate": 1794778358,
+  "lastModifiedDate": 1794778358
+}

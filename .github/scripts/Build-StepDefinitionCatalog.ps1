@@ -1,14 +1,25 @@
-#Requires -Version 7.0
+#Requires -Version 7.2
 
 <#
 .SYNOPSIS
     Generates or validates the DeployR Companion step-definition catalog.
 
 .DESCRIPTION
-    Builds StepDefinitions.json from the exported step definitions, description metadata,
-    and referenced content files. Validation compares a pull-request catalog with a
-    deterministic build based on the trusted main-branch manifest. The script parses
-    contributions only; it never executes contributed scripts or content.
+    Each step definition lives in its own source folder, StepDefinitions/StepDefSources/<Name>-<GUID>,
+    containing StepDefinition.json and the PowerShell scripts it runs. Every Script option in
+    StepDefinition.json names a .ps1 file in that folder; the build embeds the file's code into the
+    option and writes the importable result to StepDefinitions/StepDefJSONs/<Name>-<GUID>.json, so
+    no content item is needed to run the step.
+
+    The catalog carries scripts only. Content options must be left empty so each organization chooses
+    its own content items; tools, images, and other binaries are not accepted. The one exception is the
+    retired CustomStepDefinitionsScripts content item under StepDefRefContent, kept unchanged and out of
+    the manifest so task sequences built from earlier imports keep working.
+
+    Generate writes the importable JSON files and StepDefinitions.json. Validate rebuilds both in
+    memory and checks that the committed files match, using the trusted main-branch manifest to
+    preserve published descriptions and first-publication dates. The script parses contributions
+    only; it never executes contributed scripts.
 
 .PARAMETER RepositoryRoot
     Root of the repository tree to scan.
@@ -20,7 +31,7 @@
     Manifest to generate or validate. Defaults to StepDefinitions/StepDefinitions.json.
 
 .PARAMETER Mode
-    Generate writes a catalog. Validate checks that the checked-in catalog matches a build.
+    Generate writes the importable JSON files and catalog. Validate checks that the committed files match a build.
 
 .EXAMPLE
     pwsh -File .github/scripts/Build-StepDefinitionCatalog.ps1 -Mode Generate
@@ -33,6 +44,8 @@
     Created: 2026-12-20
     Change History:
     2026-12-20 - Generate and validate the contributor catalog from exported files.
+    2026-12-22 - Build step definitions from source folders with embedded scripts; content items are no longer accepted.
+    2026-12-22 - Keep the retired shared scripts content item, unchanged, for existing task sequences.
 #>
 
 [CmdletBinding()]
@@ -49,12 +62,49 @@ $catalogRoot = Join-Path $RepositoryRoot 'StepDefinitions'
 if (-not $ManifestPath) {
     $ManifestPath = Join-Path $catalogRoot 'StepDefinitions.json'
 }
+$sourceFileName = 'StepDefinition.json'
+$scriptNamePattern = '^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,99}\.ps1$'
+$guidSuffixPattern = '(?i)-(?<id>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'
+$jsonWriteOptions = [System.Text.Json.JsonSerializerOptions]@{
+    WriteIndented = $true
+    Encoder = [System.Text.Encodings.Web.JavaScriptEncoder]::UnsafeRelaxedJsonEscaping
+}
+$jsonCompareOptions = [System.Text.Json.JsonSerializerOptions]@{
+    Encoder = [System.Text.Encodings.Web.JavaScriptEncoder]::UnsafeRelaxedJsonEscaping
+}
 
 function Read-JsonFile([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         throw "Required catalog file was not found: $Path"
     }
     Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -Depth 100 -ErrorAction Stop
+}
+
+function Read-JsonNode([string]$Path) {
+    try {
+        Write-Output -NoEnumerate ([System.Text.Json.Nodes.JsonNode]::Parse([IO.File]::ReadAllText($Path)))
+    }
+    catch {
+        throw "Invalid JSON in '$Path': $($_.Exception.Message)"
+    }
+}
+
+function Get-NodeText($Node, [string]$Name) {
+    $value = $Node[$Name]
+    if ($null -eq $value -or $value.GetValueKind() -ne [System.Text.Json.JsonValueKind]::String) {
+        return ''
+    }
+    $value.ToString()
+}
+
+function Get-NodeScalar($Node, [string]$Name) {
+    $value = $Node[$Name]
+    if ($null -eq $value) { return '' }
+    switch ($value.GetValueKind()) {
+        'String' { return $value.ToString() }
+        'Number' { return $value.ToJsonString() }
+        default { return '' }
+    }
 }
 
 function Get-CanonicalGuid([object]$Value, [string]$Context) {
@@ -89,11 +139,6 @@ function Get-SafeRelativePath([string]$Path) {
     $Path
 }
 
-function Get-CatalogRelativePath([string]$FullPath) {
-    $relativePath = [IO.Path]::GetRelativePath($catalogRoot, $FullPath).Replace('\', '/')
-    Get-SafeRelativePath $relativePath
-}
-
 function Read-ManifestEntries([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         return @{}
@@ -113,24 +158,13 @@ function Read-ManifestEntries([string]$Path) {
     $entries
 }
 
-function Get-ContentMetadataIndex([string]$ContentRoot) {
-    $index = @{}
-    foreach ($file in Get-ChildItem -LiteralPath $ContentRoot -Filter '*.json' -File -Recurse -Force) {
-        $metadata = Read-JsonFile $file.FullName
-        $id = Get-CanonicalGuid $metadata.id "Content metadata '$($file.FullName)'"
-        if ($file.BaseName -notmatch "(?i)(?:^|-)${id}$") {
-            throw "Content metadata filename must end in its GUID '$id': $($file.FullName)"
-        }
-        if ($index.ContainsKey($id)) {
-            throw "Duplicate content metadata GUID '$id'."
-        }
-        $index[$id] = [pscustomobject]@{
-            Metadata = $metadata
-            File = $file
-            Folder = Join-Path $file.DirectoryName $id
-        }
+# Scripts are embedded with Windows line endings so a Linux checkout and a Windows checkout build identical JSON.
+function Read-ScriptText([string]$Path) {
+    $text = [IO.File]::ReadAllText($Path)
+    if ([string]::IsNullOrWhiteSpace($text)) {
+        throw "Script is empty: $Path"
     }
-    $index
+    $text -replace '\r?\n', "`r`n"
 }
 
 function Add-GitHubSummary([string]$Text) {
@@ -148,16 +182,39 @@ if (-not $BaselineManifestPath) {
 }
 $baselineEntries = Read-ManifestEntries $BaselineManifestPath
 
+$sourcesRoot = Join-Path $catalogRoot 'StepDefSources'
 $definitionsRoot = Join-Path $catalogRoot 'StepDefJSONs'
-$contentRoot = Join-Path $catalogRoot 'StepDefRefContent'
 $metadataRoot = Join-Path $catalogRoot 'DefinitionMetadata'
-foreach ($directory in @($definitionsRoot, $contentRoot)) {
-    if (-not (Test-Path -LiteralPath $directory -PathType Container)) {
-        throw "Required catalog folder was not found: $directory"
+if (-not (Test-Path -LiteralPath $sourcesRoot -PathType Container)) {
+    throw "Required catalog folder was not found: $sourcesRoot"
+}
+# The retired shared scripts content item stays published, unchanged, so task sequences that still
+# reference it keep working. It is not in the manifest and nothing new may be added beside it.
+$legacyContentRoot = Join-Path $catalogRoot 'StepDefRefContent'
+$legacyContentFiles = @{
+    'StepDefRefContent/CustomStepDefinitionsScripts/CustomStepDefinitionsScripts-d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab.json' = '433533E3F2FCB131DCECAE5F4107F35B0C35C5619351F50B40B869A2A916CC36'
+    'StepDefRefContent/CustomStepDefinitionsScripts/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab/1/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab.wim' = '36985D96E291854DCED401561BC1EBDE5BEBFEEE7078245EF3862315A1350026'
+}
+if (Test-Path -LiteralPath $legacyContentRoot) {
+    foreach ($legacyFile in Get-ChildItem -LiteralPath $legacyContentRoot -Recurse -File -Force) {
+        $relative = [IO.Path]::GetRelativePath($catalogRoot, $legacyFile.FullName) -replace '\\', '/'
+        if (-not $legacyContentFiles.ContainsKey($relative)) {
+            throw "StepDefRefContent only holds the retired shared scripts content item; new content items are not accepted. Leave Content options empty so users choose their own content: $relative"
+        }
+        # Hash text files with LF endings so the check matches on Windows checkouts and Linux runners.
+        $bytes = [IO.File]::ReadAllBytes($legacyFile.FullName)
+        if ($legacyFile.Extension -eq '.json') {
+            $bytes = [Text.Encoding]::UTF8.GetBytes(([Text.Encoding]::UTF8.GetString($bytes) -replace "`r`n", "`n"))
+        }
+        if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) -ne $legacyContentFiles[$relative]) {
+            throw "The retired shared scripts content item must not be changed: $relative"
+        }
     }
 }
-if (-not (Test-Path -LiteralPath $metadataRoot -PathType Container)) {
-    New-Item -Path $metadataRoot -ItemType Directory -Force | Out-Null
+foreach ($directory in @($definitionsRoot, $metadataRoot)) {
+    if (-not (Test-Path -LiteralPath $directory -PathType Container)) {
+        New-Item -Path $directory -ItemType Directory -Force | Out-Null
+    }
 }
 
 # Bound repository growth and reject links so a contribution cannot escape the catalog tree.
@@ -170,141 +227,119 @@ foreach ($item in $catalogItems) {
     }
 }
 foreach ($file in $files) {
-    if ($file.Length -gt 95MB) {
-        throw "Catalog file exceeds the 95 MiB contribution limit: $($file.FullName)"
+    if ($file.Length -gt 5MB) {
+        throw "Catalog file exceeds the 5 MiB limit: $($file.FullName)"
     }
     $totalBytes += $file.Length
 }
-if ($totalBytes -gt 500MB) {
-    throw 'The step-definition catalog exceeds the 500 MiB total size limit.'
+if ($totalBytes -gt 100MB) {
+    throw 'The step-definition catalog exceeds the 100 MiB total size limit.'
 }
 
-$contentItems = Get-ContentMetadataIndex $contentRoot
-$referencedIds = @{}
-$referencedById = @{}
 $definitionIds = @{}
 $versionIds = @{}
 $definitions = [System.Collections.Generic.List[object]]::new()
-$definitionFiles = @(Get-ChildItem -LiteralPath $definitionsRoot -Filter '*.json' -File -Force)
-if ($definitionFiles.Count -eq 0) {
-    throw 'No step-definition exports were found.'
+$builtFiles = [ordered]@{}
+$scriptFiles = [System.Collections.Generic.List[string]]::new()
+$sourceFolders = @(Get-ChildItem -LiteralPath $sourcesRoot -Directory -Force | Sort-Object Name)
+if ($sourceFolders.Count -eq 0) {
+    throw 'No step-definition source folders were found.'
+}
+foreach ($stray in Get-ChildItem -LiteralPath $sourcesRoot -File -Force) {
+    throw "Only step-definition folders belong in StepDefSources: $($stray.FullName)"
 }
 
-foreach ($file in $definitionFiles | Sort-Object Name) {
-    if ($file.BaseName -notmatch '(?i)(?<id>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$') {
-        throw "Step-definition filename must end in its GUID: $($file.Name)"
+foreach ($folder in $sourceFolders) {
+    if ($folder.Name -notmatch $guidSuffixPattern) {
+        throw "Step-definition folder name must end in its GUID: $($folder.Name)"
     }
-    $fileId = Get-CanonicalGuid $Matches.id "Filename '$($file.Name)'"
-    $definition = Read-JsonFile $file.FullName
-    $id = Get-CanonicalGuid $definition.id "Step definition '$($file.Name)'"
-    if ($id -ne $fileId) {
-        throw "Step-definition filename GUID '$fileId' does not match JSON GUID '$id'."
+    $folderId = Get-CanonicalGuid $Matches.id "Folder '$($folder.Name)'"
+    foreach ($child in Get-ChildItem -LiteralPath $folder.FullName -Force) {
+        if ($child.PSIsContainer) {
+            throw "Subfolders are not allowed in a step-definition folder: $($child.FullName)"
+        }
+        if ($child.Name -cne $sourceFileName -and $child.Name -notmatch $scriptNamePattern) {
+            throw "Only $sourceFileName and .ps1 scripts are allowed in '$($folder.Name)'; found '$($child.Name)'. Tools, images, and other content are not part of the catalog."
+        }
+    }
+
+    $sourcePath = Join-Path $folder.FullName $sourceFileName
+    if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
+        throw "Step-definition folder '$($folder.Name)' is missing $sourceFileName."
+    }
+    $definition = Read-JsonNode $sourcePath
+    $id = Get-CanonicalGuid (Get-NodeText $definition 'id') "Step definition '$($folder.Name)'"
+    if ($id -ne $folderId) {
+        throw "Folder GUID '$folderId' does not match the $sourceFileName GUID '$id'."
     }
     if ($definitionIds.ContainsKey($id)) {
-        throw "Duplicate step-definition GUID '$id' appears in multiple export files."
+        throw "Duplicate step-definition GUID '$id' appears in multiple folders."
     }
     $definitionIds[$id] = $true
     if ($id.StartsWith('0000', [StringComparison]::OrdinalIgnoreCase)) {
         throw "Built-in step definition '$id' cannot be contributed."
     }
-    if ([string]::IsNullOrWhiteSpace([string]$definition.name)) {
+    $name = Get-NodeText $definition 'name'
+    if ([string]::IsNullOrWhiteSpace($name)) {
         throw "Step definition '$id' has no name."
     }
-    if ($definition.versions -isnot [array] -or $definition.versions.Count -eq 0) {
-        throw "Step definition '$id' has no exported versions."
+    $versions = $definition['versions']
+    if ($null -eq $versions -or $versions.GetValueKind() -ne 'Array' -or $versions.AsArray().Count -eq 0) {
+        throw "Step definition '$name' has no versions."
     }
 
-    $references = @{}
-    foreach ($version in $definition.versions) {
-        $versionId = Get-CanonicalGuid $version.id "Version in '$($definition.name)'"
+    $usedScripts = @{}
+    foreach ($version in $versions.AsArray()) {
+        $versionId = Get-CanonicalGuid (Get-NodeText $version 'id') "Version in '$name'"
         if ($versionIds.ContainsKey($versionId)) {
             throw "Version GUID '$versionId' is duplicated in the catalog."
         }
         $versionIds[$versionId] = $true
-        if ($version.stepDefinitionId -and
-            (Get-CanonicalGuid $version.stepDefinitionId "Version in '$($definition.name)'") -ne $id) {
-            throw "Step definition '$id' contains a version linked to a different definition GUID."
+        $parentId = Get-NodeText $version 'stepDefinitionId'
+        if ($parentId -and (Get-CanonicalGuid $parentId "Version in '$name'") -ne $id) {
+            throw "Step definition '$name' contains a version linked to a different definition GUID."
         }
-        $versionNumber = [string]$version.versionNo
-        if ([string]::IsNullOrWhiteSpace($versionNumber)) {
-            throw "Step definition '$id' has a version without a versionNo."
+        $versionNumber = Get-NodeScalar $version 'versionNo'
+        if ($versionNumber -notmatch '^[1-9][0-9]*$') {
+            throw "Step definition '$name' has a version without a valid versionNo."
         }
-        foreach ($option in @($version.options | Where-Object { $_.type -eq 'Content' })) {
-            $value = [string]$option.defaultValue
-            if ([string]::IsNullOrWhiteSpace($value)) {
+        $options = $version['options']
+        if ($null -eq $options -or $options.GetValueKind() -ne 'Array') {
+            continue
+        }
+        foreach ($option in $options.AsArray()) {
+            $optionName = Get-NodeText $option 'name'
+            $type = Get-NodeText $option 'type'
+            $value = Get-NodeText $option 'defaultValue'
+            if ($type -in @('Content', 'ContentItem', 'StepDefinition', 'TaskSequence')) {
+                if (-not [string]::IsNullOrWhiteSpace($value)) {
+                    throw "'$name' option '$optionName' has a default $type reference. The catalog carries scripts only; leave it empty so users choose their own."
+                }
                 continue
             }
-            $parts = $value -split ':', 2
-            $contentId = Get-CanonicalGuid $parts[0] "Content reference in '$($definition.name)'"
-            if ($parts.Count -ne 2 -or $parts[1] -notmatch '^\d+$') {
-                throw "Content reference in '$($definition.name)' must include an item GUID and numeric version."
+            if ($type -ne 'Script') {
+                continue
             }
-            if (-not $contentItems.ContainsKey($contentId)) {
-                throw "Step definition '$($definition.name)' references content '$contentId', but its metadata is missing."
+            if ($value -notmatch $scriptNamePattern) {
+                throw "'$name' version $versionNumber option '$optionName' must name a .ps1 file in '$($folder.Name)'."
             }
-            if (-not $references.ContainsKey($contentId)) {
-                $references[$contentId] = @{
-                    StepVersions = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
-                    ContentVersions = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
-                }
+            $scriptPath = Join-Path $folder.FullName $value
+            # Names are matched exactly so Linux and Windows checkouts resolve the same file.
+            if (-not (Get-ChildItem -LiteralPath $folder.FullName -File -Force | Where-Object Name -CEQ $value)) {
+                throw "'$name' option '$optionName' names '$value', which is not in '$($folder.Name)'."
             }
-            [void]$references[$contentId].StepVersions.Add($versionNumber)
-            [void]$references[$contentId].ContentVersions.Add($parts[1])
-            $referencedIds[$contentId] = $true
+            $option['defaultValue'] = Read-ScriptText $scriptPath
+            $usedScripts[$value] = $true
         }
     }
-
-    $relatedContent = [System.Collections.Generic.List[object]]::new()
-    foreach ($contentId in $references.Keys | Sort-Object) {
-        $indexed = $contentItems[$contentId]
-        $metadata = $indexed.Metadata
-        if ([string]::IsNullOrWhiteSpace([string]$metadata.name)) {
-            throw "Referenced content '$contentId' has no name in its metadata."
+    foreach ($script in Get-ChildItem -LiteralPath $folder.FullName -Filter '*.ps1' -File -Force) {
+        if (-not $usedScripts.ContainsKey($script.Name)) {
+            throw "Script '$($script.Name)' in '$($folder.Name)' is not used by any Script option."
         }
-        $metadataRelativePath = Get-CatalogRelativePath $indexed.File.FullName
-        $folderRelativePath = Get-CatalogRelativePath $indexed.Folder
-        if (-not (Test-Path -LiteralPath $indexed.Folder -PathType Container)) {
-            throw "Referenced content '$contentId' is missing its ID-named content folder."
-        }
-
-        $knownVersions = @{}
-        foreach ($contentVersion in $metadata.versions) {
-            $contentVersionNumber = [string]$contentVersion.versionNo
-            if (-not $contentVersionNumber -or $contentVersionNumber -notmatch '^\d+$') {
-                throw "Content '$contentId' has an invalid exported version number."
-            }
-            $knownVersions[$contentVersionNumber] = $true
-            $relativePayload = [string]$contentVersion.relativePath
-            if (-not $relativePayload -or $relativePayload -notmatch "(?i)^Content/$contentId/$contentVersionNumber/[^/]+$") {
-                throw "Content '$contentId' version '$contentVersionNumber' has an invalid relativePath."
-            }
-            $payloadName = [IO.Path]::GetFileName($relativePayload)
-            $payloadPath = Join-Path (Join-Path $indexed.Folder $contentVersionNumber) $payloadName
-            if (-not (Test-Path -LiteralPath $payloadPath -PathType Leaf) -or (Get-Item -LiteralPath $payloadPath).Length -eq 0) {
-                throw "Content '$contentId' version '$contentVersionNumber' is missing payload '$payloadName'."
-            }
-        }
-        foreach ($versionNumber in $references[$contentId].ContentVersions) {
-            if (-not $knownVersions.ContainsKey($versionNumber)) {
-                throw "Step definition '$($definition.name)' references missing content version '$versionNumber' of '$contentId'."
-            }
-        }
-        $relatedContent.Add([ordered]@{
-            id = $contentId
-            name = [string]$metadata.name
-            contentFolder = $folderRelativePath
-            metadataFile = $metadataRelativePath
-            stepDefinitionVersions = @($references[$contentId].StepVersions)
-        })
-
-        if (-not $referencedById.ContainsKey($contentId)) {
-            $referencedById[$contentId] = [System.Collections.Generic.List[object]]::new()
-        }
-        $referencedById[$contentId].Add([ordered]@{
-            stepDefinitionId = $id
-            stepDefinitionName = [string]$definition.name
-            versions = @($references[$contentId].StepVersions)
-        })
+        $scriptFiles.Add("StepDefinitions/StepDefSources/$($folder.Name)/$($script.Name)")
+    }
+    if ($usedScripts.Count -eq 0) {
+        throw "Step definition '$name' has no Script option naming a .ps1 file."
     }
 
     $description = $null
@@ -330,9 +365,11 @@ foreach ($file in $definitionFiles | Sort-Object Name) {
         $description = [string]$baselineEntries[$id].description
     }
     else {
-        throw "New step definition '$($definition.name)' requires StepDefinitions/DefinitionMetadata/$id.json with a description."
+        throw "New step definition '$name' requires StepDefinitions/DefinitionMetadata/$id.json with a description."
     }
 
+    $jsonName = "$($folder.Name).json"
+    $builtFiles[$jsonName] = $definition
     $entry = [ordered]@{
         id = $id
     }
@@ -342,43 +379,25 @@ foreach ($file in $definitionFiles | Sort-Object Name) {
     else {
         $entry.addedAt = $null
     }
-    $entry.name = [string]$definition.name
+    $entry.name = $name
     $entry.description = $description
-    $entry.jsonFile = "StepDefJSONs/$($file.Name)"
-    $entry.referencedContentItems = $relatedContent.ToArray()
+    $entry.jsonFile = "StepDefJSONs/$jsonName"
+    $entry.sourceFolder = "StepDefSources/$($folder.Name)"
+    # Kept empty for Companion builds that still read this list.
+    $entry.referencedContentItems = @()
     $definitions.Add($entry)
 }
 
 foreach ($file in Get-ChildItem -LiteralPath $metadataRoot -Filter '*.json' -File -Force) {
     $id = Get-CanonicalGuid $file.BaseName "Contribution metadata '$($file.Name)'"
-    if (-not ($definitions | Where-Object id -CEQ $id)) {
-        throw "Orphan contribution metadata has no step-definition export: $($file.FullName)"
-    }
-}
-foreach ($contentId in $contentItems.Keys) {
-    if (-not $referencedIds.ContainsKey($contentId)) {
-        throw "Orphan referenced-content export '$contentId' is not used by any step definition."
+    if (-not $definitionIds.ContainsKey($id)) {
+        throw "Orphan contribution metadata has no step-definition folder: $($file.FullName)"
     }
 }
 
 $definitions = [System.Collections.Generic.List[object]]::new(@(
     $definitions | Sort-Object -Property @{ Expression = { $_.name }; Ascending = $true }, @{ Expression = { $_.id }; Ascending = $true }
 ))
-$allContentItems = @(
-    foreach ($contentId in $referencedById.Keys | Sort-Object) {
-        $indexed = $contentItems[$contentId]
-        $relativeMetadata = Get-CatalogRelativePath $indexed.File.FullName
-        $relativeFolder = Get-CatalogRelativePath $indexed.Folder
-        [ordered]@{
-            id = $contentId
-            name = [string]$indexed.Metadata.name
-            contentFolder = $relativeFolder
-            metadataFile = $relativeMetadata
-            referencedBy = $referencedById[$contentId].ToArray()
-        }
-    }
-)
-
 $exportedAt = if ($baselineEntries.Count -gt 0) {
     (Read-JsonFile $BaselineManifestPath).exportedAt
 }
@@ -388,13 +407,40 @@ else {
 $generated = [ordered]@{
     exportedAt = $exportedAt
     stepDefinitions = $definitions.ToArray()
-    referencedContentItems = $allContentItems
+    referencedContentItems = @()
 }
 
 if ($Mode -eq 'Generate') {
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    foreach ($stale in Get-ChildItem -LiteralPath $definitionsRoot -File -Force) {
+        if (-not $builtFiles.Contains($stale.Name)) {
+            Remove-Item -LiteralPath $stale.FullName -Force
+            Write-Host "Removed $($stale.Name); it has no source folder."
+        }
+    }
+    foreach ($jsonName in $builtFiles.Keys) {
+        [IO.File]::WriteAllText((Join-Path $definitionsRoot $jsonName), $builtFiles[$jsonName].ToJsonString($jsonWriteOptions) + "`n", $utf8)
+    }
     $generated | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $ManifestPath -Encoding utf8
-    Write-Host "Generated catalog with $($definitions.Count) step definitions and $($allContentItems.Count) referenced content items."
+    Write-Host "Generated catalog with $($definitions.Count) step definitions and $($scriptFiles.Count) scripts."
     return
+}
+
+# Validate: the committed importable JSON must be exactly what the source folders build.
+foreach ($stale in Get-ChildItem -LiteralPath $definitionsRoot -Force) {
+    if ($stale.PSIsContainer -or -not $builtFiles.Contains($stale.Name)) {
+        throw "StepDefJSONs/$($stale.Name) has no matching StepDefSources folder. Run Build-StepDefinitionCatalog.ps1 -Mode Generate and commit the result."
+    }
+}
+foreach ($jsonName in $builtFiles.Keys) {
+    $committedPath = Join-Path $definitionsRoot $jsonName
+    if (-not (Test-Path -LiteralPath $committedPath -PathType Leaf)) {
+        throw "StepDefJSONs/$jsonName is missing. Run Build-StepDefinitionCatalog.ps1 -Mode Generate and commit the result."
+    }
+    $committed = (Read-JsonNode $committedPath).ToJsonString($jsonCompareOptions)
+    if ($committed -cne $builtFiles[$jsonName].ToJsonString($jsonCompareOptions)) {
+        throw "StepDefJSONs/$jsonName does not match its source folder or was edited by hand. Run Build-StepDefinitionCatalog.ps1 -Mode Generate and commit the result."
+    }
 }
 
 $candidateManifest = Read-JsonFile $ManifestPath
@@ -431,54 +477,19 @@ $previousIds = @($baselineEntries.Keys)
 $currentIds = @($definitions | ForEach-Object id)
 $added = @($definitions | Where-Object { $_.id -notin $previousIds })
 $removed = @($baselineEntries.Values | Where-Object { $_.id -notin $currentIds })
-$baselineManifest = Read-JsonFile $BaselineManifestPath
 $baselineRoot = Split-Path $BaselineManifestPath -Parent
-function Get-PathDigest([string]$Path) {
-    if (-not (Test-Path -LiteralPath $Path)) { return 'Missing' }
-    if (Test-Path -LiteralPath $Path -PathType Leaf) { return (Get-FileHash -LiteralPath $Path).Hash }
-    $items = @(Get-ChildItem -LiteralPath $Path -File -Recurse -Force | Sort-Object FullName | ForEach-Object {
-        "$($_.FullName.Substring($Path.Length)): $((Get-FileHash -LiteralPath $_.FullName).Hash)"
-    })
-    $items -join "`n"
-}
 $updated = @(
     foreach ($entry in $definitions) {
         if (-not $baselineEntries.ContainsKey($entry.id)) { continue }
         $old = $baselineEntries[$entry.id]
         $oldFile = Join-Path $baselineRoot (Get-SafeRelativePath $old.jsonFile)
-        $newFile = Join-Path $catalogRoot $entry.jsonFile
-        $oldReferences = ConvertTo-Json -InputObject @($old.referencedContentItems) -Depth 20 -Compress
-        $newReferences = ConvertTo-Json -InputObject @($entry.referencedContentItems) -Depth 20 -Compress
-        if ($old.name -cne $entry.name -or $old.description -cne $entry.description -or
-            $oldFile -notlike '*StepDefJSONs*' -or
-            (Get-PathDigest $oldFile) -cne (Get-PathDigest $newFile) -or
-            $oldReferences -cne $newReferences) {
+        $newText = $builtFiles[$entry.jsonFile.Substring('StepDefJSONs/'.Length)].ToJsonString($jsonCompareOptions)
+        $oldText = if (Test-Path -LiteralPath $oldFile -PathType Leaf) { (Read-JsonNode $oldFile).ToJsonString($jsonCompareOptions) } else { '' }
+        if ($old.name -cne $entry.name -or $old.description -cne $entry.description -or $oldText -cne $newText) {
             $entry
         }
     }
 )
-$baselineContent = @{}
-foreach ($item in $baselineManifest.referencedContentItems) {
-    $baselineContent[(Get-CanonicalGuid $item.id 'Baseline content item')] = $item
-}
-$updatedContent = @(
-    foreach ($item in $allContentItems) {
-        if (-not $baselineContent.ContainsKey($item.id)) { continue }
-        $old = $baselineContent[$item.id]
-        $oldMetadata = Join-Path $baselineRoot (Get-SafeRelativePath $old.metadataFile)
-        $oldFolder = Join-Path $baselineRoot (Get-SafeRelativePath $old.contentFolder)
-        $newMetadata = Join-Path $catalogRoot $item.metadataFile
-        $newFolder = Join-Path $catalogRoot $item.contentFolder
-        if ((Get-PathDigest $oldMetadata) -cne (Get-PathDigest $newMetadata) -or
-            (Get-PathDigest $oldFolder) -cne (Get-PathDigest $newFolder)) {
-            $item
-        }
-    }
-)
-$addedContent = @($allContentItems | Where-Object { $_.id -notin $baselineContent.Keys })
-$removedContent = @($baselineContent.Values | Where-Object { $_.id -notin @($allContentItems | ForEach-Object id) })
-$contentFileCount = @($files | Where-Object FullName -Match ([regex]::Escape($contentRoot))).Count
-$reviewFlags = @($files | Where-Object { $_.Extension -match '^\.(exe|dll|msi|msix|bat|cmd|vbs|js|ps1|psm1|psd1|com|scr)$' })
 $summary = @(
     '## Step-definition catalog validation'
     ''
@@ -487,30 +498,15 @@ $summary = @(
     "| Added definitions | $($added.Count) |"
     "| Updated definitions | $($updated.Count) |"
     "| Removed definitions | $($removed.Count) |"
-    "| Added content items | $($addedContent.Count) |"
-    "| Updated content items | $($updatedContent.Count) |"
-    "| Removed content items | $($removedContent.Count) |"
-    "| Referenced content items | $($allContentItems.Count) |"
-    "| Referenced content files | $contentFileCount |"
-    "| Catalog size | $([math]::Round($totalBytes / 1MB, 2)) MiB (95 MiB max per file) |"
+    "| Scripts | $($scriptFiles.Count) |"
+    "| Catalog size | $([math]::Round($totalBytes / 1MB, 2)) MiB |"
     ''
     '### Definition changes'
 )
 foreach ($entry in $added) { $summary += "- **Added:** $($entry.name) (`$($entry.id)`)" }
 foreach ($entry in $updated) { $summary += "- **Updated:** $($entry.name) (`$($entry.id)`)" }
 foreach ($entry in $removed) { $summary += "- **Removed:** $($entry.name) (`$($entry.id)`)" }
-foreach ($item in $addedContent) { $summary += "- **Added content:** $($item.name) (`$($item.id)`)" }
-foreach ($item in $updatedContent) { $summary += "- **Updated content:** $($item.name) (`$($item.id)`)" }
-foreach ($item in $removedContent) { $summary += "- **Removed content:** $($item.name) (`$($item.id)`)" }
-if ($reviewFlags.Count -gt 0) {
-    $summary += ''
-    $summary += '### Manual review required'
-    $summary += 'These potentially executable files are never run by validation; review them before merging:'
-    foreach ($file in $reviewFlags) {
-        $summary += ('- `{0}`' -f $file.FullName.Substring($RepositoryRoot.Length).TrimStart('\','/'))
-    }
-}
 $summary += ''
-$summary += 'Referenced WIM and other binary payloads are validated for presence, size, and manifest consistency, but their contents are opaque in GitHub review. Review binary changes before merging.'
+$summary += 'Scripts are never run by validation. Review every changed .ps1 file in StepDefSources before merging; the matching StepDefJSONs file only embeds it.'
 Add-GitHubSummary ($summary -join "`n")
-Write-Host "Catalog validation passed: $($definitions.Count) definitions, $($allContentItems.Count) content items."
+Write-Host "Catalog validation passed: $($definitions.Count) definitions, $($scriptFiles.Count) scripts."

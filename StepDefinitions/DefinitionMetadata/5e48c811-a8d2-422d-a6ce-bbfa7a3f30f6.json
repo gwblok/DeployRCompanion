@@ -1,0 +1,6 @@
+{
+  "id": "5e48c811-a8d2-422d-a6ce-bbfa7a3f30f6",
+  "description": "Removes shortcuts whose name, path or target matches the include patterns and not the exclude patterns, from the desktops, Start menus and Startup folders chosen, for all users and each user (Default too). Runs in Windows PE (after Apply OS) or the full OS.",
+  "contributor": "Dr Alphaeus",
+  "testedWithDeployR": "1.4.2651.3300"
+}

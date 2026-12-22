@@ -1,0 +1,80 @@
+{
+  "id": "4284207e-c41f-4932-a517-46c816e22cad",
+  "name": "Pause Windows Update",
+  "description": "Pauses Windows Update for a number of days (users can resume it), turns automatic updates off by policy, or resumes them, so updates don't start downloading at the end of a deployment. Runs in Windows PE (after Apply OS) or the full OS.",
+  "readOnly": false,
+  "typeName": "PauseWindowsUpdate",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "64cffe74-f0b1-4860-abdc-f955c4cfdc71",
+      "stepDefinitionId": "4284207e-c41f-4932-a517-46c816e22cad",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "UpdateMode",
+          "displayName": "Mode",
+          "description": "Pause for some days, turn off until resumed, or resume",
+          "required": true,
+          "defaultValue": "Pause",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "Pause",
+              "value": "Pause"
+            },
+            {
+              "displayName": "Disable",
+              "value": "Disable"
+            },
+            {
+              "displayName": "Resume",
+              "value": "Resume"
+            }
+          ]
+        },
+        {
+          "name": "UpdatePauseDays",
+          "displayName": "Pause days",
+          "description": "For Pause; more than 35 raises Windows' limit",
+          "required": false,
+          "defaultValue": "7",
+          "type": "Number"
+        },
+        {
+          "name": "UpdateStoreApps",
+          "displayName": "Store app updates off",
+          "description": "Also stop automatic Store app updates",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "UpdateStopNow",
+          "displayName": "Stop downloads now",
+          "description": "Full OS: end downloads already under way",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "Write-Host \"Pause Windows Update\"\r\n\r\nImport-Module DeployR.Utility\r\n\r\n$ErrorActionPreference = \"Stop\"\r\n\r\n# Drive letters.  Change them here; everything below is built from these.\r\n$osDrive = \"S:\"   # Applied OS in Windows PE, when DeployR's OSDTargetSystemDrive variable isn't set\r\n\r\n$mountPrefix = \"DeployR_\"\r\n\r\n# Windows lets updates be paused for up to 35 days unless FlightSettingsMaxPauseDays allows more\r\n$windowsMaxPauseDays = 35\r\n\r\n$mode = \"${TSEnv:UpdateMode}\".Trim()\r\nif ($mode -eq \"\") {\r\n\t$mode = \"Pause\"\r\n}\r\nif ($mode -notin \"Pause\", \"Disable\", \"Resume\") {\r\n\tthrow \"Mode '$mode' is not Pause, Disable or Resume.\"\r\n}\r\n$days = [int]\"0${TSEnv:UpdatePauseDays}\"\r\nif ($days -le 0) {\r\n\t$days = 7\r\n}\r\n$storeApps = ${TSEnv:UpdateStoreApps} -ieq \"true\"\r\n$stopNow = ${TSEnv:UpdateStopNow} -ine \"false\"\r\n\r\nfunction Invoke-Reg {\r\n\tparam([string[]] $Arguments)\r\n\t# reg.exe's messages on stderr are its answer (reg import even reports success there); Windows PowerShell would\r\n\t# otherwise stop on them\r\n\t$ErrorActionPreference = \"Continue\"\r\n\t$output = & reg.exe @Arguments 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { \"$_\" } } | Out-String\r\n\treturn [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output.Trim() }\r\n}\r\n#\r\n# The Windows to change: the applied OS in Windows PE (its SOFTWARE hive loaded), otherwise the running one\r\n#\r\n\r\n$offline = Test-Path \"HKLM:\\System\\CurrentControlSet\\Control\\MiniNT\"\r\nif ($offline) {\r\n\t$targetDrive = ${TSEnv:OSDTargetSystemDrive}\r\n\tif ([string]::IsNullOrWhiteSpace($targetDrive)) {\r\n\t\t$targetDrive = $osDrive\r\n\t}\r\n\t# Accept S, S: or S:\\ and use S:\r\n\t$targetDrive = $targetDrive.Trim().TrimEnd(\"\\\").TrimEnd(\":\") + \":\"\r\n\t$softwareFile = \"$targetDrive\\Windows\\System32\\config\\SOFTWARE\"\r\n\tif (-not (Test-Path -Path $softwareFile -PathType Leaf)) {\r\n\t\tthrow \"No applied OS found at $targetDrive. Put this step after Apply OS.\"\r\n\t}\r\n\t$softwareRoot = \"$($mountPrefix)SOFTWARE\"\r\n\tWrite-Host \"Windows PE detected, changing the applied OS at $targetDrive\"\r\n} else {\r\n\t$softwareRoot = \"SOFTWARE\"\r\n\tWrite-Host \"Full OS detected, changing this Windows\"\r\n}\r\n\r\n$pauseKey = \"Microsoft\\WindowsUpdate\\UX\\Settings\"\r\n$policyKey = \"Policies\\Microsoft\\Windows\\WindowsUpdate\\AU\"\r\n$storeKey = \"Microsoft\\Windows\\CurrentVersion\\WindowsStore\\WindowsUpdate\"\r\n$pauseNames = New-Object -TypeName 'System.Collections.Generic.List[System.String]'\r\n\t$pauseNames.Add(\"PauseUpdatesStartTime\")\r\n\t$pauseNames.Add(\"PauseUpdatesExpiryTime\")\r\n\t$pauseNames.Add(\"PauseFeatureUpdatesStartTime\")\r\n\t$pauseNames.Add(\"PauseFeatureUpdatesEndTime\")\r\n\t$pauseNames.Add(\"PauseQualityUpdatesStartTime\")\r\n\t$pauseNames.Add(\"PauseQualityUpdatesEndTime\")\r\n\r\n# Registry through .NET; every key is closed before the hive unloads\r\nfunction Set-Value($key, $name, $value) {\r\n\t$handle = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey(\"$softwareRoot\\$key\")\r\n\ttry {\r\n\t\tif ($value -is [int]) {\r\n\t\t\t$handle.SetValue($name, $value, [Microsoft.Win32.RegistryValueKind]::DWord)\r\n\t\t} else {\r\n\t\t\t$handle.SetValue($name, [string]$value, [Microsoft.Win32.RegistryValueKind]::String)\r\n\t\t}\r\n\t} finally {\r\n\t\t$handle.Dispose()\r\n\t}\r\n}\r\n\r\nfunction Remove-Value($key, $name) {\r\n\t$handle = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(\"$softwareRoot\\$key\", $true)\r\n\tif ($null -ne $handle) {\r\n\t\ttry {\r\n\t\t\t$handle.DeleteValue($name, $false)\r\n\t\t} finally {\r\n\t\t\t$handle.Dispose()\r\n\t\t}\r\n\t}\r\n}\r\n\r\nif ($offline) {\r\n\t$result = Invoke-Reg \"load\", \"HKLM\\$softwareRoot\", $softwareFile\r\n\tif ($result.ExitCode -ne 0) {\r\n\t\tthrow \"Unable to load $softwareFile`: $($result.Output)\"\r\n\t}\r\n}\r\ntry {\r\n\tswitch ($mode) {\r\n\t\t\"Pause\" {\r\n\t\t\t# The values Settings > Windows Update > Pause writes: users see when it ends and can resume early\r\n\t\t\tif ($days -gt $windowsMaxPauseDays) {\r\n\t\t\t\tSet-Value $pauseKey \"FlightSettingsMaxPauseDays\" $days\r\n\t\t\t}\r\n\t\t\t$start = [DateTime]::UtcNow\r\n\t\t\t$end = $start.AddDays($days)\r\n\t\t\tforeach ($name in $pauseNames) {\r\n\t\t\t\t$time = if ($name -like \"*StartTime\") { $start } else { $end }\r\n\t\t\t\tSet-Value $pauseKey $name $time.ToString(\"yyyy-MM-ddTHH:mm:ssZ\", [System.Globalization.CultureInfo]::InvariantCulture)\r\n\t\t\t}\r\n\t\t\tWrite-Host \"Windows Update paused for $days day(s), until $($end.ToString('yyyy-MM-dd HH:mm')) UTC; users can resume it in Settings\"\r\n\t\t}\r\n\t\t\"Disable\" {\r\n\t\t\t# Policy: no automatic updates until the policy is removed (Resume), though users can still check by hand\r\n\t\t\tSet-Value $policyKey \"NoAutoUpdate\" 1\r\n\t\t\tWrite-Host \"Automatic Windows Update turned off by policy (NoAutoUpdate); run this step with Resume to turn it back on\"\r\n\t\t}\r\n\t\t\"Resume\" {\r\n\t\t\tforeach ($name in $pauseNames) {\r\n\t\t\t\tRemove-Value $pauseKey $name\r\n\t\t\t}\r\n\t\t\tRemove-Value $pauseKey \"FlightSettingsMaxPauseDays\"\r\n\t\t\tRemove-Value $policyKey \"NoAutoUpdate\"\r\n\t\t\tWrite-Host \"Windows Update resumed: pause and NoAutoUpdate removed (other Windows Update policies are left as they are)\"\r\n\t\t}\r\n\t}\r\n\r\n\t# Store app updates have their own switch, and are often most of the downloads after a deployment\r\n\tif ($mode -eq \"Resume\") {\r\n\t\tRemove-Value $storeKey \"AutoDownload\"\r\n\t\tWrite-Host \"Store app updates: back to the user's setting\"\r\n\t} elseif ($storeApps) {\r\n\t\tSet-Value $storeKey \"AutoDownload\" 2\r\n\t\tWrite-Host \"Store app updates: automatic updates off (users can turn them back on in the Store)\"\r\n\t}\r\n} finally {\r\n\tif ($offline) {\r\n\t\t[System.GC]::Collect()\r\n\t\t[System.GC]::WaitForPendingFinalizers()\r\n\t\t$result = Invoke-Reg \"unload\", \"HKLM\\$softwareRoot\"\r\n\t\tif ($result.ExitCode -ne 0) {\r\n\t\t\tWrite-Warning \"Unable to unload HKEY_LOCAL_MACHINE\\$($softwareRoot): $($result.Output)\"\r\n\t\t}\r\n\t}\r\n}\r\n\r\n# A download already under way carries on until Windows Update reads its settings again, so stop it: the services\r\n# start again on demand and read the pause or policy then. A service that won't stop is a warning, not a failure.\r\nif (-not $offline -and $mode -ne \"Resume\" -and $stopNow) {\r\n\tforeach ($name in \"wuauserv\", \"UsoSvc\") {\r\n\t\t$service = Get-Service -Name $name -ErrorAction SilentlyContinue\r\n\t\tif ($null -eq $service -or $service.Status -eq \"Stopped\") {\r\n\t\t\tcontinue\r\n\t\t}\r\n\t\ttry {\r\n\t\t\t$service.Stop()\r\n\t\t\t$service.WaitForStatus(\"Stopped\", [TimeSpan]::FromSeconds(60))\r\n\t\t\tWrite-Host \"Stopped $name, so downloads under way end now\"\r\n\t\t} catch {\r\n\t\t\tWrite-Warning \"Unable to stop $name within a minute ($($_.Exception.Message)); downloads under way may carry on until it next reads its settings\"\r\n\t\t}\r\n\t}\r\n}\r\n\r\n$global:LASTEXITCODE = 0\r\n",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1795093366,
+      "lastModifiedDate": 1795093366
+    }
+  ],
+  "createdDate": 1795093366,
+  "lastModifiedDate": 1795093366
+}

@@ -851,13 +851,16 @@
                             </Border>
                         </Grid>
                         <Grid Grid.Row="3" ColumnSpacing="16">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center" Spacing="2">
                                 <TextBlock x:Name="CatalogCount" Text="Refresh the catalog to get started" />
                                 <TextBlock x:Name="SelectionText" Text="No steps selected" FontSize="12" AutomationProperties.AutomationId="SelectionText"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
-                            <Button x:Name="ImportButton" Grid.Column="1" Content="Import selected" Style="{StaticResource AccentButtonStyle}"
+                            <Button x:Name="TaskSequenceRefreshButton" Grid.Column="1" Content="Refresh task sequences..." Click="TaskSequenceRefresh_Click"
+                                    ToolTipService.ToolTip="Update existing task-sequence steps with the scripts from the catalog steps on the server."
+                                    AutomationProperties.AutomationId="TaskSequenceRefreshButton" />
+                            <Button x:Name="ImportButton" Grid.Column="2" Content="Import selected" Style="{StaticResource AccentButtonStyle}"
                                     Click="Import_Click" IsEnabled="False" AutomationProperties.AutomationId="ImportButton" />
                         </Grid>
                     </Grid>

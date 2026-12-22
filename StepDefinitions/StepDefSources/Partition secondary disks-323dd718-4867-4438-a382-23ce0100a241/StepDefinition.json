@@ -1,0 +1,138 @@
+{
+  "id": "323dd718-4867-4438-a382-23ce0100a241",
+  "name": "Partition secondary disks",
+  "description": "Partitions the other disks as one full-size volume each, labelled DATA-00001, DATA-00002 and so on. Only disks that are blank or hold an old Windows installation are wiped, unless Partition all disks is on. Put it after Partition OS disk.",
+  "readOnly": false,
+  "typeName": "PartitionSecondaryDisks",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "76db0ad5-4b1a-4e7b-b3c7-7cc2f9a5d402",
+      "stepDefinitionId": "323dd718-4867-4438-a382-23ce0100a241",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "SecondaryDisks",
+          "displayName": "Disks",
+          "description": "All, or disk numbers such as 1,2",
+          "required": true,
+          "defaultValue": "All",
+          "type": "Text"
+        },
+        {
+          "name": "SecondaryLabelMask",
+          "displayName": "Label mask",
+          "description": "# is the counter: DATA-##### gives DATA-00001, DATA-00002",
+          "required": false,
+          "defaultValue": "DATA-#####",
+          "type": "Text"
+        },
+        {
+          "name": "SecondaryLabelStart",
+          "displayName": "First number",
+          "description": "Counter for the first disk",
+          "required": false,
+          "defaultValue": "1",
+          "type": "Number"
+        },
+        {
+          "name": "SecondaryFileSystem",
+          "displayName": "File system",
+          "description": "File system for each disk",
+          "required": true,
+          "defaultValue": "NTFS",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "NTFS",
+              "value": "NTFS"
+            },
+            {
+              "displayName": "ReFS",
+              "value": "ReFS"
+            },
+            {
+              "displayName": "exFAT",
+              "value": "exFAT"
+            }
+          ]
+        },
+        {
+          "name": "SecondaryPartitionStyle",
+          "displayName": "Partition style",
+          "description": "GPT works for data disks on UEFI and BIOS devices",
+          "required": true,
+          "defaultValue": "GPT",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "GPT",
+              "value": "GPT"
+            },
+            {
+              "displayName": "MBR",
+              "value": "MBR"
+            }
+          ]
+        },
+        {
+          "name": "SecondaryForceAll",
+          "displayName": "Partition all disks",
+          "description": "Off: only blank disks or disks with an old Windows are wiped; disks that may hold data are skipped. On: every disk except the OS disk is wiped, data and all.",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "SecondaryBusTypeExclusion",
+          "displayName": "Skip bus types (regex)",
+          "description": "Bus types never formatted",
+          "required": false,
+          "defaultValue": "^USB$",
+          "type": "Text"
+        },
+        {
+          "name": "SecondaryMinimumDiskSizeGB",
+          "displayName": "Minimum size (GB)",
+          "description": "Smaller disks are skipped (e.g. cache modules)",
+          "required": false,
+          "defaultValue": "32",
+          "type": "Number"
+        },
+        {
+          "name": "SecondaryOSDisk",
+          "displayName": "OS disk",
+          "description": "Blank uses OSDDiskIndex from Partition OS disk, or the disk holding S:",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "SecondaryPreviewOnly",
+          "displayName": "Preview only",
+          "description": "Log what would be formatted without changing any disk",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "PartitionSecondaryDisks.ps1",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1794778358,
+      "lastModifiedDate": 1794778358
+    }
+  ],
+  "createdDate": 1794778358,
+  "lastModifiedDate": 1794778358
+}

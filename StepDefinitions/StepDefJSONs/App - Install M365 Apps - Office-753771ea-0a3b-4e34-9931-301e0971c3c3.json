@@ -1,1 +1,285 @@
-{"id":"753771ea-0a3b-4e34-9931-301e0971c3c3","name":"App - Install M365 Apps - Office","description":"Installs Microsoft 365 Apps with the selected products and settings using the Office Deployment Tool.","typeName":"App","versions":[{"id":"c28d84fc-b3f4-4d47-bb7d-27685904de0b","stepDefinitionId":"753771ea-0a3b-4e34-9931-301e0971c3c3","versionNo":1,"status":"Active","description":"Downloads the Office Deployment Tool, builds a configuration from the selected products and options, and installs Microsoft 365 Apps in Windows.","options":[{"name":"scriptName","displayName":"scriptName","description":"scriptName","required":true,"defaultValue":"Install-M365Apps.ps1","type":"Script","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"content","displayName":"content","description":"support files","required":true,"defaultValue":"d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab:1","type":"Content","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"M365OfficeSuites","displayName":"Office Suites","description":"Which products and apps do you want to deploy?","required":true,"defaultValue":"","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"Microsoft 365 Apps for Enterprise","value":"O365ProPlusRetail"},{"displayName":"Microsoft 365 Apps for enterprise (no Teams)","value":"O365ProPlusEEANoTeamsRetail"},{"displayName":"Microsoft 365 Apps for business","value":"O365BusinessRetail"},{"displayName":"Microsoft 365 Apps for business (no Teams)","value":"O365BusinessEEANoTeamsRetail"}]},{"name":"M365Visio","displayName":"Visio","description":"Select the version of Visio","required":true,"defaultValue":"None","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"None","value":"None"},{"displayName":"Visio Plan 2","value":"VisioProRetail"},{"displayName":"Visio LTSC Professional 2024 - Volume License","value":"VisioPro2024Volume"},{"displayName":"Visio LTSC Standard 2024 - Volume License","value":"VisioStd2024Volume"},{"displayName":"Visio LTSC Professional 2021 - Volume License","value":"VisioPro2021Volume"},{"displayName":"Visio Standard 2021 - Volume License","value":"VisioStd2021Volume"}]},{"name":"M365Project","displayName":"Project","description":"Select the version of Project","required":true,"defaultValue":"None","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"None","value":"None"},{"displayName":"Project Online Desktop Client","value":"ProjectProRetail"},{"displayName":"Project Professional 2024 - Volume License","value":"ProjectPro2024Volume"},{"displayName":"Project Standard 2024 - Volume License","value":"ProjectStd2024Volume"},{"displayName":"Project Professional 2021 - Volume License","value":"ProjectPro2021Volume"},{"displayName":"Project Standard 2021 - Volume License","value":"ProjectStd2021Volume"}]},{"name":"M365AccessRuntime","displayName":"Access Runtime","description":"Office 365 Access runtime","required":false,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"M365Channel","displayName":"Channel","description":"https://learn.microsoft.com/en-us/microsoft-365-apps/updates/overview-update-channels","required":true,"defaultValue":"Current","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"Current Channel","value":"Current"},{"displayName":"Monthly Enterprise Channel","value":"MonthlyEnterprise"},{"displayName":"Semi-Annual Enterprise Channel","value":"SemiAnnual"}]},{"name":"M365Access","displayName":"Access","description":"Include Access","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"M365OutlookClassic","displayName":"Outlook (classic)","description":"Include Outlook (classic)","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"M365OutlookNew","displayName":"Outlook (new)","description":"Include Outlook (new)","required":false,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"M365OneNote","displayName":"OneNote","description":"Include OneNote","required":false,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"M365Publisher","displayName":"Publisher","description":"Include Publisher","required":false,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"M365PowerPoint","displayName":"Power Point","description":"Include Power Point","required":false,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"M365Skype","displayName":"Skype","description":"Include Skype","required":false,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"M365CompanyValue","displayName":"Company name","description":"Enter the name of your company that should be displayed in Office.","required":true,"defaultValue":"2Pint Labs","type":"Text","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"M365OfficeDeployToolKitURL","displayName":"Office Deployment Toolkit URL","description":"You can get the latest URL from this page: https://www.microsoft.com/en-us/download/details.aspx?id=49117","required":true,"defaultValue":"https://download.microsoft.com/download/6c1eeb25-cf8b-41d9-8d0d-cc1dbc032140/officedeploymenttool_19029-20136.exe","type":"Text","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]}],"validators":null,"createdDate":1785965240,"lastModifiedDate":1785965240}],"versionsCount":0,"createdDate":1785965240,"lastModifiedDate":1785965240,"readOnly":false,"tags":null}
+{
+  "id": "753771ea-0a3b-4e34-9931-301e0971c3c3",
+  "name": "App - Install M365 Apps - Office",
+  "description": "Installs Microsoft 365 Apps with the selected products and settings using the Office Deployment Tool.",
+  "typeName": "App",
+  "versions": [
+    {
+      "id": "c28d84fc-b3f4-4d47-bb7d-27685904de0b",
+      "stepDefinitionId": "753771ea-0a3b-4e34-9931-301e0971c3c3",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Downloads the Office Deployment Tool, builds a configuration from the selected products and options, and installs Microsoft 365 Apps in Windows.",
+      "options": [
+        {
+          "name": "scriptName",
+          "displayName": "scriptName",
+          "description": "scriptName",
+          "required": true,
+          "defaultValue": "if ($env:SystemDrive -eq \"X:\"){\r\n    Write-Host \"Running in WinPE, this step requires a full Windows environment to run properly.\"\r\n    exit 0\r\n}\r\n#Pull Vars from TS:\r\ntry {\r\n    Import-Module DeployR.Utility\r\n}\r\ncatch {}\r\n\r\n\r\n#region functions\r\n\r\nfunction Write-CMTraceLog {\r\n    [CmdletBinding()]\r\n    Param (\r\n    [Parameter(Mandatory=$false)]\r\n    $Message,\r\n    \r\n    [Parameter(Mandatory=$false)]\r\n    $ErrorMessage,\r\n    \r\n    [Parameter(Mandatory=$false)]\r\n    $Component = \"M365\",\r\n    \r\n    [Parameter(Mandatory=$false)]\r\n    [int]$Type,\r\n    \r\n    [Parameter(Mandatory=$false)]\r\n    $LogFile = \"C:\\windows\\temp\\M365_Install.log\"\r\n    )\r\n    <#\r\n    Type: 1 = Normal, 2 = Warning (yellow), 3 = Error (red)\r\n    #>\r\n    $Time = Get-Date -Format \"HH:mm:ss.ffffff\"\r\n    $Date = Get-Date -Format \"MM-dd-yyyy\"\r\n    \r\n    $LogFileFolderPath = Split-Path -Path $LogFile -Parent\r\n    if (!(Test-Path -Path $LogFileFolderPath)) {\r\n        New-Item -ItemType Directory -Path $LogFileFolderPath -Force | Out-Null\r\n    }\r\n    \r\n    if ($ErrorMessage -ne $null) {$Type = 3}\r\n    if ($Component -eq $null) {$Component = \" \"}\r\n    if ($Type -eq $null) {$Type = 1}\r\n    \r\n    $LogMessage = \"<![LOG[$Message $ErrorMessage\" + \"]LOG]!><time=`\"$Time`\" date=`\"$Date`\" component=`\"$Component`\" context=`\"`\" type=`\"$Type`\" thread=`\"`\" file=`\"`\">\"\r\n    $LogMessage | Out-File -Append -Encoding UTF8 -FilePath $LogFile\r\n}\r\n\r\n#Used to set Exit Code in way that CM registers\r\nfunction ExitWithCode\r\n{\r\n    param\r\n    (\r\n    $exitcode\r\n    )\r\n    \r\n    $host.SetShouldExit($exitcode)\r\n    exit\r\n}\r\n#endregion functions\r\n\r\n\r\n\r\n# Get the provided variables\r\nif (Get-Module -name \"DeployR.Utility\"){\r\n    \r\n    $Project = ${TSEnv:M365Project}\r\n    $Visio = ${TSEnv:M365Visio}\r\n    $Access = ${TSEnv:M365Access}\r\n    $AccessRuntime = ${TSEnv:M365AccessRuntime}\r\n    $IncludePublisher = ${TSEnv:M365Publisher}\r\n    $IncludeOneNote = ${TSEnv:M365OneNote}\r\n    $IncludeSkype = ${TSEnv:M365Skype}\r\n    $IncludeOutlookClassic = ${TSEnv:M365OutlookClassic}\r\n    $IncludeOutlookNew = ${TSEnv:M365OutlookNew}\r\n    $IncludePowerPoint = ${TSEnv:M365PowerPoint}\r\n    #$IncludeBing = ${TSEnv:M365Bing}\r\n    $SharedComputerLicensing = ${TSEnv:M365SharedComputerLicensing}\r\n    $AUTOACTIVATE = ${TSEnv:M365AUTOACTIVATE}\r\n    $PinIconsToTaskbar = ${TSEnv:M365PinIconsToTaskbar}\r\n    $DeviceBasedLicensing = ${TSEnv:M365DeviceBasedLicensing}\r\n    $Channel = ${TSEnv:M365Channel}\r\n    $Language = ${TSEnv:M365Language}\r\n    $SetLanguageDefault = ${TSEnv:M365SetLanguageDefault}\r\n    $CompanyValue = ${TSEnv:M365CompanyValue}\r\n    $OfficeDeployToolKitURL = ${TSEnv:M365OfficeDeployToolKitURL}\r\n\r\n}\r\nelse{\r\n    $Access = \"false\"\r\n    $Project = \"ProjectStd2021Volume\"\r\n    $Visio = \"VisioPro2024Volume\"\r\n    $AccessRuntime = \"false\"\r\n    $IncludePublisher = \"false\"\r\n    $IncludeOneNote = \"true\"\r\n    $IncludeSkype = \"false\"\r\n    $IncludeOutlookClassic = \"false\"\r\n    $IncludeOutlookNew = \"true\"\r\n    $IncludePowerPoint = \"true\"\r\n    #$IncludeBing = \"true\"\r\n    $SharedComputerLicensing = \"false\"\r\n    $AUTOACTIVATE = \"true\"\r\n    $PinIconsToTaskbar = \"true\"\r\n    $DeviceBasedLicensing = \"false\"\r\n    $Channel = \"Current\"\r\n    $Language = \"MatchOS\"\r\n    $SetLanguageDefault = \"false\"\r\n    $CompanyValue = \"2PintLabs\"\r\n    $OfficeDeployToolKitURL = \"https://download.microsoft.com/download/6c1eeb25-cf8b-41d9-8d0d-cc1dbc032140/officedeploymenttool_19029-20136.exe\"\r\n}\r\n\r\n$SourceDir = Get-Location\r\n$M365Cache = \"C:\\windows\\Temp\\M365_Cache\" #Sets Registry Location used for Toast Notification\r\n$ScriptVer = \"25.08.28.01\"\r\n\r\n\r\n    \r\n\r\n\r\n\r\n\r\nWrite-CMTraceLog -Message \"=====================================================\" -Type 1 -Component \"o365script\"\r\nWrite-CMTraceLog -Message \"Starting Script version $ScriptVer...\" -Type 1 -Component \"o365script\"\r\nWrite-CMTraceLog -Message \"=====================================================\" -Type 1 -Component \"o365script\"\r\n\r\n#Report Variables\r\nWrite-Host \"=====================================================\"\r\nWrite-Host \"Starting M365 Install Script Version: $ScriptVer...\"\r\nWrite-Host \"=====================================================\"\r\nWrite-Host \"\"\r\nWrite-Host \"Reporting Variables\"\r\nWrite-Host \"Project = $Project\"\r\nWrite-Host \"Visio = $Visio\"\r\nWrite-Host \"Access = $Access\"\r\nWrite-Host \"AccessRuntime = $AccessRuntime\"\r\nWrite-Host \"IncludePublisher = $IncludePublisher\"\r\nWrite-Host \"IncludeOneNote = $IncludeOneNote\"\r\nWrite-Host \"IncludeSkype = $IncludeSkype\"\r\nWrite-Host \"IncludeOutlook = $IncludeOutlook\"\r\nWrite-Host \"IncludePowerPoint = $IncludePowerPoint\"\r\n#\"IncludeBing\" = $IncludeBing\r\nWrite-Host \"SharedComputerLicensing = $SharedComputerLicensing\"\r\nWrite-Host \"AUTOACTIVATE = $AUTOACTIVATE\"\r\nWrite-Host \"PinIconsToTaskbar = $PinIconsToTaskbar\"\r\nWrite-Host \"DeviceBasedLicensing = $DeviceBasedLicensing\"\r\nWrite-Host \"Channel = $Channel\"\r\nWrite-Host \"Language = $Language\"\r\nWrite-Host \"SetLanguageDefault = $SetLanguageDefault\"\r\nWrite-Host \"CompanyValue = $CompanyValue\"\r\nWrite-Host \"OfficeDeployToolKitURL = $OfficeDeployToolKitURL\"\r\n\r\n\r\n#Download Office Deployment ToolKit & Extract\r\n$tempDownloadPath = $M365Cache\r\nif (!(Test-Path $M365Cache)) {\r\n    New-Item -ItemType Directory -Path $M365Cache -Force | Out-Null\r\n}\r\n\r\nWrite-Host \"Downloading Office Deployment ToolKit from $OfficeDeployToolKitURL to $tempDownloadPath\"\r\nWrite-CMTraceLog -Message \"Downloading Office Deployment ToolKit from $OfficeDeployToolKitURL to $tempDownloadPath\" -Type 1 -Component \"o365script\"\r\ntry {\r\n    $destFile = Request-DeployRCustomContent -ContentName \"M365\" -ContentFriendlyName \"Office Deployment ToolKit\" -URL $URL -DestinationPath $tempDownloadPath -ErrorAction SilentlyContinue\r\n    $GetItemOutFile = Get-Item $destFile\r\n    $ToolKitFile = $GetItemOutFile.FullName\r\n    \r\n} catch {\r\n    $ToolKitFile = \"$tempDownloadPath\\officedeploymenttool.exe\"\r\n    Invoke-WebRequest -Uri $OfficeDeployToolKitURL -OutFile $ToolKitFile -ErrorAction SilentlyContinue\r\n}\r\nWrite-Host \"Extracting Office Deployment ToolKit to $M365Cache\"\r\nWrite-CMTraceLog -Message \"Extracting Office Deployment ToolKit to $M365Cache\" -Type 1 -Component \"o365script\"\r\nStart-Process -FilePath $ToolKitFile -ArgumentList \"/quiet /extract:$M365Cache\" -Wait -NoNewWindow\r\n\r\n#Create XML (Configuration.XML) if Install Mode (Not PreCache Mode)\r\n\r\n[XML]$XML = @\"\r\n<Configuration Host=\"cm\">\r\n    <Info Description=\"Customized Office 365\" />\r\n    <Add OfficeClientEdition=\"64\" Channel=\"SemiAnnual\" OfficeMgmtCOM=\"TRUE\" ForceUpgrade=\"TRUE\">\r\n    <Product ID=\"O365ProPlusRetail\">\r\n    <Language ID=\"MatchOS\" />\r\n    <ExcludeApp ID=\"Groove\" />\r\n    <ExcludeApp ID=\"OneDrive\" />\r\n    </Product>\r\n    </Add>\r\n    <Property Name=\"SharedComputerLicensing\" Value=\"0\" />\r\n    <Property Name=\"PinIconsToTaskbar\" Value=\"FALSE\" />\r\n    <Property Name=\"SCLCacheOverride\" Value=\"0\" />\r\n    <Property Name=\"AUTOACTIVATE\" Value=\"1\" />\r\n    <Property Name=\"FORCEAPPSHUTDOWN\" Value=\"TRUE\" />\r\n    <Property Name=\"DeviceBasedLicensing\" Value=\"0\" />\r\n    <RemoveMSI />\r\n    <AppSettings>\r\n    <Setup Name=\"Company\" Value=\"Your Company Here\" />\r\n    <User Key=\"software\\microsoft\\office\\16.0\\excel\\options\" Name=\"defaultformat\" Value=\"51\" Type=\"REG_DWORD\" App=\"excel16\" Id=\"L_SaveExcelfilesas\" />\r\n    <User Key=\"software\\microsoft\\office\\16.0\\powerpoint\\options\" Name=\"defaultformat\" Value=\"27\" Type=\"REG_DWORD\" App=\"ppt16\" Id=\"L_SavePowerPointfilesas\" />\r\n    <User Key=\"software\\microsoft\\office\\16.0\\word\\options\" Name=\"defaultformat\" Value=\"\" Type=\"REG_SZ\" App=\"word16\" Id=\"L_SaveWordfilesas\" />\r\n    </AppSettings>\r\n    <Display Level=\"Basic\" AcceptEULA=\"TRUE\" />\r\n</Configuration>\r\n\"@\r\n\r\n\r\n\r\n\r\n#Change Channel\r\n$xml.Configuration.Add.SetAttribute(\"Channel\",\"$Channel\")\r\nWrite-CMTraceLog -Message \"Setting Office Channel to $Channel\" -Type 1 -Component \"o365script\"\r\n\r\n$XML.Configuration.AppSettings.Setup.SetAttribute(\"Value\", \"$CompanyValue\")\r\nWrite-CMTraceLog -Message \"Setting Setup Company name to $CompanyValue\" -Type 1 -Component \"o365script\"\r\n\r\nif ($SharedComputerLicensing -eq \"true\")\r\n{\r\n    #Change SharedComputerLicensing to 1\r\n    ($xml.Configuration.Property | Where-Object {$_.Name -eq \"SharedComputerLicensing\"}).SetAttribute(\"Value\",\"1\")\r\n}\r\n\r\nif ($AUTOACTIVATE -eq \"true\")\r\n{\r\n    #Change AUTOACTIVATE to 1\r\n    ($xml.Configuration.Property | Where-Object {$_.Name -eq \"AUTOACTIVATE\"}).SetAttribute(\"Value\",\"1\")\r\n}\r\n\r\nif ($PinIconsToTaskbar -eq \"true\")\r\n{\r\n    #Change PinIconsToTaskbar to TRUE\r\n    ($xml.Configuration.Property | Where-Object {$_.Name -eq \"PinIconsToTaskbar\"}).SetAttribute(\"Value\",\"TRUE\")\r\n}\r\n\r\nif ($DeviceBasedLicensing -eq \"true\")\r\n{\r\n    #Change DeviceBasedLicensing to 1\r\n    ($xml.Configuration.Property | Where-Object {$_.Name -eq \"DeviceBasedLicensing\"}).SetAttribute(\"Value\",\"1\")\r\n}\r\n\r\n\r\nif ($Project -ne \"none\")\r\n{\r\n    if ($Project -eq 'ProjectPro2024Volume'){\r\n        $PIDKEY = 'FQQ23-N4YCY-73HQ3-FM9WC-76HF4'\r\n    }\r\n    elseif ($Project -eq 'ProjectStd2024Volume') {\r\n        $PIDKEY = 'PD3TT-NTHQQ-VC7CY-MFXK3-G87F8'\r\n    }\r\n    elseif ($Project -eq 'ProjectPro2021Volume') {\r\n        $PIDKEY = 'FTNWT-C6WBT-8HMGF-K9PRX-QV9H8'\r\n    }\r\n    elseif ($Project -eq 'ProjectStd2021Volume') {\r\n        $PIDKEY = 'J2JDC-NJCYY-9RGQ4-YXWMH-T3D4T'\r\n    }\r\n    $newProductElement = $xml.CreateElement(\"Product\")\r\n    $newProductApp = $xml.Configuration.Add.AppendChild($newProductElement)\r\n    $newProductApp.SetAttribute(\"ID\",\"$Project\")\r\n    $newProductApp.SetAttribute(\"PIDKEY\",\"$PIDKEY\")\r\n    $newXmlNameElement = $newProductElement.AppendChild($xml.CreateElement(\"Language\"))\r\n    $newXmlNameElement.SetAttribute(\"ID\",\"en-us\")\r\n    $newXmlNameElement = $newProductElement.AppendChild($xml.CreateElement(\"ExcludeApp\"))\r\n    $newXmlNameElement.SetAttribute(\"ID\",\"Groove\")\r\n    $newXmlNameElement = $newProductElement.AppendChild($xml.CreateElement(\"ExcludeApp\"))\r\n    $newXmlNameElement.SetAttribute(\"ID\",\"OneDrive\")    \r\n    Write-CMTraceLog -Message \"Adding $Project to Install XML\" -Type 1 -Component \"o365script\"\r\n}  \r\n\r\n\r\nif ($Visio -ne \"none\")\r\n{\r\n    if ($Visio -eq 'VisioPro2024Volume'){\r\n        $PIDKEY = 'B7TN8-FJ8V3-7QYCP-HQPMV-YY89G'\r\n    }\r\n    elseif ($Visio -eq 'VisioStd2024Volume') {\r\n        $PIDKEY = 'JMMVY-XFNQC-KK4HK-9H7R3-WQQTV'\r\n    }\r\n    elseif ($Visio -eq 'VisioPro2021Volume') {\r\n        $PIDKEY = 'KNH8D-FGHT4-T8RK3-CTDYJ-K2HT4'\r\n    }\r\n    elseif ($Visio -eq 'VisioStd2021Volume') {\r\n        $PIDKEY = 'MJVNY-BYWPY-CWV6J-2RKRT-4M8QG'\r\n    }\r\n\r\n    $newProductElement = $xml.CreateElement(\"Product\")\r\n    $newProductApp = $xml.Configuration.Add.AppendChild($newProductElement)\r\n    $newProductApp.SetAttribute(\"ID\",\"$Visio\")\r\n    $newProductApp.SetAttribute(\"PIDKEY\",\"$PIDKEY\")\r\n    $newXmlNameElement = $newProductElement.AppendChild($xml.CreateElement(\"Language\"))\r\n    $newXmlNameElement.SetAttribute(\"ID\",\"en-us\")\r\n    $newXmlNameElement = $newProductElement.AppendChild($xml.CreateElement(\"ExcludeApp\"))\r\n    $newXmlNameElement.SetAttribute(\"ID\",\"Groove\")\r\n    $newXmlNameElement = $newProductElement.AppendChild($xml.CreateElement(\"ExcludeApp\"))\r\n    $newXmlNameElement.SetAttribute(\"ID\",\"OneDrive\")     \r\n    Write-CMTraceLog -Message \"Adding Visio Pro to Install XML\" -Type 1 -Component \"o365script\"\r\n}\r\n\r\n\r\n\r\nif ($AccessRuntime -eq \"true\")\r\n{\r\n    $newProductElement = $xml.CreateElement(\"Product\")\r\n    $newProductApp = $xml.Configuration.Add.AppendChild($newProductElement)\r\n    $newProductApp.SetAttribute(\"ID\",\"AccessRuntimeRetail\")\r\n    $newXmlNameElement = $newProductElement.AppendChild($xml.CreateElement(\"Language\"))\r\n    $newXmlNameElement.SetAttribute(\"ID\",\"en-us\")\r\n    $newXmlNameElement = $newProductElement.AppendChild($xml.CreateElement(\"ExcludeApp\"))\r\n    $newXmlNameElement.SetAttribute(\"ID\",\"Groove\")\r\n    $newXmlNameElement = $newProductElement.AppendChild($xml.CreateElement(\"ExcludeApp\"))\r\n    $newXmlNameElement.SetAttribute(\"ID\",\"OneDrive\")    \r\n    Write-CMTraceLog -Message \"Adding Access Runtime to Install XML\" -Type 1 -Component \"o365script\"\r\n}  \r\n\r\n#Don't Remove Access from XML if Previously Installed or Called from Param\r\nif ($Access -eq \"false\")\r\n{\r\n    $newProductAttributes = $xml.Configuration.Add.Product\r\n    foreach ($newproduct in $newProductAttributes)\r\n    {\r\n        $newXmlNameElement = $newproduct.AppendChild($xml.CreateElement(\"ExcludeApp\"))\r\n        $newXmlNameElement.SetAttribute(\"ID\",\"Access\")\r\n    }\r\n    Write-CMTraceLog -Message \"Removing Access from Install XML\" -Type 1 -Component \"o365script\"\r\n}\r\nelse{Write-CMTraceLog -Message \"Adding Access To Install XML\" -Type 1 -Component \"o365script\"}\r\n\r\n#If Include OneNote\r\nif ($IncludeOneNote -eq \"false\")\r\n{\r\n    $newProductAttributes = $xml.Configuration.Add.Product\r\n    foreach ($newproduct in $newProductAttributes)\r\n    {\r\n        $newXmlNameElement = $newproduct.AppendChild($xml.CreateElement(\"ExcludeApp\"))\r\n        $newXmlNameElement.SetAttribute(\"ID\",\"OneNote\")\r\n    }\r\n    Write-CMTraceLog -Message \"Removing OneNote from Install XML\" -Type 1 -Component \"o365script\"\r\n}\r\n\r\n#If Include Skype\r\nif ($IncludeSkype -eq \"false\")\r\n{\r\n    $newProductAttributes = $xml.Configuration.Add.Product\r\n    foreach ($newproduct in $newProductAttributes)\r\n    {\r\n        $newXmlNameElement = $newproduct.AppendChild($xml.CreateElement(\"ExcludeApp\"))\r\n        $newXmlNameElement.SetAttribute(\"ID\",\"lync\")\r\n    }\r\n    Write-CMTraceLog -Message \"Removing Skype from Install XML\" -Type 1 -Component \"o365script\"\r\n}\r\n#If Include Publisher\r\nif ($IncludePublisher -eq \"false\")\r\n{\r\n    $newProductAttributes = $xml.Configuration.Add.Product\r\n    foreach ($newproduct in $newProductAttributes)\r\n    {\r\n        $newXmlNameElement = $newproduct.AppendChild($xml.CreateElement(\"ExcludeApp\"))\r\n        $newXmlNameElement.SetAttribute(\"ID\",\"Publisher\")\r\n    }\r\n    Write-CMTraceLog -Message \"Removing Publisher from Install XML\" -Type 1 -Component \"o365script\"\r\n}\r\n\r\n#If Include Outlook Classic\r\nif ($IncludeOutlookClassic -eq \"false\")\r\n{\r\n    $newProductAttributes = $xml.Configuration.Add.Product\r\n    foreach ($newproduct in $newProductAttributes)\r\n    {\r\n        $newXmlNameElement = $newproduct.AppendChild($xml.CreateElement(\"ExcludeApp\"))\r\n        $newXmlNameElement.SetAttribute(\"ID\",\"Outlook\")\r\n    }\r\n    Write-CMTraceLog -Message \"Removing Outlook from Install XML\" -Type 1 -Component \"o365script\"\r\n}\r\n#If Include Outlook New\r\nif ($IncludeOutlookNew -eq \"false\")\r\n{\r\n    $newProductAttributes = $xml.Configuration.Add.Product\r\n    foreach ($newproduct in $newProductAttributes)\r\n    {\r\n        $newXmlNameElement = $newproduct.AppendChild($xml.CreateElement(\"ExcludeApp\"))\r\n        $newXmlNameElement.SetAttribute(\"ID\",\"OutlookForWindows\")\r\n    }\r\n    Write-CMTraceLog -Message \"Removing Outlook from Install XML\" -Type 1 -Component \"o365script\"\r\n}\r\n#If Include PowerPoint\r\nif ($IncludePowerPoint -eq \"false\")\r\n{\r\n    $newProductAttributes = $xml.Configuration.Add.Product\r\n    foreach ($newproduct in $newProductAttributes)\r\n    {\r\n        $newXmlNameElement = $newproduct.AppendChild($xml.CreateElement(\"ExcludeApp\"))\r\n        $newXmlNameElement.SetAttribute(\"ID\",\"PowerPoint\")\r\n    }\r\n    Write-CMTraceLog -Message \"Removing PowerPoint from Install XML\" -Type 1 -Component \"o365script\"\r\n}\r\n<#If Exclude Bing\r\nif ($ExcludeBing -eq \"true\")\r\n{\r\n    $newProductAttributes = $xml.Configuration.Add.Product\r\n    foreach ($newproduct in $newProductAttributes)\r\n    {\r\n        $newXmlNameElement = $newproduct.AppendChild($xml.CreateElement(\"ExcludeApp\"))\r\n        $newXmlNameElement.SetAttribute(\"ID\",\"Bing\")\r\n    }\r\n    Write-CMTraceLog -Message \"Removing BBing from Install XML\" -Type 1 -Component \"o365script\"\r\n}\r\n#>\r\n\r\n<#add additional languages to download\r\nIn the install command, if you leave out -Language, it will default to en-us\r\nIf you pick a different language like fr-fr, it will set that as default, but still include en-us\r\n#>\r\nif ($Language)\r\n{\r\n    Write-CMTraceLog -Message \"Language Param detected, added $Language to XML\" -Type 1 -Component \"o365script\"\r\n    if ($SetLanguageDefault)#Set Default language to the Language Specified\r\n    {\r\n        Write-CMTraceLog -Message \" LanguageDefault Param detected, set $Language to Default\" -Type 1 -Component \"o365script\"\r\n        $CurrentProductAttributeLang = $xml.Configuration.Add.Product\r\n        foreach ($currentproduct in $CurrentProductAttributeLang)\r\n        {\r\n            $newXmlNameElement = $currentproduct.Language\r\n            $newXmlNameElement.SetAttribute(\"ID\",\"$Language\")\r\n        }\r\n        #Include English in the install if you picked a different language as your default\r\n        if (!($Language -eq \"en-us\"))\r\n        {\r\n            Write-CMTraceLog -Message \" LanguageDefault Param detected, appending en-us to XML\" -Type 1 -Component \"o365script\"\r\n            $newProductAttributeLang = $xml.Configuration.Add.Product\r\n            foreach ($newproduct in $newProductAttributeLang)\r\n            {\r\n                $newXmlNameElement = $newproduct.AppendChild($xml.CreateElement(\"Language\"))\r\n                $newXmlNameElement.SetAttribute(\"ID\",\"en-us\")\r\n            }\r\n        }\r\n    }\r\n    else #Append Language, leaving English as Default\r\n    {\r\n        Write-CMTraceLog -Message \" LanguageDefault Param NOT detected, appending $Language to XML\" -Type 1 -Component \"o365script\"\r\n        $newProductAttributeLang = $xml.Configuration.Add.Product\r\n        foreach ($newproduct in $newProductAttributeLang)\r\n        {\r\n            $newXmlNameElement = $newproduct.AppendChild($xml.CreateElement(\"Language\"))\r\n            $newXmlNameElement.SetAttribute(\"ID\",\"$Language\")\r\n        }\r\n    }\r\n}\r\n\r\n\r\n\r\nWrite-CMTraceLog -Message \"Creating XML file: $(\"$M365Cache\\configuration.xml\")\" -Type 1 -Component \"o365script\"\r\n$xml.Save(\"$M365Cache\\configuration.xml\")\r\n\r\n\r\nWrite-CMTraceLog -Message \"Starting Office 365 Install\" -Type 1 -Component \"o365script\"\r\nWrite-Host \"Starting Office 365 Install, this may take a while...\"\r\n$InstallOffice = Start-Process -FilePath $M365Cache\\setup.exe -ArgumentList \"/configure $M365Cache\\configuration.xml\" -PassThru -WindowStyle Hidden\r\n$OfficeInstallCode = $InstallOffice.ExitCode\r\n\r\nStart-Sleep -Seconds 60\r\n#Look for the sub process called setup that Office triggers, and monitor that until it finishes\r\n$setupProcess = Get-Process -Name \"setup\" -ErrorAction SilentlyContinue\r\nif ($setupProcess) {\r\n    Write-Host \"Monitoring Office setup process...\"\r\n    $setupProcess | Wait-Process\r\n}\r\n\r\nWrite-Host \"Finished Office 365 Install with code: $OfficeInstallCode\"\r\nWrite-CMTraceLog -Message \"Finished Office Install with code: $OfficeInstallCode\" -Type 1 -Component \"o365script\"\r\nStart-Sleep -Seconds 5\r\nWrite-CMTraceLog -Message \"Stopping OfficeC2RClient process\" -Type 1 -Component \"o365script\"\r\nWrite-Host \"Stopping OfficeC2RClient process\"\r\nGet-Process -name OfficeC2RClient | Stop-Process -Force\r\n\r\n\r\n\r\n",
+          "type": "Script",
+          "contentItemPurpose": "Other",
+          "hidden": true,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "M365OfficeSuites",
+          "displayName": "Office Suites",
+          "description": "Which products and apps do you want to deploy?",
+          "required": true,
+          "defaultValue": "",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "Microsoft 365 Apps for Enterprise",
+              "value": "O365ProPlusRetail"
+            },
+            {
+              "displayName": "Microsoft 365 Apps for enterprise (no Teams)",
+              "value": "O365ProPlusEEANoTeamsRetail"
+            },
+            {
+              "displayName": "Microsoft 365 Apps for business",
+              "value": "O365BusinessRetail"
+            },
+            {
+              "displayName": "Microsoft 365 Apps for business (no Teams)",
+              "value": "O365BusinessEEANoTeamsRetail"
+            }
+          ]
+        },
+        {
+          "name": "M365Visio",
+          "displayName": "Visio",
+          "description": "Select the version of Visio",
+          "required": true,
+          "defaultValue": "None",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "None",
+              "value": "None"
+            },
+            {
+              "displayName": "Visio Plan 2",
+              "value": "VisioProRetail"
+            },
+            {
+              "displayName": "Visio LTSC Professional 2024 - Volume License",
+              "value": "VisioPro2024Volume"
+            },
+            {
+              "displayName": "Visio LTSC Standard 2024 - Volume License",
+              "value": "VisioStd2024Volume"
+            },
+            {
+              "displayName": "Visio LTSC Professional 2021 - Volume License",
+              "value": "VisioPro2021Volume"
+            },
+            {
+              "displayName": "Visio Standard 2021 - Volume License",
+              "value": "VisioStd2021Volume"
+            }
+          ]
+        },
+        {
+          "name": "M365Project",
+          "displayName": "Project",
+          "description": "Select the version of Project",
+          "required": true,
+          "defaultValue": "None",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "None",
+              "value": "None"
+            },
+            {
+              "displayName": "Project Online Desktop Client",
+              "value": "ProjectProRetail"
+            },
+            {
+              "displayName": "Project Professional 2024 - Volume License",
+              "value": "ProjectPro2024Volume"
+            },
+            {
+              "displayName": "Project Standard 2024 - Volume License",
+              "value": "ProjectStd2024Volume"
+            },
+            {
+              "displayName": "Project Professional 2021 - Volume License",
+              "value": "ProjectPro2021Volume"
+            },
+            {
+              "displayName": "Project Standard 2021 - Volume License",
+              "value": "ProjectStd2021Volume"
+            }
+          ]
+        },
+        {
+          "name": "M365AccessRuntime",
+          "displayName": "Access Runtime",
+          "description": "Office 365 Access runtime",
+          "required": false,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "M365Channel",
+          "displayName": "Channel",
+          "description": "https://learn.microsoft.com/en-us/microsoft-365-apps/updates/overview-update-channels",
+          "required": true,
+          "defaultValue": "Current",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "Current Channel",
+              "value": "Current"
+            },
+            {
+              "displayName": "Monthly Enterprise Channel",
+              "value": "MonthlyEnterprise"
+            },
+            {
+              "displayName": "Semi-Annual Enterprise Channel",
+              "value": "SemiAnnual"
+            }
+          ]
+        },
+        {
+          "name": "M365Access",
+          "displayName": "Access",
+          "description": "Include Access",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "M365OutlookClassic",
+          "displayName": "Outlook (classic)",
+          "description": "Include Outlook (classic)",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "M365OutlookNew",
+          "displayName": "Outlook (new)",
+          "description": "Include Outlook (new)",
+          "required": false,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "M365OneNote",
+          "displayName": "OneNote",
+          "description": "Include OneNote",
+          "required": false,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "M365Publisher",
+          "displayName": "Publisher",
+          "description": "Include Publisher",
+          "required": false,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "M365PowerPoint",
+          "displayName": "Power Point",
+          "description": "Include Power Point",
+          "required": false,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "M365Skype",
+          "displayName": "Skype",
+          "description": "Include Skype",
+          "required": false,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "M365CompanyValue",
+          "displayName": "Company name",
+          "description": "Enter the name of your company that should be displayed in Office.",
+          "required": true,
+          "defaultValue": "2Pint Labs",
+          "type": "Text",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "M365OfficeDeployToolKitURL",
+          "displayName": "Office Deployment Toolkit URL",
+          "description": "You can get the latest URL from this page: https://www.microsoft.com/en-us/download/details.aspx?id=49117",
+          "required": true,
+          "defaultValue": "https://download.microsoft.com/download/6c1eeb25-cf8b-41d9-8d0d-cc1dbc032140/officedeploymenttool_19029-20136.exe",
+          "type": "Text",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        }
+      ],
+      "validators": null,
+      "createdDate": 1785965240,
+      "lastModifiedDate": 1785965240
+    }
+  ],
+  "versionsCount": 0,
+  "createdDate": 1785965240,
+  "lastModifiedDate": 1785965240,
+  "readOnly": false,
+  "tags": null
+}

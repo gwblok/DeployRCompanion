@@ -1,0 +1,58 @@
+{
+  "id": "1342db53-0402-4333-bd81-5cf47a8275d7",
+  "name": "Remove apps",
+  "description": "Removes Appx apps whose names match the include pattern and not the exclude pattern. In Windows PE (after Apply OS) it removes provisioned apps from the applied OS; in the full OS it also removes them for existing users.",
+  "readOnly": false,
+  "typeName": "RemoveAppx",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "c2f19d61-383d-4772-b210-5b09c30516ca",
+      "stepDefinitionId": "1342db53-0402-4333-bd81-5cf47a8275d7",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "AppxInclude",
+          "displayName": "Include (regex)",
+          "description": "Apps to remove, one regex per line, matched case-insensitively against the app name (e.g. Microsoft.BingNews)",
+          "required": true,
+          "defaultValue": ".*Bing.*\n.*Skype.*\n.*Communi.*\n.*Zune.*\n.*Solit.*\n.*Clip.*Champ.*\n.*To.*Do.*\n.*Games.*\n.*3D.*\n.*Xboxapp.*\n.*Feedback.*\n.*Messaging.*\n.*Gethelp.*\n.*Mixed.*\n.*Microsoft\\.MicrosoftOfficeHub.*\n.*OneNote.*\n.*Microsoft\\.People.*\n.*Movies.*\n.*Microsoft\\.ZuneMusic.*\n.*Microsoft\\.Windows\\.HolographicFirstRun.*\n.*Microsoft\\.Oneconnect.*\n.*Microsoft\\.Getstarted.*\n.*Microsoft\\.ZuneVideo.*",
+          "type": "LargeText"
+        },
+        {
+          "name": "AppxExclude",
+          "displayName": "Exclude (regex)",
+          "description": "Apps to keep even when they match Include, one regex per line",
+          "required": false,
+          "defaultValue": "^Microsoft\\.WindowsStore$\n^Microsoft\\.StorePurchaseApp$\n^Microsoft\\.DesktopAppInstaller$\n^Microsoft\\.SecHealthUI$\n^Microsoft\\.VCLibs\n^Microsoft\\.UI\\.Xaml\n^Microsoft\\.NET\\.Native\n^Microsoft\\.WindowsAppRuntime",
+          "type": "LargeText"
+        },
+        {
+          "name": "AppxPreviewOnly",
+          "displayName": "Preview only",
+          "description": "Log what would be removed without removing anything",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "RemoveAppx.ps1",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1794509852,
+      "lastModifiedDate": 1794509852
+    }
+  ],
+  "createdDate": 1794509852,
+  "lastModifiedDate": 1794509852
+}

@@ -1,1 +1,97 @@
-{"id":"3068fdcb-7269-45e5-a369-a6285a8a5ec2","name":"Customize - Configure User Explorer Defaults","description":"Sets Explorer Options for the User","typeName":"Windows Customization","versions":[{"id":"95932add-fb3b-4c9d-b280-aee2d23f97af","stepDefinitionId":"3068fdcb-7269-45e5-a369-a6285a8a5ec2","versionNo":1,"status":"Active","description":"Configures Explorer visibility for extensions, hidden and system files, and desktop Spotlight settings.","options":[{"name":"ExplorerShowFileExtensions","displayName":"Show File Extensions","description":"Unchecks the box for \"Hide extensions for known file types\"","required":true,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"ExplorerShowHiddenFolders","displayName":"Show Hidden Folders","description":"Enables the \"Show hidden files, folder, and drives\" option","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"ExplorerShowSystemFiles","displayName":"Show Protected Files","description":"Unchecks the box \"Hide protected operating system files\"","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"ScriptName","displayName":"ScriptName","description":"ScriptName","required":true,"defaultValue":"Set-UserExplorerSettings.ps1","type":"Script","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"Content","displayName":"Content","description":"Content","required":false,"defaultValue":"d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab:1","type":"Content","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"HideLearnMoreAboutThisPicture","displayName":"Hide Learn More About This Picture","description":"This will remove the Learn More about this picture icon on the Desktop in Windows 11","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"DisableSpotlightCollectionOnDesktop","displayName":"Disable Windows Spotlight for Desktop","description":"Disable Windows Spotlight for Desktop","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]}],"validators":null,"createdDate":1785965240,"lastModifiedDate":1785965240}],"versionsCount":0,"createdDate":1785965240,"lastModifiedDate":1785965240,"readOnly":false,"tags":null}
+{
+  "id": "3068fdcb-7269-45e5-a369-a6285a8a5ec2",
+  "name": "Customize - Configure User Explorer Defaults",
+  "description": "Sets Explorer Options for the User",
+  "typeName": "Windows Customization",
+  "versions": [
+    {
+      "id": "95932add-fb3b-4c9d-b280-aee2d23f97af",
+      "stepDefinitionId": "3068fdcb-7269-45e5-a369-a6285a8a5ec2",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Configures Explorer visibility for extensions, hidden and system files, and desktop Spotlight settings.",
+      "options": [
+        {
+          "name": "ExplorerShowFileExtensions",
+          "displayName": "Show File Extensions",
+          "description": "Unchecks the box for \"Hide extensions for known file types\"",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "ExplorerShowHiddenFolders",
+          "displayName": "Show Hidden Folders",
+          "description": "Enables the \"Show hidden files, folder, and drives\" option",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "ExplorerShowSystemFiles",
+          "displayName": "Show Protected Files",
+          "description": "Unchecks the box \"Hide protected operating system files\"",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "ScriptName",
+          "displayName": "ScriptName",
+          "description": "ScriptName",
+          "required": true,
+          "defaultValue": "<#Several Tweaks for Windows 10/11\r\n2Pint Software - Gary Blok\r\nFor use with DeployR Task Sequence\r\n#>\r\nif ($env:SystemDrive -eq \"X:\"){\r\n    Write-Host \"Running in WinPE, this step requires a full Windows environment to run properly.\"\r\n    exit 0\r\n}\r\nImport-Module DeployR.Utility\r\n\r\n# Get the provided variables\r\n$ExplorerShowFileExtensions = ${TSEnv:ExplorerShowFileExtensions}\r\n$ExplorerShowHiddenFolders = ${TSEnv:ExplorerShowHiddenFolders}\r\n$ExplorerShowSystemFiles = ${TSEnv:ExplorerShowSystemFiles}\r\n$HideLearnMoreAboutThisPicture = ${TSEnv:HideLearnMoreAboutThisPicture}\r\n$DisableSpotlightCollectionOnDesktop = ${TSEnv:DisableSpotlightCollectionOnDesktop}\r\n\r\nwrite-host \"===================================================================\"\r\nwrite-host \"User Explorer Settings for Windows 11 UI\"\r\nwrite-host \"Reporting Variables:\"\r\nwrite-host \"ExplorerShowFileExtensions: $ExplorerShowFileExtensions\" \r\nwrite-host \"ExplorerShowHiddenFolders: $ExplorerShowHiddenFolders\"\r\nwrite-host \"ExplorerShowSystemFiles: $ExplorerShowSystemFiles\"\r\nwrite-host \"HideLearnMoreAboutThisPicture: $HideLearnMoreAboutThisPicture\"\r\nwrite-host \"DisableSpotlightCollectionOnDesktop: $DisableSpotlightCollectionOnDesktop\"\r\n\r\n[GC]::Collect()\r\nWrite-Host \"Mounting Default User Registry Hive (REG LOAD HKLM\\Default C:\\Users\\Default\\NTUSER.DAT)\"\r\nREG LOAD HKLM\\Default C:\\Users\\Default\\NTUSER.DAT\r\n# Sets the Explorer Show File Extensions setting\r\nif ($ExplorerShowFileExtensions -eq $true) {\r\n    Write-Host \"Attempting to run: ExplorerShowFileExtensions\"\r\n    $reg = New-ItemProperty \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\" -Name \"HideFileExt\" -Value \"0\" -PropertyType Dword -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n    \r\n}\r\n# Sets the Explorer Show Hidden Folders setting\r\nif ($ExplorerShowHiddenFolders -eq $true) {\r\n    Write-Host \"Attempting to run: ExplorerShowHiddenFolders\"\r\n    $reg = New-ItemProperty \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\" -Name \"Hidden\" -Value \"1\" -PropertyType Dword -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n}\r\n# Sets the Explorer Show System Files setting\r\nif ($ExplorerShowSystemFiles -eq $true) {\r\n    Write-Host \"Attempting to run: ExplorerShowSystemFiles\"\r\n    $reg = New-ItemProperty \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\" -Name \"ShowSuperHidden\" -Value \"1\" -PropertyType Dword -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n}\r\n# \"Learn more about this picture\" from the desktop (so wallpaper will work)\r\nif ($HideLearnMoreAboutThisPicture -eq $true) { \r\n    Write-Host \"Attempting to run: HideLearnMoreAboutThisPicture\"\r\n    if (-not (Test-Path -Path HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel)) {\r\n        New-Item -Path \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel\" -ItemType directory -Force -ErrorAction SilentlyContinue\r\n    }\r\n    $reg = New-ItemProperty \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel\" -Name \"{2cc5ca98-6485-489a-920e-b3e88a6ccce3}\" -Value \"1\" -PropertyType Dword -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n}\r\n# Disabling Windows Spotlight for Desktop\r\nif ($DisableSpotlightCollectionOnDesktop -eq $true) {\r\n    Write-Host \"Attempting to run: DisableSpotlightCollectionOnDesktop\"\r\n    if (-not (Test-Path -Path HKLM:\\Default\\Software\\Policies\\Microsoft\\Windows\\CloudContent)) {\r\n        New-Item -Path \"HKLM:\\Default\\Software\\Policies\\Microsoft\\Windows\\CloudContent\" -ItemType directory -Force -ErrorAction SilentlyContinue\r\n    }\r\n    $reg = New-ItemProperty \"HKLM:\\Default\\Software\\Policies\\Microsoft\\Windows\\CloudContent\" -Name \"DisableSpotlightCollectionOnDesktop\" -Value \"1\" -PropertyType Dword -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n}\r\n\r\n[GC]::Collect()\r\nWrite-Host \"Unmounting Default User Registry Hive (REG UNLOAD HKLM\\Default)\"\r\nREG UNLOAD HKLM\\Default\r\n\r\n\r\nwrite-host \"Tweaks for Windows 11 UI COMPLETE\"\r\nwrite-host \"===================================================================\"",
+          "type": "Script",
+          "contentItemPurpose": "Other",
+          "hidden": true,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "HideLearnMoreAboutThisPicture",
+          "displayName": "Hide Learn More About This Picture",
+          "description": "This will remove the Learn More about this picture icon on the Desktop in Windows 11",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "DisableSpotlightCollectionOnDesktop",
+          "displayName": "Disable Windows Spotlight for Desktop",
+          "description": "Disable Windows Spotlight for Desktop",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        }
+      ],
+      "validators": null,
+      "createdDate": 1785965240,
+      "lastModifiedDate": 1785965240
+    }
+  ],
+  "versionsCount": 0,
+  "createdDate": 1785965240,
+  "lastModifiedDate": 1785965240,
+  "readOnly": false,
+  "tags": null
+}

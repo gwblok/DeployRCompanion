@@ -1,0 +1,6 @@
+{
+  "id": "f8753ebe-9176-434f-a79e-a7485f896203",
+  "description": "Copies a folder, or an attached content item, into a destination folder with Robocopy, keeping the folder structure and overwriting files, without deleting anything in the destination. Logs to the DeployR log folder.",
+  "contributor": "Dr Alphaeus",
+  "testedWithDeployR": "1.4.2651.3300"
+}

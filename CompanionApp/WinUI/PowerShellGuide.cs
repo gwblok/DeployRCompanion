@@ -275,6 +275,14 @@ internal static class PowerShellGuideCatalog
                            "# Review source definitions and referenced content before importing.",
             "Import" => "Import-DeployRStepDefinition -SourceFile '<reviewed-step-definition.json>'\n" +
                         "# Import referenced content separately when it is not already present.",
+            "TaskSequenceRefreshScan" =>
+                "Get-DeployRMetadata -Type TaskSequence | ForEach-Object {\n" +
+                "    Get-DeployRMetadata -Type TaskSequence -Id $_.id -Export\n}\n" +
+                "# Read-only. Compares each step made from a catalog step definition with that definition on the server.",
+            "TaskSequenceRefreshApply" =>
+                "$version = '<task-sequence version JSON with refreshed scripts>'\n" +
+                "Invoke-DeployRRestMethod -RelativeUri '/v1/TaskSequence/<id>/Versions/<versionNo>' -Method PUT -Body $version\n" +
+                "# Companion backs up each task sequence first, reads every saved version back, and restores it if it differs.",
             "OfficeStatus" or "ApplicationStatus" =>
                 $"Get-DeployRApplication | Where-Object name -eq {Quote(name)} | ForEach-Object {{ $_.versions | Select-Object versionNo, status, description, tags }}",
             "OfficeCheck" or "ApplicationCheck" or "StifleRClientCheck" =>

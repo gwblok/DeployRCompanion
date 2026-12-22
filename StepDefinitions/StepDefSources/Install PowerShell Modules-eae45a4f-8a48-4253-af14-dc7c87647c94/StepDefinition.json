@@ -1,0 +1,97 @@
+{
+  "id": "eae45a4f-8a48-4253-af14-dc7c87647c94",
+  "name": "Install PowerShell Modules",
+  "description": "Installs PowerShell modules for every user, for Windows PowerShell, PowerShell 7 or both, with the modules they need, from content or the PowerShell Gallery. Runs in Windows PE (after Apply OS) or the full OS.",
+  "readOnly": false,
+  "typeName": "InstallPowerShellModules",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "e9bcf1a6-3d44-430b-9bf8-b0539eb25db2",
+      "stepDefinitionId": "eae45a4f-8a48-4253-af14-dc7c87647c94",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "ModulesList",
+          "displayName": "Modules",
+          "description": "One per line: a name, optionally a version (Pester 5.5.0); # starts a comment",
+          "required": true,
+          "defaultValue": "",
+          "type": "LargeText"
+        },
+        {
+          "name": "ModulesPowerShell",
+          "displayName": "PowerShell",
+          "description": "Which PowerShell gets them",
+          "required": true,
+          "defaultValue": "Both",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "Both",
+              "value": "Both"
+            },
+            {
+              "displayName": "Windows PowerShell 5.1",
+              "value": "WindowsPowerShell"
+            },
+            {
+              "displayName": "PowerShell 7",
+              "value": "PowerShell7"
+            }
+          ]
+        },
+        {
+          "name": "ModulesContinueOnError",
+          "displayName": "Continue on Error",
+          "description": "A module that fails is a warning, and the rest still install",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "ModulesSetUpNuGet",
+          "displayName": "Set Up NuGet Provider",
+          "description": "So Install-Module works in Windows PowerShell later without asking",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "ModulesRepository",
+          "displayName": "Repository",
+          "description": "A NuGet v2 feed, such as an internal gallery",
+          "required": false,
+          "defaultValue": "https://www.powershellgallery.com/api/v2",
+          "type": "Text"
+        },
+        {
+          "name": "ModulesContent",
+          "displayName": "Modules Content",
+          "description": "Modules saved with Save-PSResource or Save-Module, used before the repository",
+          "required": false,
+          "defaultValue": "",
+          "type": "Content",
+          "contentItemPurpose": "Other"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "InstallPowerShellModules.ps1",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1796353227,
+      "lastModifiedDate": 1796353227
+    }
+  ],
+  "createdDate": 1796353227,
+  "lastModifiedDate": 1796353227
+}

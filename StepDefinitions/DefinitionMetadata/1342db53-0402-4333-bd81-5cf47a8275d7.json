@@ -1,0 +1,6 @@
+{
+  "id": "1342db53-0402-4333-bd81-5cf47a8275d7",
+  "description": "Removes Appx apps whose names match the include pattern and not the exclude pattern. In Windows PE (after Apply OS) it removes provisioned apps from the applied OS; in the full OS it also removes them for existing users.",
+  "contributor": "Dr Alphaeus",
+  "testedWithDeployR": "1.4.2651.3300"
+}

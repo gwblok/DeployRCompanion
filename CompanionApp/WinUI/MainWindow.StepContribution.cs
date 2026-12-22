@@ -91,8 +91,8 @@ public sealed partial class MainWindow
         var fields = new StackPanel { Spacing = 12, MaxWidth = 540 };
         fields.Children.Add(new TextBlock
         {
-            Text = "Review the selected definitions and dependencies before sharing them publicly. " +
-                   "Already published dependencies are reused only if verified against GitHub. Remove private settings and secrets before opening a PR.",
+            Text = "Review the selected definitions before sharing them publicly. The catalog carries scripts only: each script is saved as a .ps1 file, " +
+                   "and content options are left empty so users choose their own content. Remove private settings and secrets before opening a PR.",
             TextWrapping = TextWrapping.Wrap
         });
         var contributor = new TextBox { Header = "Contributor name", MaxLength = 100 };
@@ -101,13 +101,9 @@ public sealed partial class MainWindow
         fields.Children.Add(testedVersion);
         var descriptions = review.Definitions.Select(step =>
         {
-            var dependencyText = step.Dependencies.Count == 0 ? "No referenced content" :
-                string.Join("\n", step.Dependencies.Select(dep =>
-                    $"{dep.Name} ({dep.Id}) — version(s) {string.Join(", ", dep.Versions)}; " +
-                    (dep.Published ? "verify and reuse from GitHub" : "include all versions")));
             fields.Children.Add(new TextBlock
             {
-                Text = $"{step.Name} ({step.Id})\n{dependencyText}", TextWrapping = TextWrapping.Wrap
+                Text = $"{step.Name} ({step.Id})\n{string.Join("\n", step.Notes)}", TextWrapping = TextWrapping.Wrap
             });
             var description = step.Description.Trim();
             var box = new TextBox
@@ -168,8 +164,8 @@ public sealed partial class MainWindow
             File.Delete(source);
         }
         Notify("Contribution ZIP saved",
-            $"{destination}\n{ids.Length} definition(s), {export["includedContent"]} included content item(s), " +
-            $"{export["reusedContent"]} reused from GitHub. Extract into a working branch, rebuild the manifest, and open a PR.",
+            $"{destination}\n{ids.Length} definition(s) with {export["scripts"]} script(s). Extract into the root of a working branch, " +
+            "run Build-StepDefinitionCatalog.ps1 -Mode Generate, and open a PR.",
             InfoBarSeverity.Success);
     });
 }
@@ -198,5 +194,4 @@ public sealed class StepContributionRow(ServerInventoryItem item, string status,
 }
 
 internal sealed record StepContributionReview(string Fingerprint, List<StepContributionDefinition> Definitions);
-internal sealed record StepContributionDefinition(string Id, string Name, string Description, List<StepContributionDependency> Dependencies);
-internal sealed record StepContributionDependency(string Id, string Name, List<string> Versions, bool Published);
+internal sealed record StepContributionDefinition(string Id, string Name, string Description, List<string> Notes);

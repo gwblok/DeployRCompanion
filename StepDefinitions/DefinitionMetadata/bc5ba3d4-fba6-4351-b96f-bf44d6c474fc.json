@@ -1,0 +1,6 @@
+{
+  "id": "bc5ba3d4-fba6-4351-b96f-bf44d6c474fc",
+  "description": "Imports .reg files into the applied OS from Windows PE, or into the running OS. HKEY_CURRENT_USER goes to the Default user, so every new user gets it. The .reg files themselves are never changed.",
+  "contributor": "Dr Alphaeus",
+  "testedWithDeployR": "1.4.2651.3300"
+}

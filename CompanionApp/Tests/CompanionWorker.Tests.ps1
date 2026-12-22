@@ -12,6 +12,7 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-22 - Verify contribution ZIPs contain source folders with separate scripts and no content items.
     2026-12-20 - Verify contribution ZIP layout, catalog generation, shared dependencies, publication checks, and payload conflicts.
     2026-12-19 - Verify the StifleR endpoint offers an authenticated retry only for HTTPS authorization failures.
     2026-12-19 - Verify troubleshooting page scopes run only their check groups and reject unknown scopes.
@@ -327,22 +328,24 @@ function Invoke-DeployRRestMethod {
         referencedContentItems = @()
     }
     $contributionCatalog | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $catalogFixture
-    $contributionContent = @{
-        id = $contentId; name = 'Shared fixture'; contentItemType = 'Folder'
-        versions = @(1, 2 | ForEach-Object {
-            @{ id = [guid]::NewGuid().ToString(); versionNo = $_; relativePath = "Content/$contentId/$_/$contentId.wim"; contentSize = 18 }
-        })
+    function Get-ContributionScript([string]$Id, [int]$Version) {
+        # The first step uses identical code in both versions, so it must produce one script file.
+        if ($Id -eq $stepIds[0]) { "Write-Host 'shared'`nexit 0" } else { "Write-Host 'v$Version'`nexit 0" }
     }
-    $contributionContent | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$env:COMPANION_TEST_LOG.export-$contentId.json"
-    foreach ($id in $stepIds) {
+    function Save-ContributionExport([string]$Id, [scriptblock]$Script) {
         @{
-            id = $id; name = "Fixture step $id"; description = 'Fixture server description'
+            id = $Id; name = "Fixture step $Id"; description = 'Fixture server description'
             versions = @(1, 2 | ForEach-Object {
-                @{ id = [guid]::NewGuid().ToString(); stepDefinitionId = $id; versionNo = $_
-                    options = @(@{ type = 'Content'; defaultValue = "${contentId}:$_" }) }
+                @{ id = [guid]::NewGuid().ToString(); stepDefinitionId = $Id; versionNo = $_
+                    options = @(
+                        @{ name = 'StepDefsCI'; type = 'Content'; hidden = $true; defaultValue = "${contentId}:$_" }
+                        @{ name = 'UserContent'; type = 'Content'; hidden = $false; defaultValue = "${contentId}:1" }
+                        @{ name = 'Script'; type = 'Script'; hidden = $true; defaultValue = (& $Script $Id $_) }
+                    ) }
             })
-        } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$env:COMPANION_TEST_LOG.export-$id.json"
+        } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$env:COMPANION_TEST_LOG.export-$Id.json"
     }
+    foreach ($id in $stepIds) { Save-ContributionExport $id ${function:Get-ContributionScript} }
     $contributionSession = @{}
     $share = @{ server = $request.server; modulePath = $module; ids = $stepIds }
     $share.contributor = 'Fixture contributor'
@@ -350,17 +353,23 @@ function Invoke-DeployRRestMethod {
     $share.definitions = @($stepIds | ForEach-Object { @{ id = $_; description = "Contribution description $_" } })
     $beforeContribution = @(Get-Content $env:COMPANION_TEST_LOG).Count
     $review = Invoke-FixtureOperation -Name 'contribution-review' -Action ContributionReview -Request $share -Session $contributionSession
-    if ($review.definitions.Count -ne 2 -or ($review.definitions[0].dependencies[0].versions -join ',') -ne '1,2') {
-        throw 'Contribution review did not include dependencies used by both versions.'
+    if ($review.definitions.Count -ne 2 -or $review.definitions[0].notes[0] -ne "Script file(s): Fixture step $($stepIds[0]).ps1" -or
+        -not ($review.definitions[0].notes -like '*hidden content option*StepDefsCI*removed*') -or
+        -not ($review.definitions[0].notes -like '*UserContent*cleared*')) {
+        throw "Contribution review did not describe the script files and content changes: $($review.definitions[0].notes -join ' | ')"
     }
     $share.fingerprint = $review.fingerprint
     $result = Invoke-FixtureOperation -Name 'contribution-zip' -Action ContributionExport -Request $share -Session $contributionSession
+    if ($result.scripts -ne 3) { throw "Expected three scripts (one shared, two versioned); got $($result.scripts)." }
     $archive = [IO.Compression.ZipFile]::OpenRead($result.zipPath)
     try {
         $entries = @($archive.Entries.FullName)
         foreach ($id in $stepIds) {
-            if ("StepDefinitions/StepDefJSONs/$id.json" -cnotin $entries -or
-                "StepDefinitions/DefinitionMetadata/$id.json" -cnotin $entries) { throw "The ZIP is missing definition or metadata $id." }
+            if ("StepDefinitions/StepDefSources/Fixture step $id-$id/StepDefinition.json" -cnotin $entries -or
+                "StepDefinitions/DefinitionMetadata/$id.json" -cnotin $entries) { throw "The ZIP is missing the source folder or metadata for $id." }
+        }
+        if (@($entries | Where-Object { $_ -like '*StepDefRefContent*' -or $_ -like '*StepDefinitions.json' -or $_ -like '*StepDefJSONs*' }).Count -ne 0) {
+            throw 'The contribution ZIP must contain only source folders and metadata.'
         }
         $entry = $archive.GetEntry("StepDefinitions/DefinitionMetadata/$($stepIds[0]).json")
         $reader = [IO.StreamReader]::new($entry.Open())
@@ -369,13 +378,6 @@ function Invoke-DeployRRestMethod {
             if ($sidecar.description -ne $share.definitions[0].description -or $sidecar.contributor -ne $share.contributor -or
                 $sidecar.testedWithDeployR -ne $share.testedWithDeployR) { throw 'The ZIP did not preserve the reviewed metadata.' }
         } finally { $reader.Dispose() }
-        foreach ($version in 1, 2) {
-            if ("StepDefinitions/StepDefRefContent/$contentId/$contentId/$version/$contentId.wim" -cnotin $entries) { throw "The ZIP is missing content version $version." }
-        }
-        if ($result.includedContent -ne 1 -or @($entries | Where-Object { $_ -like '*StepDefinitions.json' }).Count -ne 0 -or
-            @(Get-Content $env:COMPANION_TEST_LOG | Select-Object -Skip $beforeContribution | Where-Object { $_ -eq "export:$contentId" }).Count -ne 1) {
-            throw 'Contribution did not deduplicate shared dependencies, or tried to write the public manifest.'
-        }
     } finally { $archive.Dispose() }
 
     $catalogRoot = Join-Path $root 'contribution-catalog'
@@ -383,42 +385,30 @@ function Invoke-DeployRRestMethod {
     $builder = Join-Path (Split-Path (Split-Path $PSScriptRoot)) '.github\scripts\Build-StepDefinitionCatalog.ps1'
     & $builder -RepositoryRoot $catalogRoot -Mode Generate
     $generated = Get-Content (Join-Path $catalogRoot 'StepDefinitions\StepDefinitions.json') -Raw | ConvertFrom-Json
-    if ($generated.stepDefinitions.Count -ne $stepIds.Count -or $generated.referencedContentItems.Count -ne 1 -or
-        $generated.referencedContentItems[0].id -ne $contentId) {
-        throw 'The generated catalog did not include both contributed steps and one shared dependency.'
-    }
+    if ($generated.stepDefinitions.Count -ne $stepIds.Count) { throw 'The generated catalog did not include both contributed steps.' }
     foreach ($entry in $generated.stepDefinitions) {
         $expected = $share.definitions | Where-Object id -eq $entry.id
-        if (-not $expected -or $entry.description -cne $expected.description -or $null -ne $entry.addedAt -or
-            $entry.referencedContentItems.Count -ne 1 -or ($entry.referencedContentItems[0].stepDefinitionVersions -join ',') -ne '1,2') {
-            throw "The generated catalog did not preserve the contributed description or version references for '$($entry.id)'."
+        if (-not $expected -or $entry.description -cne $expected.description -or $null -ne $entry.addedAt) {
+            throw "The generated catalog did not preserve the contributed description for '$($entry.id)'."
+        }
+        $built = Get-Content (Join-Path $catalogRoot "StepDefinitions\$($entry.jsonFile)") -Raw | ConvertFrom-Json
+        foreach ($version in $built.versions) {
+            $script = $version.options | Where-Object name -eq 'Script'
+            $content = $version.options | Where-Object name -eq 'UserContent'
+            if (($version.options | Where-Object name -eq 'StepDefsCI') -or $content.defaultValue -ne '' -or
+                $script.defaultValue -cne ((Get-ContributionScript $entry.id $version.versionNo) -replace '\n', "`r`n")) {
+                throw "The built definition for '$($entry.id)' version $($version.versionNo) did not embed its script or clear content."
+            }
         }
     }
 
-    $contributionCatalog.referencedContentItems = @($reference)
-    $contributionCatalog | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $catalogFixture
-    $publishedMetadata = Join-Path $global:CompanionTestFixtures $metadataFile
-    $contributionContent | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $publishedMetadata
-    foreach ($version in 1, 2) {
-        $folder = Join-Path $global:CompanionTestFixtures $contentFolder ([string]$version)
-        New-Item -Path $folder -ItemType Directory -Force | Out-Null
-        "fixture content $version" | Set-Content -LiteralPath (Join-Path $folder "$contentId.wim")
-    }
-    $share.fingerprint = (Invoke-FixtureOperation -Name 'reuse-review' -Action ContributionReview -Request $share -Session $contributionSession).fingerprint
-    $result = Invoke-FixtureOperation -Name 'reuse-zip' -Action ContributionExport -Request $share -Session $contributionSession
-    $archive = [IO.Compression.ZipFile]::OpenRead($result.zipPath)
-    try {
-        if ($result.reusedContent -ne 1 -or $archive.Entries.FullName -like '*StepDefRefContent/*.json') {
-            throw 'Verified published content was not omitted from the ZIP.'
-        }
-    } finally { $archive.Dispose() }
-    'different payload' | Set-Content -LiteralPath (Join-Path $global:CompanionTestFixtures $contentFolder '2' "$contentId.wim")
+    Save-ContributionExport $stepIds[0] { 'Install-Something.ps1' }
     $failure = try {
-        $null = Invoke-FixtureOperation -Name 'payload-conflict' -Action ContributionExport -Request $share -Session $contributionSession
+        $null = Invoke-FixtureOperation -Name 'file-name-script' -Action ContributionReview -Request $share -Session $contributionSession
         'No failure'
     } catch { $_.Exception.Message }
-    if ($failure -notlike '*already in GitHub with different metadata or files*' -or
-        (Test-Path -LiteralPath (Join-Path $root 'payload-conflict\contribution.zip'))) { throw "Payload conflict was not blocked: $failure" }
+    if ($failure -notlike '*names the script file*') { throw "A script stored in a content item was not blocked: $failure" }
+    Save-ContributionExport $stepIds[0] ${function:Get-ContributionScript}
     $contributionCatalog.stepDefinitions[0].id = $stepIds[0]
     $contributionCatalog | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $catalogFixture
     $failure = try {
@@ -427,9 +417,7 @@ function Invoke-DeployRRestMethod {
     } catch { $_.Exception.Message }
     if ($failure -notlike '*is already in the GitHub catalog*') { throw "Newly published GUID was not blocked: $failure" }
     Assert-NoFixtureWrites -Since $beforeContribution
-    $contentMetadata | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $publishedMetadata
-    'fixture content' | Set-Content -LiteralPath (Join-Path $global:CompanionTestFixtures $contentFolder '1' "$contentId.wim")
-    Write-Host 'PASS: contribution ZIP builds the catalog, packages all versions once, reuses verified content, and blocks conflicts'
+    Write-Host 'PASS: contribution ZIP writes source folders with separate scripts, builds the catalog, clears content, and blocks file-name scripts'
 
     # Inventory must reuse authentication, exclude built-ins, and never write metadata.
     $inventorySession = @{}
@@ -784,6 +772,86 @@ function Invoke-DeployRRestMethod {
         }
     }
     Write-Host 'PASS: local-only diagnostics, x64 filtering, path boundaries, assigned versions and safe probe errors'
+    & {
+        . (Join-Path (Split-Path $PSScriptRoot) 'CompanionTaskSequenceRefresh.ps1')
+        function Write-CommandTrace {}
+        function New-CommandTraceRaw {}
+        function Write-Activity {}
+        $stepId = 'a1b2c3d4-0000-4000-8000-000000000001'
+        $definitionText = @{
+            id = $stepId; name = 'Fixture step'
+            versions = @(@{ versionNo = 1; options = @(
+                @{ name = 'Script'; type = 'Script'; hidden = $true; defaultValue = 'Write-Host new' }
+                @{ name = 'Mode'; type = 'String'; hidden = $false; defaultValue = 'Fast' }
+                @{ name = 'Label'; type = 'String'; hidden = $false; defaultValue = 'Default label' }
+                @{ name = 'Files'; type = 'Content'; hidden = $false; defaultValue = '' }
+            ) })
+        } | ConvertTo-Json -Depth 10
+        $taskSequences = @{
+            'ts-1' = @{ id = 'ts-1'; name = 'Win11'; readOnly = $false; versions = @(@{ versionNo = 2; lastModifiedDate = 1; steps = @(
+                @{ name = 'Group'; isGroup = $true; groupMembers = @(
+                    @{ name = 'Nested'; typeId = $stepId.ToUpperInvariant(); stepDefinitionVersionNo = 1
+                        settings = @{ Script = 'Write-Host old'; Label = 'User label' } }
+                ) }
+                @{ name = 'Other'; typeId = 'ffffffff-0000-4000-8000-000000000001'; stepDefinitionVersionNo = 1; settings = @{ Script = 'x' } }
+            ) }) }
+            'ts-2' = @{ id = 'ts-2'; name = 'Locked'; readOnly = $true; versions = @(@{ versionNo = 1; steps = @(
+                @{ name = 'Locked step'; typeId = $stepId; stepDefinitionVersionNo = 1; settings = @{ Script = 'Write-Host old' } }
+            ) }) }
+            'ts-3' = @{ id = 'ts-3'; name = 'Current'; versions = @(@{ versionNo = 1; steps = @(
+                @{ name = 'Current step'; typeId = $stepId; stepDefinitionVersionNo = 1; settings = @{ Script = 'Write-Host new'; Mode = 'Slow' } }
+            ) }) }
+        }
+        $script:puts = [Collections.Generic.List[string]]::new()
+        $script:corrupt = $false
+        function Get-DeployRMetadata {
+            param($Type, $Id, [switch]$Export, $ErrorAction)
+            if ($Type -eq 'StepDefinition' -and -not $Id) { return @([pscustomobject]@{ id = $stepId.ToUpperInvariant() }, [pscustomobject]@{ id = 'not-in-catalog' }) }
+            if ($Type -eq 'StepDefinition') { return $definitionText }
+            if (-not $Id) { return @($taskSequences.Keys | Sort-Object | ForEach-Object { [pscustomobject]@{ id = $_ } }) }
+            return ($taskSequences[$Id] | ConvertTo-Json -Depth 20)
+        }
+        function Invoke-DeployRRestMethod {
+            param($RelativeUri, $Method, $Body, $ErrorAction)
+            $script:puts.Add("$Method $RelativeUri")
+            $saved = $Body | ConvertFrom-Json -AsHashtable
+            if ($script:corrupt) { $saved.steps[0].groupMembers[0].settings.Script = 'truncated'; $script:corrupt = $false }
+            $saved.lastModifiedDate = 99
+            $id = ($RelativeUri -split '/')[3]
+            $taskSequences[$id].versions = @($saved)
+        }
+        $plan = Get-TaskSequenceRefreshPlan @($stepId)
+        $summary = ConvertTo-TaskSequenceRefreshResult $plan
+        if ($summary.definitions -ne 1 -or @($summary.taskSequences).Count -ne 3 -or $script:puts.Count -ne 0) { throw 'The refresh scan found the wrong task sequences or wrote to the server.' }
+        $changes = ($summary.taskSequences | Where-Object id -eq 'ts-1').versions[0].changes -join ';'
+        if ($changes -notlike "*'Nested'*script 'Script' updated*'Mode' added*" -or $changes -like '*Label*' -or $changes -like '*Files*') {
+            throw "The refresh scan proposed the wrong changes: $changes"
+        }
+        if ((($summary.taskSequences | Where-Object id -eq 'ts-3').versions[0].changes -join ';') -notlike '*Label*' -or
+            (($summary.taskSequences | Where-Object id -eq 'ts-3').versions[0].changes -join ';') -like '*Script*') {
+            throw 'An up-to-date script or a user value was changed.'
+        }
+        $backups = Join-Path $root 'ts-refresh-backups'
+        try { Invoke-TaskSequenceRefresh $plan 'stale' $backups | Out-Null; throw 'unreachable' }
+        catch { if ($_.Exception.Message -notlike '*changed since the scan*') { throw } }
+        $result = Invoke-TaskSequenceRefresh $plan $plan.fingerprint $backups
+        $saved = $taskSequences['ts-1'].versions[0].steps[0].groupMembers[0].settings
+        if ($result.updated -ne 2 -or $result.skipped -ne 1 -or $result.failed -ne 0 -or $saved.Script -ne 'Write-Host new' -or
+            $saved.Label -ne 'User label' -or $saved.Mode -ne 'Fast' -or $script:puts -contains 'PUT /v1/TaskSequence/ts-2/Versions/1') {
+            throw "The refresh did not save the expected task sequences: $($result | ConvertTo-Json -Depth 5 -Compress)"
+        }
+        if (@(Get-ChildItem -LiteralPath $result.backupFolder -Filter '*.json').Count -ne 2) { throw 'Each changed task sequence needs a backup.' }
+        $taskSequences['ts-1'].versions[0].steps[0].groupMembers[0].settings = @{ Script = 'Write-Host old' }
+        $script:corrupt = $true
+        Start-Sleep -Seconds 1
+        $plan = Get-TaskSequenceRefreshPlan @($stepId)
+        $result = Invoke-TaskSequenceRefresh $plan $plan.fingerprint $backups
+        $restored = $taskSequences['ts-1'].versions[0].steps[0].groupMembers[0].settings.Script
+        if ($result.failed -ne 1 -or ($result.results | Where-Object id -eq 'ts-1').message -notlike '*original version was restored*' -or $restored -ne 'Write-Host old') {
+            throw 'A version that did not save as sent was not restored.'
+        }
+    }
+    Write-Host 'PASS: task-sequence refresh scan is read-only, keeps user values, skips read-only sequences, backs up, verifies and restores'
     $regenerateRequest = @{
         server = $request.server; modulePath = $module; imageId = $inventory.items[0].id
         name = $inventory.items[0].name; references = @($inventory.items[0].references); confirmed = $false

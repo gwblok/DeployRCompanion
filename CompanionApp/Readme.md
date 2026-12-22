@@ -254,7 +254,7 @@ To update:
 ![Community step definitions catalog with search and a details pane](./media/step-definitions.png)
 
 The **Step definitions** page links to the GitHub `main` branch used for the
-manifest, exports, and referenced content. Search to filter the catalog; searches
+manifest and exports. Search to filter the catalog; searches
 also match descriptions. Select a row to read its catalog description.
 
 The catalog defaults to **Newest first**, with same-time additions ordered by
@@ -265,17 +265,14 @@ ago. Use **Refresh catalog** to check for new entries.
 
 The **Scripts** page links to the Companion repository's Scripts folder but remains
 coming soon; the app does not fetch or import standalone scripts from it yet.
-Step-definition support scripts instead come from referenced content under
-`StepDefinitions\StepDefRefContent`.
+Catalog step definitions carry their scripts inside the definition, so importing a
+step never imports a content item. Content options (for example an image or a
+driver pack) are left empty; choose your own content in each task sequence.
+Older versions of these steps used the shared `CustomStepDefinitionsScripts`
+content item. Leave it on your server until you have re-imported the steps and
+refreshed your task sequences (see [Refresh task sequences](#refresh-task-sequences)).
 
-The app downloads the selected JSON exports and each unique referenced content
-item and scans both content items and step definitions before any server writes.
-Approved content items are imported first, followed by their step definitions.
-If referenced content already has matching configuration, versions, sizes, and
-hashes on the server, it is reused without a write. Local names, descriptions,
-and tags are preserved; timestamps and counts are ignored in this comparison.
-Changed or missing dependencies still require
-content-item import permission; forbidden writes are not skipped.
+The app downloads the selected JSON exports and scans them before any server writes.
 Downloads remain in a new run folder under the imported step content folder
 (see [Storage and settings](#storage-and-settings)).
 Review **Activity** for the result; imports that fail partway through may already
@@ -291,10 +288,8 @@ have changed server items.
   overwriting is enabled. **Yes** continues using the incoming GUID and may
   produce duplicate names. Existing name-only matches are never overwritten
   or remapped. **No** skips the incoming item.
-- **Unchanged referenced content:** reuse it without a write or overwrite prompt.
 - **Cancel** on either conflict prompt cancels the entire import before any
-  server changes. Skipping required content also skips its dependent step
-  definitions. Content needed only by skipped steps is not imported.
+  server changes.
 
 **Always overwrite existing items** in Settings is off by default and is saved
 between launches. It approves only GUID-based overwrites, not name-only
@@ -303,10 +298,30 @@ collisions. Activity distinguishes **Creating**, **Updating**, **Reusing**, and
 instead of deliberately failing a create request first.
 
 The worker checks matches again after the dialogs close. If GUID/name matches
-or content-reuse eligibility changed, no writes are made and you must scan
+changed, no writes are made and you must scan
 again. The server does not provide an atomic scan-and-import transaction;
 changes made during the subsequent writes can still cause failure. New-item
 creation never falls back to overwriting an item that appeared in the meantime.
+
+### Refresh task sequences
+
+Task sequences keep a copy of each step's scripts from when the step was added.
+After re-importing updated step definitions, select **Refresh task sequences...**
+on the **Step definitions** page to push the new scripts into existing task
+sequences.
+
+1. The app scans every task sequence for steps that use a catalog step definition
+   on the server, and lists the steps whose scripts differ from the definition.
+   The scan makes no changes. Values you set on visible options are kept; only
+   hidden script options are replaced, and missing options with a default are added.
+2. Review the list and confirm. If the server changed since the scan, nothing is
+   written and you must scan again.
+3. Each task sequence is backed up before it changes, to
+   `<DataRoot>\TaskSequenceBackups\<yyyyMMdd-HHmmss>`. The app saves the update,
+   reads it back, and restores the original if the saved version does not match.
+
+Read-only task sequences are skipped. Steps whose definition version no longer
+exists on the server are reported as warnings and left unchanged.
 
 ### Create or update applications
 

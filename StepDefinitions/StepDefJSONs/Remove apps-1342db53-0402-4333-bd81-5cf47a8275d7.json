@@ -1,0 +1,58 @@
+{
+  "id": "1342db53-0402-4333-bd81-5cf47a8275d7",
+  "name": "Remove apps",
+  "description": "Removes Appx apps whose names match the include pattern and not the exclude pattern. In Windows PE (after Apply OS) it removes provisioned apps from the applied OS; in the full OS it also removes them for existing users.",
+  "readOnly": false,
+  "typeName": "RemoveAppx",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "c2f19d61-383d-4772-b210-5b09c30516ca",
+      "stepDefinitionId": "1342db53-0402-4333-bd81-5cf47a8275d7",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "AppxInclude",
+          "displayName": "Include (regex)",
+          "description": "Apps to remove, one regex per line, matched case-insensitively against the app name (e.g. Microsoft.BingNews)",
+          "required": true,
+          "defaultValue": ".*Bing.*\n.*Skype.*\n.*Communi.*\n.*Zune.*\n.*Solit.*\n.*Clip.*Champ.*\n.*To.*Do.*\n.*Games.*\n.*3D.*\n.*Xboxapp.*\n.*Feedback.*\n.*Messaging.*\n.*Gethelp.*\n.*Mixed.*\n.*Microsoft\\.MicrosoftOfficeHub.*\n.*OneNote.*\n.*Microsoft\\.People.*\n.*Movies.*\n.*Microsoft\\.ZuneMusic.*\n.*Microsoft\\.Windows\\.HolographicFirstRun.*\n.*Microsoft\\.Oneconnect.*\n.*Microsoft\\.Getstarted.*\n.*Microsoft\\.ZuneVideo.*",
+          "type": "LargeText"
+        },
+        {
+          "name": "AppxExclude",
+          "displayName": "Exclude (regex)",
+          "description": "Apps to keep even when they match Include, one regex per line",
+          "required": false,
+          "defaultValue": "^Microsoft\\.WindowsStore$\n^Microsoft\\.StorePurchaseApp$\n^Microsoft\\.DesktopAppInstaller$\n^Microsoft\\.SecHealthUI$\n^Microsoft\\.VCLibs\n^Microsoft\\.UI\\.Xaml\n^Microsoft\\.NET\\.Native\n^Microsoft\\.WindowsAppRuntime",
+          "type": "LargeText"
+        },
+        {
+          "name": "AppxPreviewOnly",
+          "displayName": "Preview only",
+          "description": "Log what would be removed without removing anything",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "Write-Host \"Remove apps\"\r\n\r\nImport-Module DeployR.Utility\r\n\r\n$ErrorActionPreference = \"Stop\"\r\n\r\n# Drive letters.  Change them here; everything below is built from these.\r\n$osDrive = \"S:\"   # Applied OS in Windows PE, when DeployR's OSDTargetSystemDrive variable isn't set\r\n\r\n# One regular expression per line, case-insensitive; blank lines and lines starting with # are ignored\r\nfunction Get-Patterns($text, $label) {\r\n\t$patterns = New-Object -TypeName 'System.Collections.Generic.List[System.Text.RegularExpressions.Regex]'\r\n\tforeach ($line in \"$text\" -split \"\\r?\\n\") {\r\n\t\t$pattern = $line.Trim()\r\n\t\tif ($pattern -eq \"\" -or $pattern.StartsWith(\"#\")) {\r\n\t\t\tcontinue\r\n\t\t}\r\n\t\ttry {\r\n\t\t\t$patterns.Add((New-Object -TypeName 'System.Text.RegularExpressions.Regex' -ArgumentList $pattern, ([System.Text.RegularExpressions.RegexOptions]::IgnoreCase)))\r\n\t\t} catch {\r\n\t\t\tthrow \"$label pattern '$pattern' is not a valid regular expression: $($_.Exception.InnerException.Message)\"\r\n\t\t}\r\n\t}\r\n\treturn ,$patterns\r\n}\r\n\r\n# The first pattern matching the name, or $null\r\nfunction Find-Pattern($patterns, $name) {\r\n\tforeach ($pattern in $patterns) {\r\n\t\tif ($pattern.IsMatch($name)) {\r\n\t\t\treturn $pattern.ToString()\r\n\t\t}\r\n\t}\r\n\treturn $null\r\n}\r\n\r\n$includePatterns = Get-Patterns ${TSEnv:AppxInclude} \"Include\"\r\n$excludePatterns = Get-Patterns ${TSEnv:AppxExclude} \"Exclude\"\r\n$previewOnly = ${TSEnv:AppxPreviewOnly} -ieq \"true\"\r\nif ($includePatterns.Count -eq 0) {\r\n\tthrow \"No include patterns specified.\"\r\n}\r\nWrite-Host \"Include patterns: $($includePatterns.Count), exclude patterns: $($excludePatterns.Count)\"\r\n\r\n# In Windows PE, work on the applied OS; otherwise on the running OS\r\n$inWinPE = Test-Path \"HKLM:\\System\\CurrentControlSet\\Control\\MiniNT\"\r\nif ($inWinPE) {\r\n\t$targetDrive = ${TSEnv:OSDTargetSystemDrive}\r\n\tif ([string]::IsNullOrWhiteSpace($targetDrive)) {\r\n\t\t$targetDrive = $osDrive\r\n\t}\r\n\t# Accept S, S: or S:\\ and use S:\r\n\t$targetDrive = $targetDrive.Trim().TrimEnd(\"\\\").TrimEnd(\":\") + \":\"\r\n\t$imagePath = \"$targetDrive\\\"\r\n\tif (-not (Test-Path -Path \"$($imagePath)Windows\" -PathType Container)) {\r\n\t\tthrow \"No applied OS found at $imagePath. Put this step after Apply OS.\"\r\n\t}\r\n\tWrite-Host \"Windows PE detected, removing provisioned apps from the applied OS at $imagePath\"\r\n\t$provisioned = Get-AppxProvisionedPackage -Path $imagePath\r\n} else {\r\n\tWrite-Host \"Full OS detected, removing provisioned apps and apps installed for existing users\"\r\n\t$provisioned = Get-AppxProvisionedPackage -Online\r\n}\r\nif ($previewOnly) {\r\n\tWrite-Host \"Preview only, nothing will be removed\"\r\n}\r\n\r\n$removed = 0\r\n$failures = New-Object -TypeName 'System.Collections.Generic.List[System.String]'\r\n\r\n# Provisioned apps (installed for each new user)\r\nforeach ($package in $provisioned | Sort-Object -Property DisplayName) {\r\n\t$name = $package.DisplayName\r\n\t$included = Find-Pattern $includePatterns $name\r\n\tif ($null -eq $included) {\r\n\t\tWrite-Host \"Keeping provisioned app $name\"\r\n\t\tcontinue\r\n\t}\r\n\t$excluded = Find-Pattern $excludePatterns $name\r\n\tif ($null -ne $excluded) {\r\n\t\tWrite-Host \"Keeping provisioned app $name (excluded by '$excluded')\"\r\n\t\tcontinue\r\n\t}\r\n\tif ($previewOnly) {\r\n\t\tWrite-Host \"Would remove provisioned app $name (matched '$included')\"\r\n\t\tcontinue\r\n\t}\r\n\ttry {\r\n\t\tWrite-Host \"Removing provisioned app $name (matched '$included')\"\r\n\t\tif ($inWinPE) {\r\n\t\t\t$null = Remove-AppxProvisionedPackage -Path $imagePath -PackageName $package.PackageName\r\n\t\t} else {\r\n\t\t\t$null = Remove-AppxProvisionedPackage -Online -PackageName $package.PackageName\r\n\t\t}\r\n\t\tWrite-Host \"Removed provisioned app $name\"\r\n\t\t$removed++\r\n\t} catch {\r\n\t\tWrite-Warning \"Unable to remove provisioned app ${name}: $($_.Exception.Message)\"\r\n\t\t$failures.Add($name)\r\n\t}\r\n}\r\n\r\n# Apps already installed for user profiles (full OS only; an offline image has none)\r\nif (-not $inWinPE) {\r\n\tforeach ($app in Get-AppxPackage -AllUsers | Sort-Object -Property Name) {\r\n\t\t$included = Find-Pattern $includePatterns $app.Name\r\n\t\tif ($null -eq $included -or $null -ne (Find-Pattern $excludePatterns $app.Name)) {\r\n\t\t\tcontinue\r\n\t\t}\r\n\t\tif ($app.NonRemovable) {\r\n\t\t\tWrite-Host \"Skipping installed app $($app.Name), Windows marks it non-removable\"\r\n\t\t\tcontinue\r\n\t\t}\r\n\t\tif ($app.IsFramework) {\r\n\t\t\tWrite-Host \"Skipping installed framework $($app.PackageFullName), apps depend on it\"\r\n\t\t\tcontinue\r\n\t\t}\r\n\t\tif ($previewOnly) {\r\n\t\t\tWrite-Host \"Would remove installed app $($app.PackageFullName) (matched '$included')\"\r\n\t\t\tcontinue\r\n\t\t}\r\n\t\ttry {\r\n\t\t\tWrite-Host \"Removing installed app $($app.PackageFullName) (matched '$included')\"\r\n\t\t\tRemove-AppxPackage -Package $app.PackageFullName -AllUsers\r\n\t\t\tWrite-Host \"Removed installed app $($app.PackageFullName)\"\r\n\t\t\t$removed++\r\n\t\t} catch {\r\n\t\t\tWrite-Warning \"Unable to remove installed app $($app.PackageFullName): $($_.Exception.Message)\"\r\n\t\t\t$failures.Add($app.PackageFullName)\r\n\t\t}\r\n\t}\r\n}\r\n\r\nif ($previewOnly) {\r\n\tWrite-Host \"Preview complete\"\r\n} elseif ($failures.Count -gt 0) {\r\n\tWrite-Warning \"Removed $removed app(s), $($failures.Count) could not be removed: $($failures -join ', ')\"\r\n} else {\r\n\tWrite-Host \"Removed $removed app(s)\"\r\n}\r\n$global:LASTEXITCODE = 0\r\n",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1794509852,
+      "lastModifiedDate": 1794509852
+    }
+  ],
+  "createdDate": 1794509852,
+  "lastModifiedDate": 1794509852
+}

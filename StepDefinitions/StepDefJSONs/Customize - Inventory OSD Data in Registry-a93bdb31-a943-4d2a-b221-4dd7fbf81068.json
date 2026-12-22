@@ -1,1 +1,162 @@
-{"id":"a93bdb31-a943-4d2a-b221-4dd7fbf81068","name":"Customize - Inventory OSD Data in Registry","description":"This will grab several data points and records them into the registry","typeName":"Windows Customization","versions":[{"id":"a781b9e2-f426-4aad-979d-e782380bfe64","stepDefinitionId":"a93bdb31-a943-4d2a-b221-4dd7fbf81068","versionNo":1,"status":"Active","description":"Records selected deployment and device inventory values in the specified registry path.","options":[{"name":"content","displayName":"content","description":"content","required":true,"defaultValue":"d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab:1","type":"Content","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"scriptName","displayName":"scriptName","description":"scriptName","required":true,"defaultValue":"Invoke-InventoryMetrics.ps1","type":"Script","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"InventoryOSDRegPath","displayName":"Registry Path to Save Information","description":"Ex: HKLM:\\SOFTWARE\\2Pint Software\\DeployR\\OSD","required":false,"defaultValue":"HKLM:\\SOFTWARE\\2Pint Software\\DeployR\\OSD","type":"Text","contentItemPurpose":"Other","hidden":false,"validations":[{"regexRule":"^HKLM:\\\\SOFTWARE\\.*","errorMessage":"Must start with HKLM:\\SOFTWARE\\"}],"dropdownOptions":[]},{"name":"InventoryDurationTime","displayName":"Calculate Duration Time (Requires you add the Step \"Set Initial Variables\" at the start of your TS)","description":"This will calculate how long the Task Sequence ran","required":false,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"InventoryWinPEInfo","displayName":"WinPE Info (Requires you add the Step \"Set Initial Variables\" at the start of your TS)","description":"This will grab the Build Info from WinPE","required":false,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"InventoryOSIMAGENAME","displayName":"OS Edition","description":"Record the OS Edition Value","required":true,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"InventoryDEPLOYRHOST","displayName":"DeployR Host","description":"Records DeployR Host Value","required":true,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"InventoryOSIMAGEVERSION","displayName":"OS Image Version","description":"Records OS Image Build Version Value","required":true,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"InventoryTSID","displayName":"Task Sequence ID","description":"Records Task Sequence ID","required":true,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"InventoryCOMPUTERNAME","displayName":"Computer Name","description":"Records Computer Name at time of imaging","required":true,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"InventoryStartTime","displayName":"Start Time (Requires you add the Step \"Set Initial Variables\" at the start of your TS)","description":"Records the time the TS Starts","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"InventoryApps","displayName":"Record Installed Apps","description":"This will record the applications and versions installed at deployment time","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]}],"validators":null,"createdDate":1785965240,"lastModifiedDate":1785965240}],"versionsCount":0,"createdDate":1785965240,"lastModifiedDate":1785965240,"readOnly":false,"tags":null}
+{
+  "id": "a93bdb31-a943-4d2a-b221-4dd7fbf81068",
+  "name": "Customize - Inventory OSD Data in Registry",
+  "description": "This will grab several data points and records them into the registry",
+  "typeName": "Windows Customization",
+  "versions": [
+    {
+      "id": "a781b9e2-f426-4aad-979d-e782380bfe64",
+      "stepDefinitionId": "a93bdb31-a943-4d2a-b221-4dd7fbf81068",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Records selected deployment and device inventory values in the specified registry path.",
+      "options": [
+        {
+          "name": "scriptName",
+          "displayName": "scriptName",
+          "description": "scriptName",
+          "required": true,
+          "defaultValue": "#Requires -RunAsAdministrator\r\n<#\r\n.SYNOPSIS\r\nOSD Registry Record Metrics\r\n\r\n.DESCRIPTION\r\nThis script connects to the DeployR task sequence and writes deployment information to the registry.\r\nCreates a comprehensive record of the OSD deployment process for tracking and reporting purposes.\r\n\r\n.NOTES\r\nAuthor: Generated Script\r\nDate: July 28, 2025\r\nRequires: Administrator privileges, DeployR Task Sequence environment\r\n#>\r\nif ($env:SystemDrive -eq \"X:\"){\r\n    Write-Host \"Running in WinPE, this step requires a full Windows environment to run properly.\"\r\n    exit 0\r\n}\r\n# Adding Support for DeployR Task Sequence Variables\r\ntry {\r\n    Import-Module DeployR.Utility\r\n    Write-Host \"DeployR.Utility module loaded successfully\" -ForegroundColor Green\r\n    \r\n}\r\ncatch {\r\n    Write-Warning \"Failed to load DeployR.Utility module: $($_.Exception.Message)\"\r\n    Write-Warning \"This script requires the DeployR Task Sequence environment\"\r\n}\r\n\r\n# Define the registry path for OSD Inventorying\r\n$InventoryOSDRegPath = if (Get-Module -Name \"DeployR.Utility\") {\r\n    if (${TSEnv:InventoryOSDRegPath}) {\r\n        ${TSEnv:InventoryOSDRegPath}\r\n    } else {\r\n        \"HKLM:\\SOFTWARE\\2Pint Software\\DeployR\\OSD\"\r\n    }\r\n} else {\r\n    \"HKLM:\\SOFTWARE\\2Pint Software\\DeployR\\OSD\"\r\n}\r\n\r\n#Get the Task Sequence Environment Variables\r\nif (Get-Module -Name \"DeployR.Utility\") {\r\n    $InventoryWinPEInfo =       ${TSEnv:InventoryWinPEInfo}\r\n    $InventoryOSIMAGENAME =     ${TSEnv:InventoryOSIMAGENAME}\r\n    $InventoryDEPLOYRHOST =     ${TSEnv:InventoryDEPLOYRHOST}\r\n    $InventoryOSIMAGEVERSION =  ${TSEnv:InventoryOSIMAGEVERSION}\r\n    $InventoryTSID =            ${TSEnv:InventoryTSID}\r\n    $InventoryCOMPUTERNAME =    ${TSEnv:InventoryCOMPUTERNAME}\r\n    $InventoryDurationTime =    ${TSEnv:InventoryDurationTime}\r\n    $InventoryStartTime =       ${TSEnv:InventoryStartTime}\r\n    $InventoryApps =            ${TSEnv:InventoryApps}\r\n    $InventoryDriverPackURL =   ${TSEnv:DriverPackURL}\r\n    $InventoryDriverPackName =  ${TSEnv:DriverPackName}\r\n    $InventoryDriverPackID =    ${TSEnv:DriverPackID}\r\n    $InventoryDriverMigrateCount = ${TSEnv:DriverMigrateCount}\r\n    $InventoryDriverPackCustom = ${TSEnv:DriverPackCustom}\r\n    $InventoryDriverPackCustomCount = ${TSEnv:DriverPackCustomCount}\r\n    $InventoryDriverPackMethod = ${TSEnv:DriverPackMethod}\r\n}\r\n\r\n#Write out all Vars\r\nWrite-Host \"===============================================================\"\r\nWrite-Host \"InventoryOSDRegPath:        $InventoryOSDRegPath\" -ForegroundColor Cyan\r\nWrite-Host \"InventoryStartTime:         $InventoryStartTime\" -ForegroundColor Cyan\r\nWrite-Host \"InventoryDurationTime:      $InventoryDurationTime\" -ForegroundColor Cyan\r\nWrite-Host \"InventoryWinPEInfo:         $InventoryWinPEInfo\" -ForegroundColor Cyan\r\nWrite-Host \"InventoryOSIMAGENAME:       $InventoryOSIMAGENAME\" -ForegroundColor Cyan\r\nWrite-Host \"InventoryDEPLOYRHOST:       $InventoryDEPLOYRHOST\" -ForegroundColor Cyan\r\nWrite-Host \"InventoryOSIMAGEVERSION:    $InventoryOSIMAGEVERSION\" -ForegroundColor Cyan\r\nWrite-Host \"InventoryTSID:              $InventoryTSID\" -ForegroundColor Cyan\r\nWrite-Host \"InventoryCOMPUTERNAME:      $InventoryCOMPUTERNAME\" -ForegroundColor Cyan\r\nWrite-Host \"InventoryApps:              $InventoryApps\" -ForegroundColor Cyan\r\nWrite-Host \"InventoryDriverPackURL:     $InventoryDriverPackURL\" -ForegroundColor Cyan\r\nWrite-Host \"InventoryDriverPackName:    $InventoryDriverPackName\" -ForegroundColor Cyan\r\nWrite-Host \"InventoryDriverPackID:      $InventoryDriverPackID\" -ForegroundColor Cyan\r\nWrite-Host \"InventoryDriverPackMethod:  $InventoryDriverPackMethod\" -ForegroundColor Cyan\r\nWrite-Host \"InventoryDriverPackCustom:  $InventoryDriverPackCustom\" -ForegroundColor Cyan\r\nWrite-Host \"InventoryDriverPackCustomCount: $InventoryDriverPackCustomCount\" -ForegroundColor Cyan\r\nWrite-Host \"===============================================================\"\r\n\r\n#region Helper Functions\r\n# Function to create registry path if it doesn't exist\r\nfunction New-RegistryPath {\r\n    param([string]$Path)\r\n    \r\n    if (-not (Test-Path $Path)) {\r\n        try {\r\n            New-Item -Path $Path -Force | Out-Null\r\n            Write-Host \"Created registry path: $Path\" -ForegroundColor Green\r\n        }\r\n        catch {\r\n            Write-Error \"Failed to create registry path '$Path': $($_.Exception.Message)\"\r\n            return $false\r\n        }\r\n    }\r\n    return $true\r\n}\r\n\r\n# Function to write registry value with error handling\r\nfunction Set-RegistryValue {\r\n    param(\r\n    [string]$Path,\r\n    [string]$Name,\r\n    [string]$Value,\r\n    [string]$Type = \"String\"\r\n    )\r\n    \r\n    try {\r\n        Set-ItemProperty -Path $Path -Name $Name -Value $Value -Type $Type -Force\r\n        Write-Host \"✓ $Name`: $Value\" -ForegroundColor Green\r\n        return $true\r\n    }\r\n    catch {\r\n        Write-Error \"Failed to write registry value '$Name': $($_.Exception.Message)\"\r\n        return $false\r\n    }\r\n}\r\n\r\n# Function to detect if running in WinPE\r\nfunction Get-WinPEInfo {\r\n    $inWinPE = $env:SystemDrive -eq \"X:\"\r\n    if ($inWinPE) {\r\n        try {\r\n            # Get WinPE version information\r\n            $winpeVersion = (Get-ItemProperty \"HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\" -ErrorAction SilentlyContinue).BuildLabEx\r\n            if (-not $winpeVersion) {\r\n                $winpeVersion = (Get-ItemProperty \"HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\" -ErrorAction SilentlyContinue).BuildLab\r\n            }\r\n            return \"WinPE - Version: $winpeVersion\"\r\n        }\r\n        catch {\r\n            return \"WinPE - Version Unknown\"\r\n        }\r\n    } else {\r\n        return \"Full Windows OS\"\r\n    }\r\n}\r\n\r\n# Function to get OS Build and UBR information\r\nfunction Get-OSBuildInfo {\r\n    try {\r\n        $currentVersion = Get-ItemProperty \"HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\" -ErrorAction SilentlyContinue\r\n        $build = $currentVersion.CurrentBuild\r\n        $ubr = $currentVersion.UBR\r\n        \r\n        if ($build -and $ubr) {\r\n            return \"$build.$ubr\"\r\n        } elseif ($build) {\r\n            return $build\r\n        } else {\r\n            return \"Unknown\"\r\n        }\r\n    }\r\n    catch {\r\n        return \"Unknown\"\r\n    }\r\n}\r\n\r\n# Function to get OS Edition information\r\nfunction Get-OSEdition {\r\n    try {\r\n        $productName = (Get-ItemProperty \"HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\" -ErrorAction SilentlyContinue).ProductName\r\n        if ($productName) {\r\n            return $productName\r\n        } else {\r\n            return \"Unknown\"\r\n        }\r\n    }\r\n    catch {\r\n        return \"Unknown\"\r\n    }\r\n}\r\nfunction Get-InstalledApps\r\n{\r\n    if (![Environment]::Is64BitProcess) {\r\n        $regpath = 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'\r\n    }\r\n    else {\r\n        $regpath = @(\r\n        'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'\r\n        'HKLM:\\Software\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'\r\n        )\r\n    }\r\n    Get-ItemProperty $regpath | .{process{if($_.DisplayName -and $_.UninstallString) { $_ } }} | Select DisplayName, Publisher, InstallDate, DisplayVersion, UninstallString |Sort DisplayName\r\n}\r\n#endregion\r\n\r\n# Main execution\r\nWrite-Host \"`n=== OSD Registry Inventory Started ===\" -ForegroundColor Magenta\r\nWrite-Host \"Timestamp: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')\" -ForegroundColor Yellow\r\n\r\n# Create the registry path if it doesn't exist\r\nif (-not (New-RegistryPath -Path $InventoryOSDRegPath)) {\r\n    Write-Error \"Cannot proceed without registry path access\"\r\n    exit 1\r\n}\r\n\r\nWrite-Host \"`nWriting OSD deployment information to registry...\" -ForegroundColor Cyan\r\n\r\n# Collect and write deployment information\r\nif (Get-Module -Name \"DeployR.Utility\") {\r\n    Write-Host \"`nTask Sequence Information:\" -ForegroundColor Yellow\r\n    \r\n    # 1. TS ID\r\n    if ($InventoryTSID -eq \"True\"){\r\n        $tsID = ${TSEnv:TSID}\r\n        if (-not $tsID) { $tsID = \"Unknown\" }\r\n        Set-RegistryValue -Path $InventoryOSDRegPath -Name \"TSID\" -Value $tsID | Out-Null\r\n    }\r\n    \r\n    # 2. DeployR Server\r\n    if ($InventoryDEPLOYRHOST -eq \"True\"){\r\n        $deployRHost = ${TSEnv:DEPLOYRHOST}\r\n        if (-not $deployRHost) { $deployRHost = \"Unknown\" }\r\n        Set-RegistryValue -Path $InventoryOSDRegPath -Name \"DeployRServer\" -Value $deployRHost | Out-Null\r\n    }\r\n    \r\n    # 3. OS Image Version\r\n    if ($InventoryOSIMAGEVERSION -eq \"True\"){\r\n        $osImageVersion = ${TSEnv:OSIMAGEVERSION}\r\n        if (-not $osImageVersion) { $osImageVersion = Get-OSBuildInfo }\r\n        Set-RegistryValue -Path $InventoryOSDRegPath -Name \"OSImageVersion\" -Value $osImageVersion | Out-Null\r\n    }\r\n    \r\n    # 4. OS Image Name/Edition\r\n    if ($InventoryOSIMAGENAME -eq \"True\"){\r\n        $osImageName = ${TSEnv:OSIMAGENAME}\r\n        if (-not $osImageName) { $osImageName = Get-OSEdition }\r\n        Set-RegistryValue -Path $InventoryOSDRegPath -Name \"OSImageName\" -Value $osImageName | Out-Null\r\n    }\r\n    \r\n    \r\n} else {\r\n    Write-Host \"`nNon-Task Sequence Environment - Using local system information:\" -ForegroundColor Yellow\r\n    \r\n    # Fallback values when not in task sequence\r\n    Set-RegistryValue -Path $InventoryOSDRegPath -Name \"TSID\" -Value \"No Task Sequence\" | Out-Null\r\n    Set-RegistryValue -Path $InventoryOSDRegPath -Name \"DeployRServer\" -Value \"Unknown\" | Out-Null\r\n    Set-RegistryValue -Path $InventoryOSDRegPath -Name \"OSImageVersion\" -Value (Get-OSBuildInfo) | Out-Null\r\n    Set-RegistryValue -Path $InventoryOSDRegPath -Name \"OSImageName\" -Value (Get-OSEdition) | Out-Null\r\n}\r\n\r\nWrite-Host \"`nSystem Information:\" -ForegroundColor Yellow\r\n\r\n# 5. Computer Name\r\nif ($InventoryCOMPUTERNAME -eq \"True\"){\r\n    $computerName = $env:COMPUTERNAME\r\n    if (-not $computerName) { $computerName = \"Unknown\" }\r\n    Set-RegistryValue -Path $InventoryOSDRegPath -Name \"ComputerName\" -Value $computerName | Out-Null\r\n}\r\n\r\n\r\n# 6. WinPE Information\r\nif ($InventoryWinPEInfo -eq \"True\"){\r\n    write-host \"Setting WinPE Information...\"\r\n    if (${TSEnv:WinPEBuildInfo}){\r\n        $winPEInfo = ${TSEnv:WinPEBuildInfo}\r\n        Write-Host \"WinPE Information: $winPEInfo\"\r\n        Set-RegistryValue -Path $InventoryOSDRegPath -Name \"WinPEBuild\" -Value $winPEInfo | Out-Null\r\n    } else {\r\n        Write-Host \"WinPE Information not available, skipping...\" -ForegroundColor Yellow\r\n    }\r\n}\r\n\r\n\r\n\r\n# 7. Start Time (if available from TS, otherwise current time)\r\nif ($InventoryStartTime -eq \"True\") {\r\n    $startTime = if (Get-Module -Name \"DeployR.Utility\") {\r\n        ${TSEnv:OSDStartTime}\r\n    } else {\r\n        $null\r\n    }\r\n    if ($startTime) {\r\n        Set-RegistryValue -Path $InventoryOSDRegPath -Name \"DeploymentStartTime\" -Value $startTime \r\n        Write-Host \"Setting DeploymentStartTime to: $startTime\" -ForegroundColor Green\r\n    }\r\n    else {\r\n        Write-Host \"No OSDStartTime found, Please add Step Definition 'Tweaks - Set Initial Variables' into the beginning of your Task Sequence\" -ForegroundColor Yellow\r\n        Set-RegistryValue -Path $InventoryOSDRegPath -Name \"DeploymentStartTime\" -Value \"Missing Element, See Log File\"\r\n    }\r\n}\r\n\r\n\r\n\r\n\r\n# 8. Finish Time (current time as this is when the Inventory is being written)\r\n$finishTime = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')\r\nWrite-Host \"Setting DeploymentFinishTime to: $finishTime\" -ForegroundColor Green\r\nSet-RegistryValue -Path $InventoryOSDRegPath -Name \"DeploymentFinishTime\" -Value $finishTime\r\n\r\n# Calculate Task Sequence Duration\r\nif ($InventoryDurationTime -eq \"True\") {\r\n    try {\r\n        $duration = $null\r\n        if ($startTime -and $finishTime) {\r\n            # Parse times to DateTime objects\r\n            $startDT = [datetime]::ParseExact($startTime, 'yyyy-MM-dd HH:mm:ss', $null)\r\n            $finishDT = [datetime]::ParseExact($finishTime, 'yyyy-MM-dd HH:mm:ss', $null)\r\n            $durationSpan = $finishDT - $startDT\r\n            $duration = $durationSpan.ToString()\r\n        } else {\r\n            $duration = \"Unknown\"\r\n        }\r\n        Set-RegistryValue -Path $InventoryOSDRegPath -Name \"TaskSequenceDuration\" -Value $duration | Out-Null\r\n        Write-Host \"Task Sequence Duration: $duration\" -ForegroundColor Green\r\n    }\r\n    catch {\r\n        Write-Warning \"Could not calculate Task Sequence Duration: $($_.Exception.Message)\"\r\n        Set-RegistryValue -Path $InventoryOSDRegPath -Name \"TaskSequenceDuration\" -Value \"Unknown\" | Out-Null\r\n    }\r\n}\r\n\r\n#Driver Inventory\r\nif ($InventoryDriverMigrateCount -ne \"\" -and $null -ne $InventoryDriverMigrateCount) {\r\n    Write-Host \"DriverPack Migrate Count: $InventoryDriverMigrateCount\" -ForegroundColor Green\r\n    Set-RegistryValue -Path $InventoryOSDRegPath -Name \"DriverPackMigrateCount\" -Value $InventoryDriverMigrateCount | Out-Null\r\n}\r\nif ($InventoryDriverPackURL -ne \"\" -and $null -ne $InventoryDriverPackURL) {    \r\n    Write-Host \"DriverPack URL: $InventoryDriverPackURL\" -ForegroundColor Green\r\n    Set-RegistryValue -Path $InventoryOSDRegPath -Name \"DriverPackURL\" -Value $InventoryDriverPackURL | Out-Null\r\n}\r\nif ($InventoryDriverPackName -ne \"\" -and $null -ne $InventoryDriverPackName) {\r\n    Write-Host \"DriverPack Name: $InventoryDriverPackName\" -ForegroundColor Green\r\n    Set-RegistryValue -Path $InventoryOSDRegPath -Name \"DriverPackName\" -Value $InventoryDriverPackName | Out-Null\r\n}\r\nif ($InventoryDriverPackID -ne \"\" -and $null -ne $InventoryDriverPackID) {\r\n    Write-Host \"DriverPack ID: $InventoryDriverPackID\" -ForegroundColor Green\r\n    Set-RegistryValue -Path $InventoryOSDRegPath -Name \"DriverPackID\" -Value $InventoryDriverPackID | Out-Null\r\n}\r\nif ($InventoryDriverPackCustom -ne \"\" -and $null -ne $InventoryDriverPackCustom) {\r\n    Write-Host \"DriverPack Custom: $InventoryDriverPackCustom\" -ForegroundColor Green\r\n    Set-RegistryValue -Path $InventoryOSDRegPath -Name \"DriverPackCustom\" -Value $InventoryDriverPackCustom | Out-Null\r\n}\r\nif ($InventoryDriverPackCustomCount -ne \"\" -and $null -ne $InventoryDriverPackCustomCount) {\r\n    Write-Host \"DriverPack Custom Count: $InventoryDriverPackCustomCount\" -ForegroundColor Green\r\n    Set-RegistryValue -Path $InventoryOSDRegPath -Name \"DriverPackCustomCount\" -Value $InventoryDriverPackCustomCount | Out-Null\r\n}\r\n\r\nif ($InventoryApps -eq \"True\") {\r\n    Write-Host \"`nInstalled Applications:\" -ForegroundColor Yellow\r\n    $installedApps = Get-InstalledApps\r\n    $recordApps = $installedApps | Where-Object {$_.DisplayName -ne \"Remote Desktop Connection\"}\r\n    if ($recordApps) {\r\n        New-Item -Path \"$InventoryOSDRegPath\\Apps\" -ItemType Directory -Force | Out-Null\r\n        $recordApps | ForEach-Object {\r\n            Set-RegistryValue -Path \"$InventoryOSDRegPath\\Apps\" -Name \"App_$($_.DisplayName)\" -Value \"$($_.DisplayVersion) by $($_.Publisher)\" | Out-Null\r\n            Write-Host \"  Installed: $($_.DisplayName) - Version: $($_.DisplayVersion) by $($_.Publisher)\" -ForegroundColor Green\r\n        }\r\n    } else {\r\n        Write-Warning \"No installed applications found.\"\r\n    }\r\n}\r\n\r\n\r\n# Additional useful information\r\nWrite-Host \"`nAdditional Information:\" -ForegroundColor Yellow\r\nSet-RegistryValue -Path $InventoryOSDRegPath -Name \"ScriptVersion\" -Value \"1.0\" | Out-Null\r\n\r\n# Summary\r\nWrite-Host \"`n=== OSD Registry Inventory Completed ===\" -ForegroundColor Magenta\r\nWrite-Host \"All deployment information has been written to: $InventoryOSDRegPath\" -ForegroundColor Green\r\nWrite-Host \"Finish Time: $finishTime\" -ForegroundColor Yellow\r\n\r\n# Display final registry contents for verification\r\nWrite-Host \"`nRegistry Contents Verification:\" -ForegroundColor Cyan\r\ntry {\r\n    $regValues = Get-ItemProperty -Path $InventoryOSDRegPath -ErrorAction SilentlyContinue\r\n    if ($regValues) {\r\n        $regValues.PSObject.Properties | Where-Object { $_.Name -notlike \"PS*\" } | ForEach-Object {\r\n            Write-Host \"  $($_.Name): $($_.Value)\" -ForegroundColor White\r\n        }\r\n    } else {\r\n        Write-Warning \"Could not read back registry values for verification\"\r\n    }\r\n}\r\ncatch {\r\n    Write-Warning \"Could not verify registry contents: $($_.Exception.Message)\"\r\n}\r\n\r\nWrite-Host \"`nOSD Registry Inventory process completed successfully!\" -ForegroundColor Green",
+          "type": "Script",
+          "contentItemPurpose": "Other",
+          "hidden": true,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "InventoryOSDRegPath",
+          "displayName": "Registry Path to Save Information",
+          "description": "Ex: HKLM:\\SOFTWARE\\2Pint Software\\DeployR\\OSD",
+          "required": false,
+          "defaultValue": "HKLM:\\SOFTWARE\\2Pint Software\\DeployR\\OSD",
+          "type": "Text",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [
+            {
+              "regexRule": "^HKLM:\\\\SOFTWARE\\.*",
+              "errorMessage": "Must start with HKLM:\\SOFTWARE\\"
+            }
+          ],
+          "dropdownOptions": []
+        },
+        {
+          "name": "InventoryDurationTime",
+          "displayName": "Calculate Duration Time (Requires you add the Step \"Set Initial Variables\" at the start of your TS)",
+          "description": "This will calculate how long the Task Sequence ran",
+          "required": false,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "InventoryWinPEInfo",
+          "displayName": "WinPE Info (Requires you add the Step \"Set Initial Variables\" at the start of your TS)",
+          "description": "This will grab the Build Info from WinPE",
+          "required": false,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "InventoryOSIMAGENAME",
+          "displayName": "OS Edition",
+          "description": "Record the OS Edition Value",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "InventoryDEPLOYRHOST",
+          "displayName": "DeployR Host",
+          "description": "Records DeployR Host Value",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "InventoryOSIMAGEVERSION",
+          "displayName": "OS Image Version",
+          "description": "Records OS Image Build Version Value",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "InventoryTSID",
+          "displayName": "Task Sequence ID",
+          "description": "Records Task Sequence ID",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "InventoryCOMPUTERNAME",
+          "displayName": "Computer Name",
+          "description": "Records Computer Name at time of imaging",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "InventoryStartTime",
+          "displayName": "Start Time (Requires you add the Step \"Set Initial Variables\" at the start of your TS)",
+          "description": "Records the time the TS Starts",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "InventoryApps",
+          "displayName": "Record Installed Apps",
+          "description": "This will record the applications and versions installed at deployment time",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        }
+      ],
+      "validators": null,
+      "createdDate": 1785965240,
+      "lastModifiedDate": 1785965240
+    }
+  ],
+  "versionsCount": 0,
+  "createdDate": 1785965240,
+  "lastModifiedDate": 1785965240,
+  "readOnly": false,
+  "tags": null
+}

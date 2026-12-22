@@ -1,0 +1,105 @@
+{
+  "id": "38a0f6d3-edf9-4071-9bce-10ca36f5b286",
+  "name": "Install DesktopInfo",
+  "description": "Installs DesktopInfo with a Startup shortcut for all users, or launches it now in Windows PE or the full OS without waiting.",
+  "readOnly": false,
+  "typeName": "InstallDesktopInfo",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "28ed072f-ed2e-4ce5-9e5e-53294bf8b4e4",
+      "stepDefinitionId": "38a0f6d3-edf9-4071-9bce-10ca36f5b286",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "DesktopInfoMode",
+          "displayName": "Mode",
+          "description": "Install puts it in the OS being deployed; Launch now starts it in Windows PE or the full OS and carries on",
+          "required": true,
+          "defaultValue": "Install",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "Install (start at every sign-in)",
+              "value": "Install"
+            },
+            {
+              "displayName": "Launch now (don't wait)",
+              "value": "Launch"
+            },
+            {
+              "displayName": "Install and launch now",
+              "value": "InstallAndLaunch"
+            }
+          ]
+        },
+        {
+          "name": "DesktopInfoFolder",
+          "displayName": "Folder",
+          "description": "Where DesktopInfo goes; variables such as %ProgramData% are kept in the shortcut",
+          "required": false,
+          "defaultValue": "%ProgramData%\\DesktopInfo",
+          "type": "Text"
+        },
+        {
+          "name": "DesktopInfoIni",
+          "displayName": "Settings file",
+          "description": "A file name in the content, or a full path; installed as DesktopInfo.ini",
+          "required": false,
+          "defaultValue": "DesktopInfo.ini",
+          "type": "Text"
+        },
+        {
+          "name": "DesktopInfoContent",
+          "displayName": "DesktopInfo content",
+          "description": "DesktopInfo per architecture and its settings",
+          "required": true,
+          "defaultValue": "",
+          "type": "Content",
+          "contentItemPurpose": "Other"
+        },
+        {
+          "name": "DesktopInfoStartup",
+          "displayName": "Startup shortcut",
+          "description": "When installing, start it at every sign-in for all users",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "DesktopInfoShortcutName",
+          "displayName": "Shortcut name",
+          "description": "Name of the Startup shortcut",
+          "required": false,
+          "defaultValue": "DesktopInfo",
+          "type": "Text"
+        },
+        {
+          "name": "DesktopInfoDescription",
+          "displayName": "Shortcut description",
+          "description": "Shown as the shortcut's comment",
+          "required": false,
+          "defaultValue": "Launches a utility that will show useful system information on the desktop.",
+          "type": "Text"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "Write-Host \"Install DesktopInfo\"\r\n\r\nImport-Module DeployR.Utility\r\n\r\n$ErrorActionPreference = \"Stop\"\r\n\r\n# Drive letters and folders.  Change them here; everything below is built from these.\r\n$osDrive = \"S:\"                                                                  # Applied OS in Windows PE, when OSDTargetSystemDrive isn't set\r\n$startupFolder = \"%ProgramData%\\Microsoft\\Windows\\Start Menu\\Programs\\StartUp\"   # All users' Startup folder\r\n\r\n# Windows environment variables kept as they are in the shortcut (expanded by Windows when it opens)\r\n$windowsVariables = \"ProgramData\", \"ALLUSERSPROFILE\", \"SystemDrive\", \"SystemRoot\", \"windir\", \"ProgramFiles\", \"ProgramFiles(x86)\", \"ProgramW6432\", \"PUBLIC\", \"USERPROFILE\", \"APPDATA\", \"LOCALAPPDATA\"\r\n\r\n# DeployR variables resolved, Windows variables kept: for text that goes into the shortcut\r\nfunction Resolve-KeepingWindowsVariables($value) {\r\n\treturn [regex]::Replace($value, '%([^%]+)%', {\r\n\t\tparam($match)\r\n\t\t$name = $match.Groups[1].Value\r\n\t\tif ($windowsVariables -contains $name -or $null -ne [System.Environment]::GetEnvironmentVariable($name)) {\r\n\t\t\treturn $match.Value\r\n\t\t}\r\n\t\treturn Resolve-DeployRVariables $match.Value\r\n\t})\r\n}\r\n\r\n$mode = ${TSEnv:DesktopInfoMode}\r\nif ([string]::IsNullOrWhiteSpace($mode)) {\r\n\t$mode = \"Install\"\r\n}\r\n$install = $mode -in \"Install\", \"InstallAndLaunch\"\r\n$launch = $mode -in \"Launch\", \"InstallAndLaunch\"\r\n\r\n# Windows PE or the full OS, worked out each time\r\n$inWinPE = Test-Path \"HKLM:\\System\\CurrentControlSet\\Control\\MiniNT\"\r\nif ($inWinPE -and $install) {\r\n\t$targetDrive = ${TSEnv:OSDTargetSystemDrive}\r\n\tif ([string]::IsNullOrWhiteSpace($targetDrive)) {\r\n\t\t$targetDrive = $osDrive\r\n\t}\r\n\t$targetDrive = $targetDrive.Trim().TrimEnd(\"\\\").TrimEnd(\":\") + \":\"\r\n\tif (-not (Test-Path -Path \"$targetDrive\\Windows\" -PathType Container)) {\r\n\t\tthrow \"No applied OS found at $targetDrive to install into. Put this step after Apply OS, or use Launch now.\"\r\n\t}\r\n}\r\nWrite-Host \"$(if ($inWinPE) { 'Windows PE' } else { 'Full OS' }) detected; mode: $mode\"\r\n\r\n# A path with variables, as it is on the OS being installed into: in Windows PE the applied OS's folders\r\nfunction Get-TargetPath($value) {\r\n\t$value = Resolve-KeepingWindowsVariables $value\r\n\tif ($inWinPE) {\r\n\t\t$targetFolders = @{\r\n\t\t\t\"ProgramData\" = \"$targetDrive\\ProgramData\"; \"ALLUSERSPROFILE\" = \"$targetDrive\\ProgramData\"; \"SystemDrive\" = $targetDrive\r\n\t\t\t\"SystemRoot\" = \"$targetDrive\\Windows\"; \"windir\" = \"$targetDrive\\Windows\"; \"ProgramFiles\" = \"$targetDrive\\Program Files\"\r\n\t\t\t\"ProgramW6432\" = \"$targetDrive\\Program Files\"; \"ProgramFiles(x86)\" = \"$targetDrive\\Program Files (x86)\"; \"PUBLIC\" = \"$targetDrive\\Users\\Public\"\r\n\t\t}\r\n\t\tforeach ($name in $targetFolders.Keys) {\r\n\t\t\t$value = [regex]::Replace($value, \"%$([regex]::Escape($name))%\", $targetFolders[$name].Replace('$', '$$'), \"IgnoreCase\")\r\n\t\t}\r\n\t}\r\n\treturn [System.Environment]::ExpandEnvironmentVariables($value)\r\n}\r\n\r\n#\r\n# What to copy\r\n#\r\n\r\n$contentFolder = ${TSEnv:_Content-DesktopInfoContent}\r\nif ([string]::IsNullOrWhiteSpace($contentFolder)) {\r\n\tthrow \"No DesktopInfo content attached.\"\r\n}\r\n$architecture = if ($env:PROCESSOR_ARCHITECTURE -eq \"x86\") { \"x86\" } else { \"x64\" }\r\nif (-not (Test-Path -Path \"$contentFolder\\$architecture\\DesktopInfo.exe\" -PathType Leaf)) {\r\n\tthrow \"The DesktopInfo content has no $architecture\\DesktopInfo.exe.\"\r\n}\r\n\r\n$folderSetting = \"${TSEnv:DesktopInfoFolder}\".Trim().TrimEnd(\"\\\")\r\nif ($folderSetting -eq \"\") {\r\n\t$folderSetting = \"%ProgramData%\\DesktopInfo\"\r\n}\r\n\r\n# The settings: a file name in the content, or a full path\r\n$iniSetting = [System.Environment]::ExpandEnvironmentVariables((Resolve-KeepingWindowsVariables \"${TSEnv:DesktopInfoIni}\".Trim()))\r\nif ($iniSetting -eq \"\") {\r\n\t$iniSetting = \"DesktopInfo.ini\"\r\n}\r\n$iniSource = if ([System.IO.Path]::IsPathRooted($iniSetting)) { $iniSetting } else { Join-Path -Path $contentFolder -ChildPath $iniSetting }\r\nif (-not (Test-Path -Path $iniSource -PathType Leaf)) {\r\n\tthrow \"DesktopInfo settings $iniSource not found.\"\r\n}\r\n\r\n# DesktopInfo and its settings (always as DesktopInfo.ini) into a folder\r\nfunction Copy-DesktopInfo($destination) {\r\n\t$null = New-Item -ItemType Directory -Path $destination -Force\r\n\tCopy-Item -Path \"$contentFolder\\$architecture\\*\" -Destination $destination -Force\r\n\tCopy-Item -Path $iniSource -Destination \"$destination\\DesktopInfo.ini\" -Force\r\n\t$emulated = if ($env:PROCESSOR_ARCHITECTURE -eq \"ARM64\") { \", run under emulation on ARM64\" } else { \"\" }\r\n\tWrite-Host \"Copied DesktopInfo $((Get-Item -Path \"$destination\\DesktopInfo.exe\").VersionInfo.ProductVersion) ($architecture$emulated) and $([System.IO.Path]::GetFileName($iniSource)) to $destination\"\r\n}\r\n\r\n#\r\n# Install: into the OS being deployed, started at every sign-in by a Startup shortcut written with variables only\r\n#\r\n\r\nif ($install) {\r\n\t$installFolder = Get-TargetPath $folderSetting\r\n\tCopy-DesktopInfo $installFolder\r\n\r\n\tif (${TSEnv:DesktopInfoStartup} -ine \"false\") {\r\n\t\t$shortcutFolder = Get-TargetPath $startupFolder\r\n\t\t$null = New-Item -ItemType Directory -Path $shortcutFolder -Force\r\n\t\t$shortcutName = \"${TSEnv:DesktopInfoShortcutName}\".Trim()\r\n\t\tif ($shortcutName -eq \"\") {\r\n\t\t\t$shortcutName = \"DesktopInfo\"\r\n\t\t}\r\n\t\t$shortcutPath = Join-Path -Path $shortcutFolder -ChildPath \"$shortcutName.lnk\"\r\n\t\t$description = \"${TSEnv:DesktopInfoDescription}\".Trim()\r\n\t\tif ($description -eq \"\") {\r\n\t\t\t$description = \"Launches a utility that will show useful system information on the desktop.\"\r\n\t\t}\r\n\t\t$linkFolder = Resolve-KeepingWindowsVariables $folderSetting\r\n\r\n\t\ttry {\r\n\t\t\t$shell = New-Object -ComObject WScript.Shell\r\n\t\t} catch {\r\n\t\t\tthrow \"Unable to create the Startup shortcut here (WScript.Shell isn't available): run this step in the full OS. $($_.Exception.Message)\"\r\n\t\t}\r\n\t\tif (Test-Path -Path $shortcutPath) {\r\n\t\t\tRemove-Item -Path $shortcutPath -Force\r\n\t\t}\r\n\t\t$shortcut = $shell.CreateShortcut($shortcutPath)\r\n\t\t$shortcut.TargetPath = \"$linkFolder\\DesktopInfo.exe\"\r\n\t\t$shortcut.Arguments = \"/ini=\"\"$linkFolder\\DesktopInfo.ini\"\"\"\r\n\t\t$shortcut.WorkingDirectory = $linkFolder\r\n\t\t$shortcut.Description = $description\r\n\t\t$shortcut.IconLocation = \"$linkFolder\\DesktopInfo.exe,0\"\r\n\t\t$shortcut.Save()\r\n\t\t$null = [System.Runtime.InteropServices.Marshal]::ReleaseComObject($shortcut)\r\n\t\t$null = [System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell)\r\n\t\tWrite-Host \"Startup shortcut $shortcutPath runs $linkFolder\\DesktopInfo.exe /ini=\"\"$linkFolder\\DesktopInfo.ini\"\" in $linkFolder\"\r\n\t}\r\n}\r\n\r\n#\r\n# Launch now: start DesktopInfo in what is running (Windows PE or the full OS) and carry on without waiting\r\n#\r\n\r\nif ($launch) {\r\n\t# In Windows PE it runs from Windows PE's own folder; in the full OS from the install folder\r\n\t$runFolder = [System.Environment]::ExpandEnvironmentVariables((Resolve-KeepingWindowsVariables $folderSetting))\r\n\tif ($inWinPE -or -not $install) {\r\n\t\tCopy-DesktopInfo $runFolder\r\n\t}\r\n\t# Started through the shell, so it doesn't inherit DeployR's open handles while it keeps running\r\n\t$process = Start-Process -FilePath \"$runFolder\\DesktopInfo.exe\" -ArgumentList \"/ini=\"\"$runFolder\\DesktopInfo.ini\"\"\" -WorkingDirectory $runFolder -PassThru\r\n\tWrite-Host \"Started DesktopInfo (process $($process.Id)) from $runFolder; not waiting for it\"\r\n}\r\n\r\n$global:LASTEXITCODE = 0\r\n",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1794779386,
+      "lastModifiedDate": 1794779386
+    }
+  ],
+  "createdDate": 1794779386,
+  "lastModifiedDate": 1794779386
+}

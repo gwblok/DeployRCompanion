@@ -95,12 +95,13 @@
     2026-12-15 - Transfer staged server content using independently authenticated worker sessions.
     2026-12-15 - Report transfer inventory and export progress.
     2026-12-15 - Discover and back up local product databases after confirmation.
+    2026-12-22 - Scan and refresh task-sequence steps made from catalog step definitions.
 #>
 
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Refresh', 'ContributionReview', 'ContributionExport', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'WinGetCheck', 'WinGetUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Troubleshooting', 'Session')]
+    [ValidateSet('Refresh', 'ContributionReview', 'ContributionExport', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'WinGetCheck', 'WinGetUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Troubleshooting', 'TaskSequenceRefreshScan', 'TaskSequenceRefreshApply', 'Session')]
     [string]$Action,
 
     [Parameter(Mandatory)]
@@ -922,7 +923,7 @@ if ($Action -eq 'Session') {
         $errorMessage = $null
         $errorKind = $null
         try {
-            if ($command.action -notin @('Refresh', 'ContributionReview', 'ContributionExport', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'WinGetCheck', 'WinGetUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Troubleshooting')) { throw 'Invalid session operation.' }
+            if ($command.action -notin @('Refresh', 'ContributionReview', 'ContributionExport', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'WinGetCheck', 'WinGetUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Troubleshooting', 'TaskSequenceRefreshScan', 'TaskSequenceRefreshApply')) { throw 'Invalid session operation.' }
             if ($command.resetConnection) { $connection.Clear() }
             $dashboardCredential = $null
             if ($command.dashboardCredentials) {
@@ -1982,6 +1983,31 @@ try {
             @{ id = $id; version = $version.versionNo; contentFolder = $folder } |
                 ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
             Write-Activity "Application content uploaded and verified: $id version $($version.versionNo)."
+        }
+        { $_ -in @('TaskSequenceRefreshScan', 'TaskSequenceRefreshApply') } {
+            . (Join-Path $PSScriptRoot 'CompanionTaskSequenceRefresh.ps1')
+            $server = Get-ServerUrl ([string]$request.server)
+            if (-not $PSBoundParameters.ContainsKey('ConnectionPasscode')) { $passcode = [Console]::In.ReadLine() }
+            $clientInfo = Get-CompanionClientInfo -ModulePath ([string]$request.modulePath)
+            $manifest = Get-Content -LiteralPath ([string]$request.manifestPath) -Raw | ConvertFrom-Json
+            $catalogIds = @($manifest.stepDefinitions | ForEach-Object { [string]$_.id })
+            Connect-CompanionServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
+            $passcode = $null
+            # Apply scans again so it never writes from a stale view; the fingerprint proves nothing moved since the review.
+            $plan = Get-TaskSequenceRefreshPlan $catalogIds
+            if ($Action -eq 'TaskSequenceRefreshScan') {
+                ConvertTo-TaskSequenceRefreshResult $plan | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $resultPath -Encoding utf8
+                $count = @($plan.sequences).Count
+                Write-Activity "Refresh scan finished: $count task sequence(s) have steps to refresh."
+            }
+            else {
+                if ($request.confirmed -ne $true) { throw 'Explicit refresh confirmation is required.' }
+                $backupRoot = [string]$request.backupRoot
+                if ([string]::IsNullOrWhiteSpace($backupRoot) -or -not [IO.Path]::IsPathFullyQualified($backupRoot)) { throw 'A full backup folder path is required.' }
+                $result = Invoke-TaskSequenceRefresh $plan ([string]$request.fingerprint) $backupRoot
+                $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $resultPath -Encoding utf8
+                Write-Activity "Refresh finished: $($result.updated) updated, $($result.failed) failed, $($result.skipped) skipped."
+            }
         }
         { $_ -in @('Preflight', 'Import') } {
             $server = Get-ServerUrl ([string]$request.server)

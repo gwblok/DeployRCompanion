@@ -1,1 +1,61 @@
-{"id":"f773b057-22c4-4a8e-bbcc-a98919189b9e","name":"Apps - Install WMI Explorer","description":"Installs WMI Explorer from a content item or GitHub and creates a Start menu shortcut.","typeName":"App - PreConfig","versions":[{"id":"e2208a42-3bda-42ec-891e-f85b96591fba","stepDefinitionId":"f773b057-22c4-4a8e-bbcc-a98919189b9e","versionNo":1,"status":"In_Development","description":"Installs WMI Explorer from a content item or downloads it from GitHub, and creates a Start menu shortcut.","options":[{"name":"WMIEFromCloud","displayName":"Install from Vendor Source","description":"If you check this, we'll reach out and pull the installer directly from the vendor, no need to worry yourself about getting the source files.","required":false,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"content","displayName":"content","description":"The content for the scripts needed","required":true,"defaultValue":"d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab:1","type":"Content","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"WMIEContentItem","displayName":"Content Item with WMIExplorer.exe","description":"This content item needs to have the WMIExplorer.exe file in the root of it.  If you choose this, it will override the option to install from the cloud.","required":false,"defaultValue":"","type":"Content","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"scriptName","displayName":"scriptName","description":"the script that does the magic","required":true,"defaultValue":"Install-WMIExplorer.ps1","type":"Script","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]}],"validators":null,"createdDate":1785965240,"lastModifiedDate":1785965240}],"versionsCount":0,"createdDate":1785965240,"lastModifiedDate":1785965240,"readOnly":false,"tags":null}
+{
+  "id": "f773b057-22c4-4a8e-bbcc-a98919189b9e",
+  "name": "Apps - Install WMI Explorer",
+  "description": "Installs WMI Explorer from a content item or GitHub and creates a Start menu shortcut.",
+  "typeName": "App - PreConfig",
+  "versions": [
+    {
+      "id": "e2208a42-3bda-42ec-891e-f85b96591fba",
+      "stepDefinitionId": "f773b057-22c4-4a8e-bbcc-a98919189b9e",
+      "versionNo": 1,
+      "status": "In_Development",
+      "description": "Installs WMI Explorer from a content item or downloads it from GitHub, and creates a Start menu shortcut.",
+      "options": [
+        {
+          "name": "WMIEFromCloud",
+          "displayName": "Install from Vendor Source",
+          "description": "If you check this, we'll reach out and pull the installer directly from the vendor, no need to worry yourself about getting the source files.",
+          "required": false,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "WMIEContentItem",
+          "displayName": "Content Item with WMIExplorer.exe",
+          "description": "This content item needs to have the WMIExplorer.exe file in the root of it.  If you choose this, it will override the option to install from the cloud.",
+          "required": false,
+          "defaultValue": "",
+          "type": "Content",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "scriptName",
+          "displayName": "scriptName",
+          "description": "the script that does the magic",
+          "required": true,
+          "defaultValue": "<# Set Lock Screen\r\n\r\nReplaces Default Windows Lock Screen with your own\r\n\r\nDeployR\r\n#>\r\nif ($env:SystemDrive -eq \"X:\"){\r\n    Write-Host \"Running in WinPE, this step requires a full Windows environment to run properly.\"\r\n    exit 0\r\n}\r\nImport-Module DeployR.Utility\r\n\r\n# Get the provided variables\r\n[String]$WMIEFromCloud = ${TSEnv:WMIEFromCloud}\r\n[String]$WMIEContentItem = ${TSEnv:_CONTENT-WMIEContentItem}\r\n\r\n#region functions\r\nFunction New-AppIcon {\r\n        param(\r\n        [string]$SourceExePath = \"$env:windir\\system32\\control.exe\",\r\n        [string]$ArgumentsToSourceExe,\r\n        [string]$ShortCutName = \"AppName\"\r\n\r\n        )\r\n        #Build ShortCut Information\r\n\r\n        $ShortCutFolderPath = \"$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\"\r\n        $DestinationPath = \"$ShortCutFolderPath\\$($ShortCutName).lnk\"\r\n        Write-Output \"Shortcut Creation Path: $DestinationPath\"\r\n\r\n        if ($ArgumentsToSourceExe){\r\n            Write-Output \"Shortcut = $SourceExePath -$($ArgumentsToSourceExe)\"\r\n        }\r\n        Else {\r\n            Write-Output \"Shortcut = $SourceExePath\"\r\n        }\r\n        \r\n\r\n        #Create Shortcut\r\n        $WshShell = New-Object -comObject WScript.Shell\r\n        $Shortcut = $WshShell.CreateShortcut($DestinationPath)\r\n        $Shortcut.IconLocation = \"$SourceExePath, 0\"\r\n        $Shortcut.TargetPath = $SourceExePath\r\n        if ($ArgumentsToSourceExe){$Shortcut.Arguments = $ArgumentsToSourceExe}\r\n        $Shortcut.Save()\r\n\r\n        Write-Output \"Shortcut Created\"\r\n    }\r\n\r\n$ExpandPath = \"$env:windir\\system32\"\r\n$AppPath = \"$ExpandPath\\WMIExplorer.exe\"\r\n\r\nif ($WMIEContentItem -ne \"\"){\r\n    Write-Output \"Installing WMI Explorer from Content Item\"\r\n    $StoragePath = \"$env:SystemDrive\\_2P\\content\"\r\n    if (-not (Test-Path -Path $StoragePath)) {New-Item -Path $StoragePath -ItemType Directory | Out-Null}\r\n    $WMIEContentItemPath = \"$WMIEContentItem\\WMIExplorer.exe\"\r\n    if (Test-Path $WMIEContentItemPath){\r\n        Write-Output \"Found WMI Explorer in Content Item\"\r\n        copy-item -Path $WMIEContentItemPath -Destination $ExpandPath -Force -Verbose\r\n        New-AppIcon -SourceExePath $AppPath -ShortCutName \"WMIExplorer\"\r\n        exit 0    \r\n    }\r\n    else{\r\n        Write-Output \"Did not find WMI Explorer in Content Item - Please confirm CONTENT-WMIEContentItem is correct.\"\r\n    }\r\n}\r\n\r\nif ($WMIEFromCloud -eq \"True\"){\r\n    Write-Output \"Installing WMI Explorer from Cloud\"\r\n    $AppName = \"WMIExplorer\"\r\n    $FileName = \"WMIExplorer.zip\"\r\n    $ExpandPath = \"$env:windir\\system32\"\r\n    $URL = \"https://github.com/vinaypamnani/wmie2/releases/download/v2.0.0.2/WmiExplorer_2.0.0.2.zip\"\r\n    $AppPath = \"$ExpandPath\\WMIExplorer.exe\"\r\n    $ShortCutFolderPath = \"$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\"\r\n\r\n    #Download & Extract to System32\r\n    Write-Output \"Downloading $URL\"\r\n    Invoke-WebRequest -UseBasicParsing -Uri $URL -OutFile $env:TEMP\\$FileName\r\n    if (Test-Path -Path $env:TEMP\\$FileName){Write-Output \"Successfully Downloaded\"}\r\n    else{Write-Output \"Failed Downloaded\"; exit 255}\r\n    Write-Output \"Starting Extraction of $AppName to $ExpandPath\"\r\n    Expand-Archive -Path $env:TEMP\\$FileName -DestinationPath $ExpandPath -Force\r\n    if (Test-Path -Path $AppPath){\r\n        Write-Output \"Successfully Extracted Zip File\"\r\n        New-AppIcon -SourceExePath $AppPath -ShortCutName \"WMIExplorer\"\r\n    }\r\n    else{Write-Output \"Failed Extract\"; exit 255}\r\n}\r\n\r\n\r\n",
+          "type": "Script",
+          "contentItemPurpose": "Other",
+          "hidden": true,
+          "validations": [],
+          "dropdownOptions": []
+        }
+      ],
+      "validators": null,
+      "createdDate": 1785965240,
+      "lastModifiedDate": 1785965240
+    }
+  ],
+  "versionsCount": 0,
+  "createdDate": 1785965240,
+  "lastModifiedDate": 1785965240,
+  "readOnly": false,
+  "tags": null
+}

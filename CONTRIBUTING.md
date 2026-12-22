@@ -14,32 +14,40 @@ choose **Export for GitHub**, then continue with step 2 below.
    download and run the
    [`PopulateCustomStepDefs.ps1` exporter](https://github.com/gwblok/2PintLabs/blob/main/DeployR/Companion/PopulateCustomStepDefs.ps1)
    with `-ExportForSharing -DeployRCompanionPath <path-to-your-fork>`. Select the step
-   definitions to contribute. The exporter packages their original JSON, all referenced
-   content and versions, and a description record for each definition. The package does
-   not modify your Companion checkout.
-2. Extract the package into the root of your fork. Review every file, especially scripts
-   and binary WIM payloads. Remove organization-specific settings and any credentials,
+   definitions to contribute. The ZIP holds one source folder per step under
+   `StepDefinitions/StepDefSources` (its `StepDefinition.json` plus each script as a `.ps1`
+   file) and a description record under `StepDefinitions/DefinitionMetadata`. Content items
+   are never included: hidden content options are removed and visible ones are left empty
+   for users to fill in. The package does not modify your Companion checkout.
+2. Extract the package into the root of your fork. Review every file, especially the `.ps1`
+   scripts. Remove organization-specific settings and any credentials,
    tokens, private URLs, or other information you do not have permission to publish.
+   Every script a step runs must be in its source folder; a step cannot rely on scripts
+   delivered by a content item.
 3. Generate the catalog from the repository root:
 
    ```powershell
    pwsh -File .github/scripts/Build-StepDefinitionCatalog.ps1 -Mode Generate
    ```
 
-4. Commit the new or updated files under `StepDefinitions`, including the generated
-   `StepDefinitions.json`, and open a pull request against `main`.
+4. Commit the new or updated files under `StepDefinitions` (`StepDefSources`,
+   `DefinitionMetadata`, and the generated `StepDefJSONs` and `StepDefinitions.json`), and
+   open a pull request against `main`.
 
 ## Validation and review
 
-The required catalog workflow checks definition GUIDs, filenames, descriptions,
-referenced content metadata and versions, generated manifest consistency, symbolic links,
-and contribution size limits (95 MiB per file, 500 MiB total). It uses the validator from the trusted base branch and
+The required catalog workflow checks definition GUIDs, source folders, that every hidden
+Script option names a `.ps1` file in its folder, that no option points at a content item,
+that the retired shared scripts content item in `StepDefRefContent` is unchanged and nothing
+was added beside it,
+descriptions, generated manifest consistency, symbolic links, and size limits (5 MiB per
+file, 100 MiB total). It uses the validator from the trusted base branch and
 does not execute pull-request code. The PR summary lists catalog changes and potentially
 executable files.
 
-WIM payloads are opaque in GitHub's diff. Automated validation cannot establish that a
-definition or payload is safe, correct, or licensed for redistribution. A reviewer must
-inspect the changes and confirm the contribution checklist before approving and merging.
+Automated validation cannot establish that a script is safe, correct, or licensed for
+redistribution. A reviewer must read every changed `.ps1` file and confirm the
+contribution checklist before approving and merging.
 
 New definitions are imported while their `addedAt` date is pending. After publication,
 the date-maintenance workflow creates a review branch with the first commit time for each

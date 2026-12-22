@@ -1,0 +1,6 @@
+{
+  "id": "323dd718-4867-4438-a382-23ce0100a241",
+  "description": "Partitions the other disks as one full-size volume each, labelled DATA-00001, DATA-00002 and so on. Only disks that are blank or hold an old Windows installation are wiped, unless Partition all disks is on. Put it after Partition OS disk.",
+  "contributor": "Dr Alphaeus",
+  "testedWithDeployR": "1.4.2651.3300"
+}

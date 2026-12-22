@@ -1,0 +1,114 @@
+{
+  "id": "5e48c811-a8d2-422d-a6ce-bbfa7a3f30f6",
+  "name": "Remove Shortcuts",
+  "description": "Removes shortcuts whose name, path or target matches the include patterns and not the exclude patterns, from the desktops, Start menus and Startup folders chosen, for all users and each user (Default too). Runs in Windows PE (after Apply OS) or the full OS.",
+  "readOnly": false,
+  "typeName": "RemoveShortcuts",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "a2ed3cc4-659c-411d-921c-c8a05d9917ce",
+      "stepDefinitionId": "5e48c811-a8d2-422d-a6ce-bbfa7a3f30f6",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "ShortcutsInclude",
+          "displayName": "Include (Regex)",
+          "description": "Shortcuts to remove, one regex per line, tried on the name, the path in the folder and the target",
+          "required": true,
+          "defaultValue": "",
+          "type": "LargeText"
+        },
+        {
+          "name": "ShortcutsExclude",
+          "displayName": "Exclude (Regex)",
+          "description": "Shortcuts to keep even when they match Include, one regex per line",
+          "required": false,
+          "defaultValue": "",
+          "type": "LargeText"
+        },
+        {
+          "name": "ShortcutsPublicDesktop",
+          "displayName": "Public Desktop",
+          "description": "The desktop every user shares",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "ShortcutsUserDesktops",
+          "displayName": "User Desktops",
+          "description": "Each user's own desktop, Default too",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "ShortcutsAllUsersStartMenu",
+          "displayName": "All Users Start Menu",
+          "description": "The Start menu programs every user shares, without Startup",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "ShortcutsUserStartMenus",
+          "displayName": "User Start Menus",
+          "description": "Each user's own Start menu programs, Default too, without Startup",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "ShortcutsAllUsersStartup",
+          "displayName": "All Users Startup",
+          "description": "The Startup folder every user shares",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "ShortcutsUserStartup",
+          "displayName": "User Startup",
+          "description": "Each user's own Startup folder, Default too",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "ShortcutsPreviewOnly",
+          "displayName": "Preview Only",
+          "description": "Log what would be removed without removing anything",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "ShortcutsContinueOnError",
+          "displayName": "Continue on Error",
+          "description": "A shortcut that can't be removed is a warning, and the rest are still removed",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "RemoveShortcuts.ps1",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1796664017,
+      "lastModifiedDate": 1796664017
+    }
+  ],
+  "createdDate": 1796664017,
+  "lastModifiedDate": 1796664017
+}

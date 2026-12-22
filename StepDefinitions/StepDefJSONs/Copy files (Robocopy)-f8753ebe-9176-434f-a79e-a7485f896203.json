@@ -1,0 +1,83 @@
+{
+  "id": "f8753ebe-9176-434f-a79e-a7485f896203",
+  "name": "Copy files (Robocopy)",
+  "description": "Copies a folder, or an attached content item, into a destination folder with Robocopy, keeping the folder structure and overwriting files, without deleting anything in the destination. Logs to the DeployR log folder.",
+  "readOnly": false,
+  "typeName": "RobocopyFiles",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "d0866fa0-6ccc-49d9-82f8-bf88a35c4f11",
+      "stepDefinitionId": "f8753ebe-9176-434f-a79e-a7485f896203",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "RobocopySource",
+          "displayName": "Source folder",
+          "description": "Folder to copy from, %Variables% allowed; blank copies the content item",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "RobocopyContent",
+          "displayName": "Content item",
+          "description": "Copied when no source folder is set (everything in it)",
+          "required": false,
+          "defaultValue": "",
+          "type": "Content",
+          "contentItemPurpose": "Other"
+        },
+        {
+          "name": "RobocopyDestination",
+          "displayName": "Destination folder",
+          "description": "Folder to copy into, created if missing. OS drive root: %OSDTargetSystemDrive%\\",
+          "required": true,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "RobocopyMasks",
+          "displayName": "File masks",
+          "description": "Files to copy, separated by spaces (e.g. *.xml *.cfg)",
+          "required": false,
+          "defaultValue": "*.*",
+          "type": "Text"
+        },
+        {
+          "name": "RobocopyLogName",
+          "displayName": "Log name",
+          "description": "Log file is Robocopy_<name>_<timestamp>.log, blank uses the source folder name",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "RobocopyOptions",
+          "displayName": "Extra Robocopy options",
+          "description": "Added after the built-in options (e.g. /XD Temp /XF *.tmp)",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "Write-Host \"Copy files (Robocopy)\"\r\n\r\nImport-Module DeployR.Utility\r\n\r\n$ErrorActionPreference = \"Stop\"\r\n\r\n# Robocopy exit codes: 0-7 mean success, 8 and above mean something failed\r\n$exitCodes = @{\r\n\t0  = \"Nothing to copy, destination already matches\"\r\n\t1  = \"Files copied\"\r\n\t2  = \"Nothing copied, destination has extra files (left alone)\"\r\n\t3  = \"Files copied, destination has extra files (left alone)\"\r\n\t4  = \"Nothing copied, mismatched files or folders found\"\r\n\t5  = \"Files copied, mismatched files or folders found\"\r\n\t6  = \"Nothing copied, extra and mismatched files found\"\r\n\t7  = \"Files copied, extra and mismatched files found\"\r\n\t8  = \"Some files or folders could not be copied\"\r\n\t16 = \"Fatal error, nothing copied (bad path or access denied)\"\r\n}\r\n\r\n# Environment variables (%ProgramData%) first, then DeployR variables, which would blank names they don't know;\r\n# Resolve-DeployRVariables won't take an empty string, and blank options are allowed\r\nfunction Resolve-Option($value) {\r\n\tif ([string]::IsNullOrWhiteSpace($value)) {\r\n\t\treturn \"\"\r\n\t}\r\n\t$value = [System.Environment]::ExpandEnvironmentVariables($value)\r\n\treturn Resolve-DeployRVariables $value\r\n}\r\n\r\n# Split a list on spaces, keeping \"quoted values\" together\r\nfunction Split-Arguments($text) {\r\n\t$items = New-Object -TypeName 'System.Collections.Generic.List[System.String]'\r\n\tforeach ($match in [regex]::Matches($text, '\"[^\"]*\"|\\S+')) {\r\n\t\t$items.Add($match.Value.Trim('\"'))\r\n\t}\r\n\treturn ,$items\r\n}\r\n\r\n# Robocopy reads a trailing \\ before a closing quote as an escaped quote, so drop it (\"C:\\\" becomes \"C:\\.\")\r\nfunction Get-RobocopyPath($path) {\r\n\t$path = $path.Trim().Trim('\"').TrimEnd(\"\\\")\r\n\tif ($path -match \"^[A-Za-z]:$\") {\r\n\t\t$path = \"$path\\.\"\r\n\t}\r\n\treturn $path\r\n}\r\n\r\n# Source: the source folder when one is set, otherwise the folder DeployR downloaded the attached content item to\r\n$source = Get-RobocopyPath (Resolve-Option ${TSEnv:RobocopySource})\r\n$contentFolder = ${TSEnv:_Content-RobocopyContent}\r\n$contentName = \"\"\r\nif (-not [string]::IsNullOrWhiteSpace(${TSEnv:_ContentMetadata-RobocopyContent})) {\r\n\t$contentName = (${TSEnv:_ContentMetadata-RobocopyContent} | ConvertFrom-Json).name\r\n}\r\nif ([string]::IsNullOrWhiteSpace($source)) {\r\n\tif ([string]::IsNullOrWhiteSpace($contentFolder)) {\r\n\t\tthrow \"Set a source folder or attach a content item.\"\r\n\t}\r\n\t$source = Get-RobocopyPath $contentFolder\r\n\tWrite-Host \"Copying the content item '$contentName'\"\r\n} elseif (-not [string]::IsNullOrWhiteSpace($contentFolder)) {\r\n\tWrite-Warning \"Both a source folder and a content item are set, copying from the source folder\"\r\n\t$contentName = \"\"\r\n}\r\n\r\n$destinationOption = ${TSEnv:RobocopyDestination}\r\n$destination = Get-RobocopyPath (Resolve-Option $destinationOption)\r\nif ([string]::IsNullOrWhiteSpace($destination)) {\r\n\tif ([string]::IsNullOrWhiteSpace($destinationOption)) {\r\n\t\tthrow \"No destination folder set.\"\r\n\t}\r\n\tthrow \"Destination folder '$destinationOption' resolved to nothing.\"\r\n}\r\n\r\n# In Windows PE, %SystemDrive% is the RAM disk (X:), which is gone after the reboot\r\nif ((Test-Path -Path \"HKLM:\\SYSTEM\\CurrentControlSet\\Control\\MiniNT\") -and $destination -like \"$env:SystemDrive*\") {\r\n\tWrite-Warning \"Destination $destination is on the Windows PE drive, which is gone after the reboot. Use %OSDTargetSystemDrive% for the OS drive.\"\r\n}\r\nif (-not (Test-Path -Path $source -PathType Container)) {\r\n\tthrow \"Source folder '$source' does not exist.\"\r\n}\r\n\r\n$masks = Split-Arguments (Resolve-Option ${TSEnv:RobocopyMasks})\r\nif ($masks.Count -eq 0) {\r\n\t$masks.Add(\"*.*\")\r\n}\r\n$extraOptions = Split-Arguments (Resolve-Option ${TSEnv:RobocopyOptions})\r\n\r\n# Log to DeployR's log folder as Robocopy_<name>_<timestamp>.log\r\n$logFolder = ${TSEnv:_DeployRLogPath}\r\nif ([string]::IsNullOrWhiteSpace($logFolder)) {\r\n\t$logFolder = $env:TEMP\r\n}\r\n$logName = Resolve-Option ${TSEnv:RobocopyLogName}\r\nif ([string]::IsNullOrWhiteSpace($logName)) {\r\n\t# The content item's name, or the source folder's name\r\n\t$logName = if ($contentName) { $contentName } else { Split-Path -Path $source -Leaf }\r\n}\r\n$logName = ($logName -replace \"[^\\w\\.-]\", \"-\").Trim(\"-\")\r\nif ($logName -eq \"\" -or $logName -eq \".\") {\r\n\t$logName = \"Copy\"\r\n}\r\n$logFile = Join-Path -Path $logFolder -ChildPath \"Robocopy_$($logName)_$(Get-Date -Format 'yyyyMMdd-HHmmss').log\"\r\n\r\nif (-not (Test-Path -Path $destination -PathType Container)) {\r\n\tWrite-Host \"Creating destination folder $destination\"\r\n\t$null = New-Item -Path $destination -ItemType Directory -Force\r\n}\r\n\r\n# Copy everything under the source (keeping the folder structure), overwrite every matching file, never delete\r\n# anything in the destination, skip junctions, and don't copy security (the destination keeps its own).\r\n# The log lists only what was copied, each file with its full path: no extra destination files (/XX) and no\r\n# folder lines (/NDL)\r\n$arguments = New-Object -TypeName 'System.Collections.Generic.List[System.String]'\r\n\t$arguments.Add($source)\r\n\t$arguments.Add($destination)\r\n\t$arguments.AddRange($masks)\r\n\t$arguments.AddRange([string[]](\"/E\", \"/IS\", \"/IT\", \"/COPY:DAT\", \"/DCOPY:DAT\", \"/XJ\", \"/XX\", \"/NDL\", \"/FP\", \"/R:2\", \"/W:5\", \"/NP\", \"/TEE\", \"/UNILOG:$logFile\"))\r\n\t$arguments.AddRange($extraOptions)\r\n\r\nWrite-Host \"Source:      $source\"\r\nif ($destinationOption.Trim() -ne $destination) {\r\n\tWrite-Host \"Destination: $destination (from $destinationOption)\"\r\n} else {\r\n\tWrite-Host \"Destination: $destination\"\r\n}\r\nWrite-Host \"Masks:       $($masks -join ' ')\"\r\nWrite-Host \"Options:     $(($arguments | Select-Object -Skip (2 + $masks.Count)) -join ' ')\"\r\nWrite-Host \"Log:         $logFile\"\r\n\r\n$output = & robocopy.exe @arguments\r\n$exitCode = $LASTEXITCODE\r\n\r\n# Show the files copied (the first 100; the log has them all), robocopy's summary table, and any errors\r\n$copied = $output | Where-Object { $_ -match \"^\\s*(New File|Newer|Older|Changed|Same|Tweaked|Modified)\\s\" }\r\nforeach ($line in ($copied | Select-Object -First 100)) {\r\n\tWrite-Host $line.Trim()\r\n}\r\nif ($copied.Count -gt 100) {\r\n\tWrite-Host \"... and $($copied.Count - 100) more, see the log\"\r\n}\r\n\r\n$summaryStart = -1\r\nfor ($index = 0; $index -lt $output.Count; $index++) {\r\n\tif ($output[$index] -match \"^\\s*Total\\s+Copied\") {\r\n\t\t$summaryStart = $index\r\n\t}\r\n}\r\nif ($summaryStart -ge 0) {\r\n\t$output | Select-Object -Skip $summaryStart | Where-Object { $_.Trim() -ne \"\" } | ForEach-Object { Write-Host $_ }\r\n}\r\n$output | Where-Object { $_ -match \"\\bERROR \\d+\" } | Select-Object -First 20 | ForEach-Object { Write-Host $_ }\r\n\r\nif ($exitCodes.ContainsKey($exitCode)) {\r\n\t$meaning = $exitCodes[$exitCode]\r\n} elseif ($exitCode -gt 8 -and $exitCode -lt 16) {\r\n\t$meaning = \"$($exitCodes[8]); $($exitCodes[$exitCode - 8])\"\r\n} else {\r\n\t$meaning = $exitCodes[16]\r\n}\r\n$result = \"Robocopy exit code ${exitCode}: $meaning\"\r\nAdd-Content -Path $logFile -Value \"`r`n$result\" -Encoding Unicode\r\n\r\nif ($exitCode -ge 8) {\r\n\tthrow \"$result. See $logFile\"\r\n}\r\nWrite-Host $result\r\n$global:LASTEXITCODE = 0\r\n",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1794512819,
+      "lastModifiedDate": 1794512819
+    }
+  ],
+  "createdDate": 1794512819,
+  "lastModifiedDate": 1794512819
+}

@@ -44,6 +44,7 @@
     Author: Copilot
     Created: 2026-12-11
     Change History:
+    2026-12-22 - Verify the task-sequence refresh helper ships in the publish output.
     2026-12-20 - Verify the contribution export helper ships in the publish output.
     2026-12-19 - Remove the retired data migration tool from the portable build.
     2026-12-19 - Verify the WinUI troubleshooting worker ships in the publish output.
@@ -133,7 +134,7 @@ $runnerOutput = Join-Path $OutputDirectory 'Runner'
 if (Test-Path -LiteralPath $runnerOutput -PathType Container) { Remove-Item -LiteralPath $runnerOutput -Recurse -Force }
 & $DotNetPath publish (Join-Path $PSScriptRoot 'AutomationRunner\DeployRCompanion.Runner.csproj') -c Release "-p:Version=$buildVersion" -r win-x64 --self-contained true -o $runnerOutput --nologo @restoreArguments
 if ($LASTEXITCODE -ne 0) { throw 'The automation runner publish failed. Review the build output above.' }
-foreach ($file in @('DeployRCompanion.exe', 'DeployRCompanion.pri', 'Worker\CompanionWorker.ps1', 'Worker\CompanionTransfer.ps1', 'Worker\CompanionStepContribution.ps1', 'Worker\CompanionBackup.ps1', 'Worker\CompanionTroubleshooting.ps1', 'Worker\CompanionClient.ps1', 'Worker\CompanionCommandTrace.ps1', 'Worker\CompanionProductUpdates.ps1', 'Worker\CompanionStifleRClient.ps1', 'Worker\CompanionWinPEDrivers.ps1', 'Runner\DeployRCompanion.Runner.exe', 'Runner\Worker\CompanionWorker.ps1', 'Runner\Worker\CompanionClient.ps1', 'Runner\Worker\CompanionCommandTrace.ps1', 'Runner\Worker\CompanionTransfer.ps1', 'Runner\Worker\CompanionBackup.ps1', 'Runner\Worker\CompanionProductUpdates.ps1', 'Runner\Worker\CompanionStifleRClient.ps1', 'Runner\Worker\CompanionWinPEDrivers.ps1')) {
+foreach ($file in @('DeployRCompanion.exe', 'DeployRCompanion.pri', 'Worker\CompanionWorker.ps1', 'Worker\CompanionTransfer.ps1', 'Worker\CompanionStepContribution.ps1', 'Worker\CompanionTaskSequenceRefresh.ps1', 'Worker\CompanionBackup.ps1', 'Worker\CompanionTroubleshooting.ps1', 'Worker\CompanionClient.ps1', 'Worker\CompanionCommandTrace.ps1', 'Worker\CompanionProductUpdates.ps1', 'Worker\CompanionStifleRClient.ps1', 'Worker\CompanionWinPEDrivers.ps1', 'Runner\DeployRCompanion.Runner.exe', 'Runner\Worker\CompanionWorker.ps1', 'Runner\Worker\CompanionClient.ps1', 'Runner\Worker\CompanionCommandTrace.ps1', 'Runner\Worker\CompanionTransfer.ps1', 'Runner\Worker\CompanionBackup.ps1', 'Runner\Worker\CompanionProductUpdates.ps1', 'Runner\Worker\CompanionStifleRClient.ps1', 'Runner\Worker\CompanionWinPEDrivers.ps1')) {
     if (-not (Test-Path -LiteralPath (Join-Path $OutputDirectory $file) -PathType Leaf)) { throw "Publish is missing '$file'." }
 }
 

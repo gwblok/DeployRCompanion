@@ -1,0 +1,91 @@
+{
+  "id": "2b92fba2-d981-4c4f-a7d2-e98e71be9fbb",
+  "name": "Set OEM information",
+  "description": "Sets the OEM support information shown in Settings > System > About. In Windows PE (after Apply OS) it writes to the applied OS; in the full OS it writes to the running OS.",
+  "readOnly": false,
+  "typeName": "OEMInformation",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "07826dc2-3ee5-4b0b-a622-44cd93195468",
+      "stepDefinitionId": "2b92fba2-d981-4c4f-a7d2-e98e71be9fbb",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "OEMManufacturer",
+          "displayName": "Manufacturer",
+          "description": "Support provider name, %MakeAlias% is the hardware make",
+          "required": false,
+          "defaultValue": "%MakeAlias%",
+          "type": "Text"
+        },
+        {
+          "name": "OEMModel",
+          "displayName": "Model",
+          "description": "Model name, %ModelAlias% is the hardware model",
+          "required": false,
+          "defaultValue": "%ModelAlias%",
+          "type": "Text"
+        },
+        {
+          "name": "OEMSupportPhone",
+          "displayName": "Support phone",
+          "description": "Support phone number",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "OEMSupportHours",
+          "displayName": "Support hours",
+          "description": "When support is available",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "OEMSupportURL",
+          "displayName": "Support URL",
+          "description": "Support website",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "OEMLogo",
+          "displayName": "Logo",
+          "description": "Content holding a 120x120 .bmp logo",
+          "required": false,
+          "defaultValue": "",
+          "type": "Content",
+          "contentItemPurpose": "Other"
+        },
+        {
+          "name": "OEMLogoBase64",
+          "displayName": "Logo (base64)",
+          "description": "120x120 .bmp as base64, used instead of Logo when set",
+          "required": false,
+          "defaultValue": "",
+          "type": "LargeText"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "Write-Host \"Set OEM information\"\r\n\r\nImport-Module DeployR.Utility\r\n\r\n$ErrorActionPreference = \"Stop\"\r\n\r\n# Drive letters.  Change them here; everything below is built from these.\r\n$osDrive = \"S:\"            # Applied OS in Windows PE, when DeployR's OSDTargetSystemDrive variable isn't set\r\n$installedOSDrive = \"C:\"   # The same OS once it boots (where the registry points for the logo)\r\n\r\n# Step option -> registry value.  The options carry an OEM prefix so they don't hide the\r\n# Manufacturer and Model variables set by gather (step options become task sequence variables).\r\n$valueMap = [ordered]@{\r\n\tOEMManufacturer = \"Manufacturer\"\r\n\tOEMModel        = \"Model\"\r\n\tOEMSupportPhone = \"SupportPhone\"\r\n\tOEMSupportHours = \"SupportHours\"\r\n\tOEMSupportURL   = \"SupportURL\"\r\n}\r\n\r\n$values = [ordered]@{}\r\nforeach ($option in $valueMap.Keys) {\r\n\t$raw = (Get-Item -Path \"tsenv:$option\").Value\r\n\tif ([string]::IsNullOrWhiteSpace($raw)) {\r\n\t\tcontinue\r\n\t}\r\n\t$resolved = Resolve-DeployRVariables $raw\r\n\tif (-not [string]::IsNullOrWhiteSpace($resolved)) {\r\n\t\t$values[$valueMap[$option]] = $resolved\r\n\t}\r\n}\r\n\r\n# Find the logo (optional): base64 text, or a content item holding a .bmp\r\n$logoBytes = $null\r\n$logoBase64 = ${TSEnv:OEMLogoBase64}\r\n$logoFolder = ${TSEnv:_Content-OEMLogo}\r\nif (-not [string]::IsNullOrWhiteSpace($logoBase64)) {\r\n\tif (-not [string]::IsNullOrWhiteSpace($logoFolder)) {\r\n\t\tWrite-Warning \"Both logo base64 and logo content are set, using the base64 logo\"\r\n\t}\r\n\t# Accept a data URI and line breaks\r\n\t$logoBase64 = ($logoBase64 -replace \"^\\s*data:[^,]*,\", \"\") -replace \"\\s\", \"\"\r\n\ttry {\r\n\t\t$logoBytes = [Convert]::FromBase64String($logoBase64)\r\n\t} catch {\r\n\t\tthrow \"The logo base64 text is not valid base64.\"\r\n\t}\r\n} elseif (-not [string]::IsNullOrWhiteSpace($logoFolder)) {\r\n\t$logoFile = ${TSEnv:_ContentFile-OEMLogo}\r\n\tif (-not [string]::IsNullOrWhiteSpace($logoFile) -and $logoFile.EndsWith(\".bmp\", [StringComparison]::OrdinalIgnoreCase)) {\r\n\t\t$logoSource = Join-Path -Path $logoFolder -ChildPath $logoFile\r\n\t} else {\r\n\t\t$logoSource = Get-ChildItem -Path $logoFolder -Filter *.bmp -Recurse -File | Select-Object -First 1 -ExpandProperty FullName\r\n\t}\r\n\tif ($null -eq $logoSource) {\r\n\t\tthrow \"The logo content has no .bmp file.\"\r\n\t}\r\n\t$logoBytes = [System.IO.File]::ReadAllBytes($logoSource)\r\n}\r\nif ($null -ne $logoBytes -and ($logoBytes.Length -lt 2 -or $logoBytes[0] -ne 0x42 -or $logoBytes[1] -ne 0x4D)) {\r\n\tthrow \"The logo is not a .bmp file.\"\r\n}\r\n\r\nif ($values.Count -eq 0 -and $null -eq $logoBytes) {\r\n\tWrite-Host \"No OEM information specified, nothing to do\"\r\n\t$global:LASTEXITCODE = 0\r\n\treturn\r\n}\r\n\r\nfunction Invoke-Reg {\r\n\tparam([string[]] $Arguments)\r\n\t# reg.exe's messages on stderr are its answer (reg import even reports success there); Windows PowerShell would\r\n\t# otherwise stop on them\r\n\t$ErrorActionPreference = \"Continue\"\r\n\t$output = & reg.exe @Arguments 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { \"$_\" } } | Out-String\r\n\treturn [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output.Trim() }\r\n}\r\n# In Windows PE, write to the offline SOFTWARE hive of the applied OS; otherwise to the running OS\r\n$inWinPE = Test-Path \"HKLM:\\System\\CurrentControlSet\\Control\\MiniNT\"\r\n$hiveName = \"DeployR_OEM_SOFTWARE\"\r\nif ($inWinPE) {\r\n\t$targetDrive = ${TSEnv:OSDTargetSystemDrive}\r\n\tif ([string]::IsNullOrWhiteSpace($targetDrive)) {\r\n\t\t$targetDrive = $osDrive\r\n\t}\r\n\t# Accept S, S: or S:\\ and use S:\r\n\t$targetDrive = $targetDrive.Trim().TrimEnd(\"\\\").TrimEnd(\":\") + \":\"\r\n\t$windowsPath = \"$targetDrive\\Windows\"\r\n\t$logoValue = \"$installedOSDrive\\Windows\\System32\\OEM\\OEMLogo.bmp\"\r\n\t$keyPath = \"$hiveName\\Microsoft\\Windows\\CurrentVersion\\OEMInformation\"\r\n\r\n\tWrite-Host \"Loading offline SOFTWARE hive from $windowsPath\"\r\n\t$result = Invoke-Reg \"load\", \"HKLM\\$hiveName\", \"$windowsPath\\System32\\config\\SOFTWARE\"\r\n\tif ($result.ExitCode -ne 0) {\r\n\t\tthrow \"Unable to load the offline SOFTWARE hive ($windowsPath\\System32\\config\\SOFTWARE): $($result.Output)\"\r\n\t}\r\n} else {\r\n\t$windowsPath = $env:SystemRoot\r\n\t$logoValue = \"$windowsPath\\System32\\OEM\\OEMLogo.bmp\"\r\n\t$keyPath = \"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\OEMInformation\"\r\n}\r\n\r\ntry {\r\n\tif ($null -ne $logoBytes) {\r\n\t\tWrite-Host \"Writing logo to $windowsPath\\System32\\OEM\\OEMLogo.bmp\"\r\n\t\t$null = MkDir \"$windowsPath\\System32\\OEM\" -Force\r\n\t\t[System.IO.File]::WriteAllBytes(\"$windowsPath\\System32\\OEM\\OEMLogo.bmp\", $logoBytes)\r\n\t\t$values[\"Logo\"] = $logoValue\r\n\t}\r\n\r\n\t$key = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($keyPath)\r\n\ttry {\r\n\t\tforeach ($name in $values.Keys) {\r\n\t\t\tWrite-Host \"Setting OEM $name = $($values[$name])\"\r\n\t\t\t$key.SetValue($name, $values[$name], [Microsoft.Win32.RegistryValueKind]::String)\r\n\t\t}\r\n\t} finally {\r\n\t\t$key.Dispose()\r\n\t}\r\n} finally {\r\n\tif ($inWinPE) {\r\n\t\t# Release any handles before unloading, or the unload fails and the hive stays locked\r\n\t\t[GC]::Collect()\r\n\t\t[GC]::WaitForPendingFinalizers()\r\n\t\tWrite-Host \"Unloading offline SOFTWARE hive\"\r\n\t\t$result = Invoke-Reg \"unload\", \"HKLM\\$hiveName\"\r\n\t\tif ($result.ExitCode -ne 0) {\r\n\t\t\tthrow \"Unable to unload the offline SOFTWARE hive: $($result.Output)\"\r\n\t\t}\r\n\t}\r\n}\r\n",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1794498567,
+      "lastModifiedDate": 1794498567
+    }
+  ],
+  "createdDate": 1794498567,
+  "lastModifiedDate": 1794498567
+}

@@ -1099,7 +1099,7 @@ public sealed partial class MainWindow : Window
             "OfficeStatus" or "OfficeCheck" or "OfficeUpload" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or
             "WinGetCheck" or "WinGetUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or
             "WinPEDriverStatus" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare" or
-            "ContributionReview" or "ContributionExport";
+            "ContributionReview" or "ContributionExport" or "TaskSequenceRefreshScan" or "TaskSequenceRefreshApply";
         if (serverAction)
         {
             ConnectionDot.Fill = new SolidColorBrush(Colors.Goldenrod);

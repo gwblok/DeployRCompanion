@@ -1,0 +1,83 @@
+{
+  "id": "d76957c6-cf0c-4681-abd6-a352948293ce",
+  "name": "Set file association",
+  "description": "Makes a program the default for file extensions, such as CMTrace for .log files, for every new user, copying the program from its content when it's missing. Runs in Windows PE (after Apply OS) or the full OS.",
+  "readOnly": false,
+  "typeName": "SetFileAssociation",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "40b76d02-941f-4b9e-9c05-f12f41dbe07d",
+      "stepDefinitionId": "d76957c6-cf0c-4681-abd6-a352948293ce",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "AssociationExtensions",
+          "displayName": "Extensions",
+          "description": "Separated by commas",
+          "required": true,
+          "defaultValue": ".log, .lo_",
+          "type": "Text"
+        },
+        {
+          "name": "AssociationProgram",
+          "displayName": "Program",
+          "description": "Variables like %SystemRoot% are kept and expanded on the device",
+          "required": true,
+          "defaultValue": "%SystemRoot%\\System32\\CMTrace.exe",
+          "type": "Text"
+        },
+        {
+          "name": "AssociationContent",
+          "displayName": "Program content",
+          "description": "Copied to the program's path when it's missing",
+          "required": false,
+          "defaultValue": "",
+          "type": "Content",
+          "contentItemPurpose": "Other"
+        },
+        {
+          "name": "AssociationAppName",
+          "displayName": "Application name",
+          "description": "Shown in Settings > Apps > Default apps",
+          "required": false,
+          "defaultValue": "CMTrace",
+          "type": "Text"
+        },
+        {
+          "name": "AssociationProgId",
+          "displayName": "ProgId",
+          "description": "The file type name in the registry",
+          "required": false,
+          "defaultValue": "Log.File",
+          "type": "Text"
+        },
+        {
+          "name": "AssociationDescription",
+          "displayName": "File type description",
+          "description": "Shown in File Explorer's Type column",
+          "required": false,
+          "defaultValue": "Log File",
+          "type": "Text"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "SetFileAssociation.ps1",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1794839014,
+      "lastModifiedDate": 1794839014
+    }
+  ],
+  "createdDate": 1794839014,
+  "lastModifiedDate": 1794839014
+}

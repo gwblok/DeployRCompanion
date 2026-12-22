@@ -1,0 +1,92 @@
+{
+  "id": "cfca670a-cb66-4fac-9582-091d9ddd3af5",
+  "name": "Set browser home page and first run",
+  "description": "Sets the home and startup pages for Edge, Chrome and Firefox as defaults users can change, and skips their first-run welcome, import and promotion screens. Nothing is locked. Runs in Windows PE (after Apply OS) or the full OS.",
+  "readOnly": false,
+  "typeName": "SetBrowserDefaults",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "4d533fef-e9ba-43d2-83cd-de414d424dec",
+      "stepDefinitionId": "cfca670a-cb66-4fac-9582-091d9ddd3af5",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "BrowserHomePages",
+          "displayName": "Home pages",
+          "description": "URLs separated by commas; the first is the home page",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "BrowserStartup",
+          "displayName": "On startup",
+          "description": "What a new window opens",
+          "required": true,
+          "defaultValue": "HomePages",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "Home Pages",
+              "value": "HomePages"
+            },
+            {
+              "displayName": "Previous Session",
+              "value": "PreviousSession"
+            }
+          ]
+        },
+        {
+          "name": "BrowserQuietFirstRun",
+          "displayName": "Quiet first run",
+          "description": "No welcome, import or promotion screens",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "BrowserEdge",
+          "displayName": "Edge",
+          "description": "",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "BrowserChrome",
+          "displayName": "Chrome",
+          "description": "Put the step after Chrome is installed to skip its welcome screens",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "BrowserFirefox",
+          "displayName": "Firefox",
+          "description": "",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "Write-Host \"Set browser home page and first run\"\r\n\r\nImport-Module DeployR.Utility\r\n\r\n$ErrorActionPreference = \"Stop\"\r\n\r\n# Drive letters.  Change them here; everything below is built from these.\r\n$osDrive = \"S:\"   # Applied OS in Windows PE, when DeployR's OSDTargetSystemDrive variable isn't set\r\n\r\n$mountPrefix = \"DeployR_\"\r\n\r\n# Environment variables first, then DeployR variables (which would blank unknown names)\r\nfunction Resolve-Option($value) {\r\n\tif ([string]::IsNullOrWhiteSpace($value)) {\r\n\t\treturn \"\"\r\n\t}\r\n\t$value = [System.Environment]::ExpandEnvironmentVariables($value.Trim())\r\n\treturn Resolve-DeployRVariables $value\r\n}\r\n\r\n# Home pages: the first is the home page, and all of them open at startup\r\n$pages = New-Object -TypeName 'System.Collections.Generic.List[System.String]'\r\nforeach ($page in ((Resolve-Option ${TSEnv:BrowserHomePages}) -split '[,\\s]+')) {\r\n\tif ($page -ne \"\") {\r\n\t\t$pages.Add($page)\r\n\t}\r\n}\r\n$previousSession = ${TSEnv:BrowserStartup} -ieq \"PreviousSession\"\r\n$quiet = ${TSEnv:BrowserQuietFirstRun} -ine \"false\"\r\n$browsers = New-Object -TypeName 'System.Collections.Generic.List[System.String]'\r\nforeach ($name in \"Edge\", \"Chrome\", \"Firefox\") {\r\n\tif ((Get-Item -Path \"tsenv:Browser$name\" -ErrorAction SilentlyContinue).Value -ine \"false\") {\r\n\t\t$browsers.Add($name)\r\n\t}\r\n}\r\nif ($browsers.Count -eq 0) {\r\n\tWrite-Host \"No browsers chosen, nothing to do\"\r\n\t$global:LASTEXITCODE = 0\r\n\treturn\r\n}\r\n\r\nfunction Invoke-Reg {\r\n\tparam([string[]] $Arguments)\r\n\t# reg.exe's messages on stderr are its answer (reg import even reports success there); Windows PowerShell would\r\n\t# otherwise stop on them\r\n\t$ErrorActionPreference = \"Continue\"\r\n\t$output = & reg.exe @Arguments 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { \"$_\" } } | Out-String\r\n\treturn [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output.Trim() }\r\n}\r\n#\r\n# The Windows to change: the applied OS in Windows PE (its SOFTWARE hive loaded), otherwise the running one\r\n#\r\n\r\n$offline = Test-Path \"HKLM:\\System\\CurrentControlSet\\Control\\MiniNT\"\r\nif ($offline) {\r\n\t$targetDrive = ${TSEnv:OSDTargetSystemDrive}\r\n\tif ([string]::IsNullOrWhiteSpace($targetDrive)) {\r\n\t\t$targetDrive = $osDrive\r\n\t}\r\n\t# Accept S, S: or S:\\ and use S:\r\n\t$targetDrive = $targetDrive.Trim().TrimEnd(\"\\\").TrimEnd(\":\") + \":\"\r\n\t$softwareFile = \"$targetDrive\\Windows\\System32\\config\\SOFTWARE\"\r\n\tif (-not (Test-Path -Path $softwareFile -PathType Leaf)) {\r\n\t\tthrow \"No applied OS found at $targetDrive. Put this step after Apply OS.\"\r\n\t}\r\n\t$programFiles = \"$targetDrive\\Program Files\"\r\n\t$softwareRoot = \"$($mountPrefix)SOFTWARE\"\r\n\tWrite-Host \"Windows PE detected, changing the applied OS at $targetDrive\"\r\n} else {\r\n\t$programFiles = $env:ProgramFiles\r\n\t$softwareRoot = \"SOFTWARE\"\r\n\tWrite-Host \"Full OS detected, changing this Windows\"\r\n}\r\n\r\n# Policy values, through .NET so JSON and empty strings need no quoting; every key is closed before the hive unloads\r\nfunction Set-PolicyValue($key, $name, $value) {\r\n\t$handle = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey(\"$softwareRoot\\Policies\\$key\")\r\n\ttry {\r\n\t\tif ($value -is [int]) {\r\n\t\t\t$handle.SetValue($name, $value, [Microsoft.Win32.RegistryValueKind]::DWord)\r\n\t\t} elseif ($value -is [System.Array]) {\r\n\t\t\t$handle.SetValue($name, [string[]]$value, [Microsoft.Win32.RegistryValueKind]::MultiString)\r\n\t\t} else {\r\n\t\t\t$handle.SetValue($name, [string]$value, [Microsoft.Win32.RegistryValueKind]::String)\r\n\t\t}\r\n\t} finally {\r\n\t\t$handle.Dispose()\r\n\t}\r\n}\r\n\r\n# A numbered list key (1, 2, 3...), replacing whatever list was there\r\nfunction Set-PolicyList($key, $values) {\r\n\t[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree(\"$softwareRoot\\Policies\\$key\", $false)\r\n\tfor ($index = 0; $index -lt $values.Count; $index++) {\r\n\t\tSet-PolicyValue $key ([string]($index + 1)) $values[$index]\r\n\t}\r\n}\r\n\r\n# Edge and Chrome share their policy names; Recommended ones are defaults users can change\r\nfunction Set-ChromiumStartup($key) {\r\n\tif ($pages.Count -gt 0) {\r\n\t\tSet-PolicyValue \"$key\\Recommended\" \"HomepageLocation\" $pages[0]\r\n\t\tSet-PolicyValue \"$key\\Recommended\" \"HomepageIsNewTabPage\" 0\r\n\t\tSet-PolicyValue \"$key\\Recommended\" \"ShowHomeButton\" 1\r\n\t}\r\n\tif ($previousSession) {\r\n\t\tSet-PolicyValue \"$key\\Recommended\" \"RestoreOnStartup\" 1\r\n\t} elseif ($pages.Count -gt 0) {\r\n\t\tSet-PolicyValue \"$key\\Recommended\" \"RestoreOnStartup\" 4\r\n\t\tSet-PolicyList \"$key\\Recommended\\RestoreOnStartupURLs\" $pages\r\n\t}\r\n}\r\n\r\nif ($offline) {\r\n\t$result = Invoke-Reg \"load\", \"HKLM\\$softwareRoot\", $softwareFile\r\n\tif ($result.ExitCode -ne 0) {\r\n\t\tthrow \"Unable to load $softwareFile`: $($result.Output)\"\r\n\t}\r\n}\r\ntry {\r\n\t$startup = if ($previousSession) { \"previous session\" } elseif ($pages.Count -gt 0) { $pages -join \", \" } else { \"browser default\" }\r\n\r\n\tif ($browsers.Contains(\"Edge\")) {\r\n\t\tSet-ChromiumStartup \"Microsoft\\Edge\"\r\n\t\tif ($quiet) {\r\n\t\t\t# First run only: no welcome pages, import, promotional tabs or default browser campaigns\r\n\t\t\tSet-PolicyValue \"Microsoft\\Edge\" \"HideFirstRunExperience\" 1\r\n\t\t\tSet-PolicyValue \"Microsoft\\Edge\" \"AutoImportAtFirstRun\" 4\r\n\t\t\tSet-PolicyValue \"Microsoft\\Edge\" \"PromotionalTabsEnabled\" 0\r\n\t\t\tSet-PolicyValue \"Microsoft\\Edge\" \"ShowRecommendationsEnabled\" 0\r\n\t\t\tSet-PolicyValue \"Microsoft\\Edge\" \"DefaultBrowserSettingsCampaignEnabled\" 0\r\n\t\t}\r\n\t\tWrite-Host \"Edge: starts on $startup$(if ($quiet) { ', quiet first run' })\"\r\n\t}\r\n\r\n\tif ($browsers.Contains(\"Chrome\")) {\r\n\t\tSet-ChromiumStartup \"Google\\Chrome\"\r\n\t\tif ($quiet) {\r\n\t\t\tSet-PolicyValue \"Google\\Chrome\" \"PromotionalTabsEnabled\" 0\r\n\t\t\tSet-PolicyValue \"Google\\Chrome\" \"PrivacySandboxPromptEnabled\" 0\r\n\t\t\t# The welcome, sign-in and default browser screens are skipped by initial_preferences next to chrome.exe,\r\n\t\t\t# read when each new profile is made\r\n\t\t\t$chromeFolder = \"$programFiles\\Google\\Chrome\\Application\"\r\n\t\t\tif (Test-Path -Path $chromeFolder -PathType Container) {\r\n\t\t\t\t$preferencesFile = Join-Path -Path $chromeFolder -ChildPath \"initial_preferences\"\r\n\t\t\t\t$preferences = if (Test-Path -Path $preferencesFile -PathType Leaf) { Get-Content -Path $preferencesFile -Raw | ConvertFrom-Json -AsHashtable } else { @{} }\r\n\t\t\t\tif (-not $preferences.ContainsKey(\"distribution\")) {\r\n\t\t\t\t\t$preferences.distribution = @{}\r\n\t\t\t\t}\r\n\t\t\t\t$preferences.distribution.skip_first_run_ui = $true\r\n\t\t\t\t$preferences.distribution.suppress_first_run_default_browser_prompt = $true\r\n\t\t\t\t$preferences.distribution.suppress_first_run_bubble = $true\r\n\t\t\t\t$preferences.distribution.import_bookmarks = $false\r\n\t\t\t\t$preferences.distribution.import_history = $false\r\n\t\t\t\t$preferences.distribution.import_home_page = $false\r\n\t\t\t\t$preferences.distribution.import_search_engine = $false\r\n\t\t\t\t$preferences.sync_promo = @{ show_on_first_run_allowed = $false }\r\n\t\t\t\t[System.IO.File]::WriteAllText($preferencesFile, ($preferences | ConvertTo-Json -Depth 10), (New-Object -TypeName 'System.Text.UTF8Encoding' -ArgumentList $false))\r\n\t\t\t\tWrite-Host \"Chrome: first run screens skipped ($preferencesFile)\"\r\n\t\t\t} else {\r\n\t\t\t\tWrite-Warning \"Chrome isn't installed at $chromeFolder yet, so its welcome screens stay; put this step after Chrome is installed to skip them\"\r\n\t\t\t}\r\n\t\t}\r\n\t\tWrite-Host \"Chrome: starts on $startup$(if ($quiet) { ', quiet first run' })\"\r\n\t}\r\n\r\n\tif ($browsers.Contains(\"Firefox\")) {\r\n\t\tif ($pages.Count -gt 0) {\r\n\t\t\tSet-PolicyValue \"Mozilla\\Firefox\\Homepage\" \"URL\" $pages[0]\r\n\t\t\tSet-PolicyList \"Mozilla\\Firefox\\Homepage\\Additional\" ([string[]]($pages | Select-Object -Skip 1))\r\n\t\t\tSet-PolicyValue \"Mozilla\\Firefox\" \"ShowHomeButton\" 1\r\n\t\t}\r\n\t\tif ($previousSession -or $pages.Count -gt 0) {\r\n\t\t\tSet-PolicyValue \"Mozilla\\Firefox\\Homepage\" \"StartPage\" $(if ($previousSession) { \"previous-session\" } else { \"homepage\" })\r\n\t\t\tSet-PolicyValue \"Mozilla\\Firefox\\Homepage\" \"Locked\" 0\r\n\t\t}\r\n\t\tif ($quiet) {\r\n\t\t\t# Empty pages mean none: no welcome, what's new or privacy notice tabs, no default browser check, no tours\r\n\t\t\tSet-PolicyValue \"Mozilla\\Firefox\" \"OverrideFirstRunPage\" \"\"\r\n\t\t\tSet-PolicyValue \"Mozilla\\Firefox\" \"OverridePostUpdatePage\" \"\"\r\n\t\t\tSet-PolicyValue \"Mozilla\\Firefox\" \"DontCheckDefaultBrowser\" 1\r\n\t\t\tSet-PolicyValue \"Mozilla\\Firefox\\UserMessaging\" \"SkipOnboarding\" 1\r\n\t\t\tSet-PolicyValue \"Mozilla\\Firefox\\UserMessaging\" \"ExtensionRecommendations\" 0\r\n\t\t\tSet-PolicyValue \"Mozilla\\Firefox\\UserMessaging\" \"FeatureRecommendations\" 0\r\n\t\t\tSet-PolicyValue \"Mozilla\\Firefox\\UserMessaging\" \"MoreFromMozilla\" 0\r\n\t\t\tSet-PolicyValue \"Mozilla\\Firefox\\UserMessaging\" \"Locked\" 0\r\n\t\t\tSet-PolicyValue \"Mozilla\\Firefox\" \"Preferences\" ([string[]]('{ \"datareporting.policy.firstRunURL\": { \"Value\": \"\", \"Status\": \"default\" } }'))\r\n\t\t}\r\n\t\tWrite-Host \"Firefox: starts on $startup$(if ($quiet) { ', quiet first run' })\"\r\n\t}\r\n} finally {\r\n\tif ($offline) {\r\n\t\t[System.GC]::Collect()\r\n\t\t[System.GC]::WaitForPendingFinalizers()\r\n\t\t$result = Invoke-Reg \"unload\", \"HKLM\\$softwareRoot\"\r\n\t\tif ($result.ExitCode -ne 0) {\r\n\t\t\tWrite-Warning \"Unable to unload HKEY_LOCAL_MACHINE\\$($softwareRoot): $($result.Output)\"\r\n\t\t}\r\n\t}\r\n}\r\n\r\n$global:LASTEXITCODE = 0\r\n",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1794880800,
+      "lastModifiedDate": 1794880800
+    }
+  ],
+  "createdDate": 1794880800,
+  "lastModifiedDate": 1794880800
+}

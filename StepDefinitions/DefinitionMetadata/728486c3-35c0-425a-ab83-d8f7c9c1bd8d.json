@@ -1,0 +1,6 @@
+{
+  "id": "728486c3-35c0-425a-ab83-d8f7c9c1bd8d",
+  "description": "Removes programs that start at sign-in, from the Run and RunOnce keys and the Startup folders, for all users and each user (Default too), when their name or command matches the include patterns and not the exclude patterns. Runs in Windows PE (after Apply OS) or the full OS.",
+  "contributor": "Dr Alphaeus",
+  "testedWithDeployR": "1.4.2651.3300"
+}

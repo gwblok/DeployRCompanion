@@ -1,1 +1,66 @@
-{"id":"1965103f-e964-46a0-87f5-7bd4553ada60","name":"Customize - Configure User Account Image from Content Item","description":"Sets the default user account pictures from an image in a content item.","typeName":"Windows Customization","versions":[{"id":"d424b8e7-1640-4eb3-8852-e167487632b7","stepDefinitionId":"1965103f-e964-46a0-87f5-7bd4553ada60","versionNo":1,"status":"Active","description":"Sets the default user account pictures using an image from the specified content item.","options":[{"name":"ScriptName","displayName":"ScriptName","description":"ScriptName","required":true,"defaultValue":"Set-GenericUserImage.ps1","type":"Script","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"content","displayName":"content","description":"Content","required":true,"defaultValue":"d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab:1","type":"Content","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"BrandingImageCI","displayName":"Content Item with Images:","description":"This Content Item will contain the png file you wish to use","required":true,"defaultValue":"","type":"Content","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"BrandingImageFileName","displayName":"Image File Name","description":"This is the .png file you wish to use as the default user image","required":true,"defaultValue":"DefaultUserImage.png","type":"Text","contentItemPurpose":"Other","hidden":false,"validations":[{"regexRule":"\\.png$","errorMessage":"File must end in .png"}],"dropdownOptions":[]}],"validators":null,"createdDate":1785965240,"lastModifiedDate":1785965240}],"versionsCount":0,"createdDate":1785965240,"lastModifiedDate":1785965240,"readOnly":false,"tags":null}
+{
+  "id": "1965103f-e964-46a0-87f5-7bd4553ada60",
+  "name": "Customize - Configure User Account Image from Content Item",
+  "description": "Sets the default user account pictures from an image in a content item.",
+  "typeName": "Windows Customization",
+  "versions": [
+    {
+      "id": "d424b8e7-1640-4eb3-8852-e167487632b7",
+      "stepDefinitionId": "1965103f-e964-46a0-87f5-7bd4553ada60",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Sets the default user account pictures using an image from the specified content item.",
+      "options": [
+        {
+          "name": "ScriptName",
+          "displayName": "ScriptName",
+          "description": "ScriptName",
+          "required": true,
+          "defaultValue": "if ($env:SystemDrive -eq \"X:\"){\r\n    Write-Host \"Running in WinPE, this step requires a full Windows environment to run properly.\"\r\n    exit 0\r\n}\r\n<# Set Default Generic User Image\r\n\r\nReplaces Default Windows Lock Screen with your own\r\n\r\nDeployR\r\n#>\r\n\r\nImport-Module DeployR.Utility\r\n\r\n# Get the provided variables\r\n[String]$URL = ${TSEnv:BrandingImageURL}\r\n[String]$FinishAction = ${TSEnv:FinishAction}\r\n[String]$ImageFileName = ${TSEnv:BrandingImageFileName}\r\n[String]$ImageFileContentItem = ${TSEnv:_CONTENT-BrandingImageCI}\r\n\r\nFunction Resize-Image {\r\n    [CmdletBinding()]\r\n    param(\r\n    [Parameter(Mandatory = $true)]\r\n    [string]$ImagePath,\r\n    [int]$Quality = 80,\r\n    [string]$ResizeMethod = 'width',\r\n    [int]$MaxWidth = 500,\r\n    [int]$MaxHeight = 500,\r\n    [double]$ResizePercent = 0.5\r\n    )\r\n    \r\n    Add-Type -AssemblyName System.Drawing\r\n    \r\n    \r\n    $imageQuality = $Quality\r\n    $imageQuality = [math]::Max(1, [math]::Min([int]$imageQuality, 100))\r\n    \r\n    $OutputFolderPath = (get-item -Path $ImagePath).DirectoryName\r\n    $imagename = [System.IO.Path]::GetFileNameWithoutExtension($ImagePath)\r\n    $image = [System.Drawing.Image]::FromFile($ImagePath)\r\n    \r\n    # Calculate the new dimensions\r\n    $ratio = $image.Width / $image.Height\r\n    $newWidth = [math]::Min($maxWidth, $image.Width)\r\n    $newHeight = $newWidth / $ratio\r\n\r\n    #Calculate height and width to ensure neither are over 500, but maintain aspect ratio\r\n    if ($newHeight -gt $MaxHeight) {\r\n        $newHeight = $MaxHeight\r\n        $newWidth = $newHeight * $ratio\r\n    }\r\n    #Round the dimensions to the nearest integer\r\n    [int]$newWidth = [math]::Round($newWidth)\r\n    [int]$newHeight = [math]::Round($newHeight)\r\n\r\n    # Create the resized image\r\n    $newImage = New-Object System.Drawing.Bitmap $newWidth, $newHeight\r\n    $graphic = [System.Drawing.Graphics]::FromImage($newImage)\r\n    $graphic.DrawImage($image, 0, 0, $newWidth, $newHeight)\r\n    \r\n    # Encoder parameter for image quality\r\n    $encoderInfo = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/png' }\r\n    $encoderParams = New-Object System.Drawing.Imaging.EncoderParameters(1)\r\n    $encoderParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, $imageQuality)\r\n    \r\n    # Save the new image with the specified quality and filename\r\n    $newFileName = \"{0}-{1}.png\" -f $imagename, $newWidth\r\n    $newImagePath = [System.IO.Path]::Combine($OutputFolderPath, $newFileName)\r\n    $newImage.Save($newImagePath, $encoderInfo, $encoderParams)\r\n    \r\n    # Dispose of the objects to free up resources\r\n    $graphic.Dispose()\r\n    $newImage.Dispose()\r\n    $image.Dispose()\r\n    \r\n    return $newImagePath\r\n}\r\nFunction Set-GenericUserImage {\r\n    <#\r\n    .SYNOPSIS\r\n    Sets the Lock Screen Image to a custom image.\r\n    .DESCRIPTION\r\n    This function sets the lock screen image to a custom image, typically downloaded from a URL.\r\n    .PARAMETER exitcode\r\n    The exit code to return after execution.\r\n    .EXAMPLE\r\n    Set-LockScreenImage \r\n    #>\r\n    [CmdletBinding()]\r\n    param(\r\n    [String]$ImageURL,\r\n    [String]$FinishAction,\r\n    [String]$ImageFileName, \r\n    [String]$ImageFileContentItem \r\n    )\r\n    \r\n    \r\n    $StoragePath = \"$env:SystemDrive\\_2P\\content\"\r\n    if (!(Test-Path -Path $StoragePath)) {\r\n        New-Item -ItemType Directory -Path $StoragePath -Force | Out-Null\r\n    }\r\n    if ($ImageURL){\r\n        Write-Output \"Downloading Image from $ImageURL\"\r\n        #Download the image from the URL\r\n        Invoke-WebRequest -UseBasicParsing -Uri $ImageURL -OutFile \"$StoragePath\\user-original.png\"\r\n        if (Test-Path -Path \"$StoragePath\\user-original.png\") {\r\n            Write-Output \"Image downloaded successfully.\"\r\n        } else {\r\n            Write-Output \"Failed to download image from $ImageURL\"\r\n            exit 1\r\n        }\r\n    }\r\n    if ($ImageFileName){\r\n        $ImageFilePath = \"$ImageFileContentItem\\$ImageFileName\"\r\n        if (Test-Path $ImageFilePath){\r\n            Write-Output \"Copying Image from Content Item to $StoragePath\\user-original.png\"\r\n            Copy-item -Path $ImageFilePath -Destination \"$StoragePath\\user-original.png\" -Force -Verbose\r\n        }\r\n        else{\r\n            Write-Output \"Did not find $ImageFileName in current directory - Please confirm ImageFileName is correct.\"\r\n            exit 1\r\n        }\r\n    }\r\n    if (Test-Path -Path \"$StoragePath\\user-original.png\") {\r\n        Write-Output \"Image found at $StoragePath\\user-original.png, Continuing...\"\r\n    } else {\r\n        Write-Output \"Image not found at $StoragePath\\user-original.png\"\r\n        exit 1\r\n    }\r\n    $Image = Get-Item -Path \"$StoragePath\\user-original.png\"\r\n    Copy-Item -path $Image.FullName -Destination \"$env:temp\\user-original.png\" -Force\r\n    #Get Image Pixel Size\r\n    $ImageSize = [System.Drawing.Image]::FromFile($Image.FullName)\r\n    Write-Output \"Image Size: $($ImageSize.Width) x $($ImageSize.Height)\"\r\n    if ($ImageSize.Width -gt 500 -or $ImageSize.Height -gt 500) {\r\n        Write-Output \"Image is larger than 500x500 pixels, resizing...\"\r\n        $MainImage = Resize-Image -ImagePath $Image.FullName -MaxWidth 500 -MaxHeight 500\r\n        Copy-Item -Path $MainImage -Destination \"$env:ProgramData\\Microsoft\\User Account Pictures\\user.png\" -Force\r\n        Copy-Item -Path $MainImage -Destination \"$env:ProgramData\\Microsoft\\User Account Pictures\\guest.png\" -Force\r\n        Copy-Item -Path $MainImage -Destination \"$env:ProgramData\\Microsoft\\User Account Pictures\\user-32.png\" -Force\r\n        Copy-Item -Path $MainImage -Destination \"$env:ProgramData\\Microsoft\\User Account Pictures\\user-40.png\" -Force\r\n        Copy-Item -Path $MainImage -Destination \"$env:ProgramData\\Microsoft\\User Account Pictures\\user-48.png\" -Force\r\n        Copy-Item -Path $MainImage -Destination \"$env:ProgramData\\Microsoft\\User Account Pictures\\user-192.png\" -Force\r\n        Copy-Item -Path $MainImage -Destination \"$env:ProgramData\\Microsoft\\User Account Pictures\\user-200.png\" -Force\r\n        Move-Item -Path $MainImage -Destination \"$env:temp\\user-modified.png\" -Force\r\n    } else {\r\n        Write-Output \"Image is within the acceptable size range.\"\r\n        Copy-Item -Path $Image.FullName -Destination \"$env:ProgramData\\Microsoft\\User Account Pictures\\user.png\" -Force\r\n        Copy-Item -Path $Image.FullName -Destination \"$env:ProgramData\\Microsoft\\User Account Pictures\\guest.png\" -Force\r\n        Copy-Item -Path $Image.FullName -Destination \"$env:ProgramData\\Microsoft\\User Account Pictures\\user-32.png\" -Force\r\n        Copy-Item -Path $Image.FullName -Destination \"$env:ProgramData\\Microsoft\\User Account Pictures\\user-40.png\" -Force\r\n        Copy-Item -Path $Image.FullName -Destination \"$env:ProgramData\\Microsoft\\User Account Pictures\\user-48.png\" -Force\r\n        Copy-Item -Path $Image.FullName -Destination \"$env:ProgramData\\Microsoft\\User Account Pictures\\user-192.png\" -Force\r\n        Copy-Item -Path $Image.FullName -Destination \"$env:ProgramData\\Microsoft\\User Account Pictures\\user-200.png\" -Force\r\n    }\r\n    if ($FinishAction -eq \"Reseal\"){\r\n        Write-Host \"Skipping setting UseDefaultTile as FinishAction is Reseal\"\r\n    }\r\n    else {\r\n        Write-Output \"Setting UseDefaultTile to 1\"\r\n        Set-ItemProperty -Path \"HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer\" -Name \"UseDefaultTile\" -Value 1 -Type Dword -Force\r\n    }\r\n}\r\n\r\n\r\n\r\nif ($URL -ne \"\") {\r\n    write-host \"Branding Image URL is set to $URL\"\r\n    $URLExtension = [System.IO.Path]::GetExtension($URL)\r\n    if ($URLExtension -ne \".png\") {\r\n        Write-Output \"The URL provided does not point to a PNG image. Please provide a valid PNG image URL.\"\r\n        exit 1\r\n    }\r\n    Set-GenericUserImage -ImageURL $URL -FinishAction $FinishAction\r\n}\r\n\r\nif ($ImageFileName -ne \"\") {\r\n    Write-Output \"Generic User Image File Name is set to $ImageFileName\"\r\n    Write-Output \"Content Item for Image is set to $ImageFileContentItem\"\r\n    Set-GenericUserImage -ImageFileName $ImageFileName -ImageFileContentItem $ImageFileContentItem -FinishAction $FinishAction\r\n}",
+          "type": "Script",
+          "contentItemPurpose": "Other",
+          "hidden": true,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "BrandingImageCI",
+          "displayName": "Content Item with Images:",
+          "description": "This Content Item will contain the png file you wish to use",
+          "required": true,
+          "defaultValue": "",
+          "type": "Content",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "BrandingImageFileName",
+          "displayName": "Image File Name",
+          "description": "This is the .png file you wish to use as the default user image",
+          "required": true,
+          "defaultValue": "DefaultUserImage.png",
+          "type": "Text",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [
+            {
+              "regexRule": "\\.png$",
+              "errorMessage": "File must end in .png"
+            }
+          ],
+          "dropdownOptions": []
+        }
+      ],
+      "validators": null,
+      "createdDate": 1785965240,
+      "lastModifiedDate": 1785965240
+    }
+  ],
+  "versionsCount": 0,
+  "createdDate": 1785965240,
+  "lastModifiedDate": 1785965240,
+  "readOnly": false,
+  "tags": null
+}

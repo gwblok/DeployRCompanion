@@ -1,1 +1,110 @@
-{"id":"bf494d64-c128-4711-b009-569bcb62e9d6","name":"Format Disk Advanced","description":"Erases and partitions a selected disk for Windows, with an option to format additional disks.","typeName":"Format","versions":[{"id":"ec47e6dd-ffad-4f75-b4fd-bbbd5455679f","stepDefinitionId":"bf494d64-c128-4711-b009-569bcb62e9d6","versionNo":1,"status":"In_Development","description":"Erases and partitions the selected disk as GPT with EFI, MSR, OS and recovery partitions; optionally formats additional disks.","options":[{"name":"content","displayName":"content","description":"content","required":true,"defaultValue":"d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab:1","type":"Content","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"scriptName","displayName":"scriptName","description":"script","required":true,"defaultValue":"Format-Disk.ps1","type":"Script","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"DiskIndex","displayName":"Disk Index","description":"Disk Index Number of the Drive you want to set as your System Drive.","required":true,"defaultValue":"0","type":"Number","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"autoPickSmallestFastestDisk","displayName":"Auto Pick Smallest, Fastest Disk for System Drive","description":"This will check all the drives you have in the machine and pick the fastest / smallest as your main OS drive - Overrides setting the Disk Image above.","required":true,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"efiPartitionSizeMB","displayName":"EFI Partition Size in MB","description":"EFI Partition Size in MB - Recommended 984","required":false,"defaultValue":"984","type":"Number","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"recoveryPartitionSizeMB","displayName":"Recovery Partition Size in MB","description":"Recovery Partition Size in MB - Recommended 984","required":false,"defaultValue":"984","type":"Number","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"formatExtraDisks","displayName":"Format Other Disks:","description":"This will format additional disks installed in the device","required":true,"defaultValue":"NO","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"Format RAW Disks Only","value":"RAWDisks"},{"displayName":"Format All Other Disks","value":"AllDisks"},{"displayName":"NO","value":"NO"}]}],"validators":null,"createdDate":1785965240,"lastModifiedDate":1785965240}],"versionsCount":0,"createdDate":1785965240,"lastModifiedDate":1785965240,"readOnly":false,"tags":null}
+{
+  "id": "bf494d64-c128-4711-b009-569bcb62e9d6",
+  "name": "Format Disk Advanced",
+  "description": "Erases and partitions a selected disk for Windows, with an option to format additional disks.",
+  "typeName": "Format",
+  "versions": [
+    {
+      "id": "ec47e6dd-ffad-4f75-b4fd-bbbd5455679f",
+      "stepDefinitionId": "bf494d64-c128-4711-b009-569bcb62e9d6",
+      "versionNo": 1,
+      "status": "In_Development",
+      "description": "Erases and partitions the selected disk as GPT with EFI, MSR, OS and recovery partitions; optionally formats additional disks.",
+      "options": [
+        {
+          "name": "scriptName",
+          "displayName": "scriptName",
+          "description": "script",
+          "required": true,
+          "defaultValue": "\r\n\r\nImport-Module DeployR.Utility\r\n\r\n#region Functions\r\n#Get the next available drive letter available.\r\nfunction Get-NextAvailableDriveLetter {\r\n\t$allLetters = 68..90 | ForEach-Object {[char]$_ + \":\"} #Starting at D:\r\n\t$usedLetters = Get-CimInstance -ClassName win32_logicaldisk | Select-Object -expand deviceid\r\n\t$freeLetters = $allLetters | Where-Object {$usedLetters -notcontains $_}\r\n\treturn ($freeLetters | Select-Object -First 1).replace(\":\", \"\")\r\n}\r\nfunction Get-SystemDisk {\r\n\t#Pull info from TS Step\r\n\t$gwmiParams = @{\r\n\t\tNamespace = 'root\\microsoft\\windows\\storage'\r\n\t\tQuery = 'select Number,Size,BusType,Model from MSFT_Disk where BusType <> 6 and BusType <> 7 and BusType <> 9 and BusType <> 16'\r\n\t}\r\n\t\r\n\t$sortParams = @{\r\n\t\tProperty = @(\r\n\t\t@{ Expression = { if ($_.BusType -eq 17) { -1 } else { $_.BusType } }; Descending = $false },\r\n\t\t@{ Expression = 'Size'; Descending = $false }\r\n\t\t)\r\n\t}\r\n\t$OSDDiskIndex = (Get-CimInstance @gwmiParams | Sort-Object @sortParams | Select-Object -First 1).Number\r\n\treturn $OSDDiskIndex\r\n}\r\n\r\n#endregion\r\n\r\n# Get the specified disk index - Pull info from TS Step\r\n$diskIndex = ${TSEnv:DiskIndex}\r\n$autoPickSmallestFastestDisk = ${TSEnv:autoPickSmallestFastestDisk}\r\n[int]$efiPartitionSizeMB = ${TSEnv:EFIPartitionSizeMB}\r\n[int]$recoveryPartitionSizeMB = ${TSEnv:RecoveryPartitionSizeMB}\r\n\r\n[int]$msrPartitionSizeMB = 128\r\n$formatExtraDisks = ${TSEnv:formatExtraDisks}\r\n\r\n#Report Variables\r\nWrite-Host \"------------------------------------------------------------\"\r\nWrite-Host \"Format Disk Step\"\r\nwrite-host \"Starting Variables based on Step Definition\"\r\nWrite-Host \" DiskIndex = $diskIndex\"\r\nWrite-Host \" AutoPickSmallestFastestDisk = $autoPickSmallestFastestDisk\"\r\nWrite-Host \" EFIPartitionSizeMB = $efiPartitionSizeMB\"\r\nWrite-Host \" MSRPartitionSizeMB = $msrPartitionSizeMB\"\r\nWrite-Host \" RecoveryPartitionSizeMB = $recoveryPartitionSizeMB\"\r\nWrite-Host \" formatExtraDisks = $formatExtraDisks\"\r\n\r\nWrite-Host \"------------------------------------------------------------\"\r\n\r\n#Defaults\r\nif ($efiPartitionSizeMB -lt 360) { \r\n\t$efiPartitionSizeMB = 984\r\n\twrite-host \"Updated EFIPartitionSizeMB to $efiPartitionSizeMB because it was less than 360\"\r\n}\r\n\r\nif ($recoveryPartitionSizeMB -lt 984) { \r\n\t$recoveryPartitionSizeMB = 984\r\n\twrite-host \"Updated RecoveryPartitionSizeMB to $recoveryPartitionSizeMB because it was less than 984\"\r\n}\r\nif ($autoPickSmallestFastestDisk -eq \"true\") {\r\n\tWrite-Host \"Auto picking smallest fastest disk\"\r\n\t$diskIndex = Get-SystemDisk\r\n\tWrite-Host \"Picked disk $diskIndex\"\r\n}\r\nif ($null -eq $diskIndex){\r\n\t$diskIndex = ${TSEnv:DiskIndex}\r\n}\r\ntry {\r\n\t$disk = Get-Disk -Number $diskIndex\r\n} catch {\r\n\tWrite-Host \"Failed to get disk information: $_\"\r\n\texit 1\r\n}\r\nWrite-Host \"Using Disk: $($disk.FriendlyName)\"\r\nwrite-Host \" Serial Number: $($disk.SerialNumber)\"\r\nwrite-Host \" Size:          $([math]::Round($disk.Size / 1GB)) GB\"\r\nWrite-Host \" Bus Type:      $($disk.BusType)\"\r\nWrite-Host \" Model:         $($disk.Model)\"\r\n\r\nWrite-Host \"------------------------------------------------------------\"\r\n# Calculate the OS partition size by subtracting the other sizes\r\n# Calculate the OS partition size by subtracting the other sizes\r\n$efiPartitionSize = $efiPartitionSizeMB * 1024 * 1024\r\n$msrPartitionSize = $msrPartitionSizeMB * 1024 * 1024\r\n$recoveryPartitionSize = $recoveryPartitionSizeMB * 1024 * 1024\r\n$osSize = $disk.Size - $efiPartitionSize - $msrPartitionSize - $recoveryPartitionSize - 20480000\r\nWrite-Host \"Calculated OS Partition Size: $osSize ($([math]::Round($osSize / 1GB)) GB)\"\r\n# Clean the disk if it isn't already raw\r\nif ($disk.PartitionStyle -ne \"RAW\")\r\n{\r\n\tWrite-Host \"Clearing disk\"\r\n\tClear-Disk -Number $diskIndex -RemoveData -RemoveOEM -Confirm:$false\r\n}\r\n\r\n# Initialize the disk as a GPT disk (UEFI)\r\nWrite-Host \"Initializing disk\"\r\n$null = Initialize-Disk -Number $diskIndex -PartitionStyle GPT\r\n\r\n# Partition as needed\r\n\r\nWrite-Host \"Partitioning Boot Disk\"\r\nWrite-Host \" Creating EFI Partition of size $efiPartitionSizeMB MB\"\r\n$efi = New-Partition -DiskNumber $diskIndex -Size $efiPartitionSize -GptType '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}'\r\nWrite-Host \" Creating MSR Partition of size $msrPartitionSizeMB MB\"\r\n$msr = New-Partition -DiskNumber $diskIndex -Size $msrPartitionSize -GptType '{e3c9e316-0b5c-4db8-817d-f92df00215ae}'\r\nWrite-Host \" Creating OS Partition of size $([math]::Round($osSize / 1GB)) GB\"\r\n$os = New-Partition -DiskNumber $diskIndex -Size $osSize\r\nWrite-Host \" Creating Recovery Partition of size $recoveryPartitionSizeMB MB\"\r\n$recovery = New-Partition -DiskNumber $diskIndex -UseMaximumSize -GptType '{de94bba4-06d1-4d40-a16a-bfd50179d6ac}'\r\n\r\n\r\n# Assign drive letters\r\nWrite-Host \"Assigning drive letters\"\r\nWrite-Host \" Assigning EFI Partition to W:\"\r\n$efi | Set-Partition -NewDriveLetter W\r\nWrite-Host \" Assigning OS Partition to S:\"\r\n$os | Set-Partition -NewDriveLetter S\r\n\r\n# Format\r\nWrite-Host \"Formatting\"\r\nWrite-Host \" Formatting EFI Partition\"\r\n$null = $efi | Format-Volume -FileSystem FAT32 -NewFileSystemLabel \"Boot\"\r\nWrite-Host \" Formatting OS Partition\"\r\n$null = $os | Format-Volume -FileSystem NTFS -NewFileSystemLabel \"OS\"\r\nWrite-Host \" Formatting Recovery Partition\"\r\n$null = $recovery | Format-Volume -FileSystem NTFS -NewFileSystemLabel \"Recovery\"\r\n\r\n# Copy the state to the new drive and update variables to point to the new location\r\nWrite-Host \"Copying state\"\r\nCopy-Item \"X:\\_2P\" \"S:\\_2P\" -Recurse # -Verbose\r\n$tsenv:DeployRRoot = \"S:\\_2P\"\r\n$tsenv:DeployRState = \"S:\\_2P\\state\"\r\n$tsenv:DeployRContent = \"S:\\_2P\\content\"\r\n$tsenv:_DeployRLogs = \"S:\\_2P\\logs\"\r\n\r\n\r\nif ($formatExtraDisks -ne \"NO\") {\r\n\t#Get Disks\r\n\tif ($formatExtraDisks -eq \"RAWDisks\") {\r\n\t\t$Disks = get-disk | Where-Object {$_.PartitionStyle -eq \"RAW\" -and $_.Number -ne $diskIndex -and $_.BusType -ne \"USB\"}\r\n\t}\r\n\telseif ($formatExtraDisks -eq \"AllDisks\") {\r\n\t\t$Disks = get-disk | Where-Object {$_.Number -ne $diskIndex -and $_.BusType -ne \"USB\"}\r\n\t}\r\n\tif ($Disks) {\r\n\t\tWrite-Host \"Found $($Disks.Count) extra disks to format\"\r\n\t\t\r\n\r\n\t\t#Change CD Drive to A Drive temporary\r\n\t\t$cd = Get-CimInstance -ClassName Win32_CDROMDrive -ErrorAction SilentlyContinue\r\n\t\tif ($cd){\r\n\t\t\tWrite-Host \" Found CD Drive: $($cd.DeviceID)\"\r\n\t\t\tWrite-Host \" Changing CD Drive Letter to A:\"\r\n\t\t\t$driveletter = $cd.drive\r\n\t\t\t$DriveInfo = Get-CimInstance -class win32_volume | Where-Object {$_.DriveLetter -eq $driveletter} |Set-CimInstance -Arguments @{DriveLetter='A:'}\r\n\t\t}\r\n\t\tWrite-Host \"Formatting extra disks\"\r\n\t\tforeach ($Disk in $Disks)#{}\r\n\t\t{\r\n\t\t\tWrite-Host \" Starting Process on Disk $($Disk.Number)\"\r\n\t\t\tWrite-Host \"  Size:          $([math]::Round($disk.Size / 1GB)) GB\"\r\n\t\t\tWrite-Host \"  Bus Type:      $($disk.BusType)\"\r\n\t\t\tWrite-Host \"  Model:         $($disk.Model)\"\r\n\t\t\t$Size = [math]::Round($Disk.size / 1024 / 1024 / 1024)\r\n\t\t\tif ($disk.PartitionStyle -ne \"RAW\"){\r\n\t\t\t\tWrite-Host \"  Clearing disk $($Disk.Number)\"\r\n\t\t\t\tClear-Disk -Number $Disk.Number -RemoveData -RemoveOEM -Confirm:$false\r\n\t\t\t\tstart-sleep -Seconds 1\r\n\t\t\t}\r\n\t\t\tWrite-Host \"  Initializing disk\"\r\n\t\t\t$null = Initialize-Disk -PartitionStyle GPT -Number $Disk.Number\r\n\t\t\t$DriveLetter = (Get-NextAvailableDriveLetter)\r\n\t\t\tWrite-Host \"  Creating partition with Drive Letter $DriveLetter and Formatting NTFS\"\r\n\t\t\tNew-Partition -DiskNumber $Disk.Number -DriveLetter $DriveLetter -UseMaximumSize |\r\n\t\t\tFormat-Volume -FileSystem NTFS -NewFileSystemLabel \"Storage-$($Size)GB\" -Confirm:$false\r\n\t\t}\r\n\t\tif ($cd){\r\n\t\t\t#Set CD to next available Drive Letter\r\n\t\t\t$CDDriveLetter = \"$(Get-NextAvailableDriveLetter):\"\r\n\t\t\tWrite-Host \" Changing CD Drive Letter to $CDDriveLetter\"\r\n\t\t\t$DriveInfo = Get-CimInstance -class win32_volume | Where-Object {$_.DriveLetter -eq \"A:\"} |Set-CimInstance -Arguments @{DriveLetter=$CDDriveLetter}\r\n\t\t}\r\n\t}\r\n\telse {\r\n\t\tWrite-Host \"No extra disks found to format\"\r\n\t}\r\n}\r\n\r\n\r\n# Clean up the log to make it clear that it moved\r\nRemove-Item \"X:\\_2P\\logs\\DeployR.log\" -Force\r\n",
+          "type": "Script",
+          "contentItemPurpose": "Other",
+          "hidden": true,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "DiskIndex",
+          "displayName": "Disk Index",
+          "description": "Disk Index Number of the Drive you want to set as your System Drive.",
+          "required": true,
+          "defaultValue": "0",
+          "type": "Number",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "autoPickSmallestFastestDisk",
+          "displayName": "Auto Pick Smallest, Fastest Disk for System Drive",
+          "description": "This will check all the drives you have in the machine and pick the fastest / smallest as your main OS drive - Overrides setting the Disk Image above.",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "efiPartitionSizeMB",
+          "displayName": "EFI Partition Size in MB",
+          "description": "EFI Partition Size in MB - Recommended 984",
+          "required": false,
+          "defaultValue": "984",
+          "type": "Number",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "recoveryPartitionSizeMB",
+          "displayName": "Recovery Partition Size in MB",
+          "description": "Recovery Partition Size in MB - Recommended 984",
+          "required": false,
+          "defaultValue": "984",
+          "type": "Number",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "formatExtraDisks",
+          "displayName": "Format Other Disks:",
+          "description": "This will format additional disks installed in the device",
+          "required": true,
+          "defaultValue": "NO",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "Format RAW Disks Only",
+              "value": "RAWDisks"
+            },
+            {
+              "displayName": "Format All Other Disks",
+              "value": "AllDisks"
+            },
+            {
+              "displayName": "NO",
+              "value": "NO"
+            }
+          ]
+        }
+      ],
+      "validators": null,
+      "createdDate": 1785965240,
+      "lastModifiedDate": 1785965240
+    }
+  ],
+  "versionsCount": 0,
+  "createdDate": 1785965240,
+  "lastModifiedDate": 1785965240,
+  "readOnly": false,
+  "tags": null
+}

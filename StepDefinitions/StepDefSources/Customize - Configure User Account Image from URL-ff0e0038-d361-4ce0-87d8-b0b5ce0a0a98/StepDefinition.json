@@ -1,0 +1,58 @@
+{
+  "id": "ff0e0038-d361-4ce0-87d8-b0b5ce0a0a98",
+  "name": "Customize - Configure User Account Image from URL",
+  "description": "Sets the default user account pictures from an image at a URL.",
+  "typeName": "Windows Customization",
+  "versions": [
+    {
+      "id": "647805ed-60b3-4f85-b44c-f4e7e13038e4",
+      "stepDefinitionId": "ff0e0038-d361-4ce0-87d8-b0b5ce0a0a98",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Set the Account .png file.  Please make sure you replace the URL with one you have",
+      "options": [
+        {
+          "name": "ScriptName",
+          "displayName": "ScriptName",
+          "description": "ScriptName",
+          "required": true,
+          "defaultValue": "Set-GenericUserImage.ps1",
+          "type": "Script",
+          "contentItemPurpose": "Other",
+          "hidden": true,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "BrandingImageURL",
+          "displayName": "Image File URL",
+          "description": ".png file only.  This will be the URL to the .png file you're hosting on a webserver.",
+          "required": true,
+          "defaultValue": "https://raw.githubusercontent.com/gwblok/2PintLabs/refs/heads/main/DeployR/2PintImages/BCBob.png",
+          "type": "Text",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [
+            {
+              "regexRule": "^https?://",
+              "errorMessage": "\"Requires http:// or https;// at begining"
+            },
+            {
+              "regexRule": "\\.png$",
+              "errorMessage": "must be a .png file"
+            }
+          ],
+          "dropdownOptions": []
+        }
+      ],
+      "validators": null,
+      "createdDate": 1785965240,
+      "lastModifiedDate": 1785965240
+    }
+  ],
+  "versionsCount": 0,
+  "createdDate": 1785965240,
+  "lastModifiedDate": 1785965240,
+  "readOnly": false,
+  "tags": null
+}
