@@ -1,4 +1,14 @@
-# DeployR Companion
+# DeployR Companion Repo
+
+This repo consists of Items available to the community to import into your DeployR and the DeployR Companion app to assist with all things DeployR.
+
+Please note this is BETA!  The last upload has known bugs that I'll deal with in the new year (2027).  The current app does work and if you want to give it a test drive, that would be great, feel free to leave feedback or issues in the issues area of GitHub.
+
+The Change log is sorely behind too, but I've tried to keep the readme updated, and the build in documentation in the app as well.
+Thanks
+
+
+
 
 DeployR Companion helps create applications, import community step definitions,
 and manage content on your DeployR server. The community exports are free to use.
