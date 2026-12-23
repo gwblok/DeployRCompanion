@@ -64,9 +64,10 @@ function global:Invoke-WebRequest {
         'fixture WIM' | Set-Content -LiteralPath $OutFile
         return
     }
-    $prefix = 'https://raw.githubusercontent.com/gwblok/DeployRCompanion/main/StepDefinitions/'
-    if (-not ([string]$Uri).StartsWith($prefix, [StringComparison]::Ordinal)) { throw "Unexpected URL: $Uri" }
-    $relative = [uri]::UnescapeDataString(([string]$Uri).Substring($prefix.Length)).Replace('/', '\')
+    $match = [regex]::Match([string]$Uri, '^https://raw\.githubusercontent\.com/gwblok/DeployRCompanion/(?<ref>main|[0-9a-f]{40})/StepDefinitions/(?<path>.+)$')
+    if (-not $match.Success) { throw "Unexpected URL: $Uri" }
+    Add-Content -LiteralPath "$env:COMPANION_TEST_LOG.refs" -Value $match.Groups['ref'].Value
+    $relative = [uri]::UnescapeDataString($match.Groups['path'].Value).Replace('/', '\')
     Copy-Item -LiteralPath (Join-Path $global:CompanionTestFixtures $relative) -Destination $OutFile
 }
 
@@ -78,19 +79,23 @@ function global:Expand-WindowsImage {
 function global:Invoke-RestMethod {
     param($Uri, $Headers, $TimeoutSec)
     $path = [uri]::UnescapeDataString(([uri]$Uri).AbsolutePath)
-    if ($path -eq '/gwblok/DeployRCompanion/main/StepDefinitions/StepDefinitions.json') {
+    if ($path -eq '/repos/gwblok/DeployRCompanion/commits/main') {
+        if (-not (Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.commit")) { throw 'Fixture commit lookup unavailable.' }
+        return (Get-Content -LiteralPath "$env:COMPANION_TEST_LOG.commit" -Raw).Trim()
+    }
+    if ($path -match '^/gwblok/DeployRCompanion/(main|[0-9a-f]{40})/StepDefinitions/StepDefinitions\.json$') {
+        Add-Content -LiteralPath "$env:COMPANION_TEST_LOG.refs" -Value $Matches[1]
         return (Get-Content -LiteralPath (Join-Path $global:CompanionTestFixtures 'contribution-catalog.json') -Raw | ConvertFrom-Json)
     }
-    $prefix = '/repos/gwblok/DeployRCompanion/contents/StepDefinitions/StepDefRefContent/Shared'
-    # The real cmdlet emits a JSON array as one object; the unary comma reproduces that.
-    if ($path -eq "$prefix/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab") {
-        return , @([pscustomobject]@{ type = 'dir'; path = 'StepDefinitions/StepDefRefContent/Shared/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab/1' })
-    }
-    if ($path -eq "$prefix/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab/1") {
-        return , @(
-            [pscustomobject]@{ type = 'file'; path = 'StepDefinitions/StepDefRefContent/Shared/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab/1/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab.wim' }
-            [pscustomobject]@{ type = 'file'; path = 'StepDefinitions/StepDefRefContent/Shared/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab/1/notes.txt' }
-        )
+    $prefix = '/repos/gwblok/DeployRCompanion/contents/StepDefinitions/StepDefRefContent/'
+    if ($path.StartsWith($prefix, [StringComparison]::Ordinal)) {
+        Add-Content -LiteralPath "$env:COMPANION_TEST_LOG.refs" -Value ([uri]$Uri).Query.TrimStart('?')
+        $relative = $path.Substring('/repos/gwblok/DeployRCompanion/contents/StepDefinitions/'.Length)
+        $folder = Join-Path $global:CompanionTestFixtures $relative.Replace('/', '\')
+        # The real cmdlet emits a JSON array as one object; the unary comma reproduces that.
+        return , @(Get-ChildItem -LiteralPath $folder | ForEach-Object {
+            [pscustomobject]@{ type = if ($_.PSIsContainer) { 'dir' } else { 'file' }; path = "StepDefinitions/$relative/$($_.Name)" }
+        })
     }
     throw "Unexpected API path: $path"
 }
@@ -265,19 +270,10 @@ function Invoke-DeployRRestMethod {
     }
     Write-Host 'PASS: shared content download (multi-entry GitHub folders) and import ordering'
 
-    foreach ($scenario in @('Matching', 'ChangedHash', 'ChangedConfiguration', 'MissingHash')) {
+    foreach ($scenario in @('Matching', 'ChangedHash')) {
         $existing = $contentMetadata | ConvertTo-Json -Depth 10 | ConvertFrom-Json
         $existing.name = 'Local friendly name'
-        $existing.description = 'Local source'
-        $existing.tags = $null
-        $existing.versions[0].description = 'Local version notes'
-        $existing.versions[0].createdDate = 10
-        $existing.versions[0].lastModifiedDate = 20
-        switch ($scenario) {
-            'ChangedHash' { $existing.versions[0].hash = 'different-hash' }
-            'ChangedConfiguration' { $existing.versions[0].installationCommandLine = 'different-command' }
-            'MissingHash' { $existing.versions[0].hash = $null }
-        }
+        if ($scenario -eq 'ChangedHash') { $existing.versions[0].hash = 'different-hash' }
         $existing | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$env:COMPANION_TEST_LOG.existing"
         $comparisonRun = Join-Path $root "content-$scenario"
         New-Item -ItemType Directory -Path $comparisonRun | Out-Null
@@ -287,14 +283,13 @@ function Invoke-DeployRRestMethod {
         $callsBeforeComparison = @(Get-Content -LiteralPath $env:COMPANION_TEST_LOG).Count
         & $worker -Action Import -WorkDirectory $comparisonRun -Session @{} -ConnectionPasscode 'test-passcode'
         $calls = @(Get-Content -LiteralPath $env:COMPANION_TEST_LOG | Select-Object -Skip $callsBeforeComparison)
-        $expectedCalls = if ($scenario -eq 'Matching') { 'connect,read,step,step' } else { 'connect,read,content-update,upload,step,step' }
-        if (($calls -join ',') -ne $expectedCalls) { throw "Incorrect dependency behavior for $scenario`: $($calls -join ',')" }
-        if ($scenario -eq 'Matching' -and (Get-Content (Join-Path $comparisonRun 'activity.log') -Raw) -notlike '*Reusing unchanged content item*') {
-            throw 'Dependency reuse was not reported.'
+        if (($calls -join ',') -ne 'connect,read,step,step') { throw "Existing content was changed for $scenario`: $($calls -join ',')" }
+        if ((Get-Content (Join-Path $comparisonRun 'activity.log') -Raw) -notlike '*Keeping existing content item*never overwritten*') {
+            throw 'Keeping existing content was not reported.'
         }
         Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.existing"
     }
-    Write-Host 'PASS: matching content is reused despite local notes; changed hashes/configuration and unknown hashes are not skipped'
+    Write-Host 'PASS: content items already on the server are kept unchanged, even when the catalog copy differs, even with always-overwrite'
 
     function Invoke-FixtureOperation {
         param([string]$Name, [string]$Action, [hashtable]$Request, [hashtable]$Session)
@@ -1139,6 +1134,84 @@ function Invoke-DeployRRestMethod {
     Assert-NoFixtureWrites -Since $before
     Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.scan-error"
     Write-Host 'PASS: name-only collisions require independent approval, IDs are not remapped, and stale/failed scans make no writes'
+
+    # Catalog downloads use the commit the catalog was read from, falling back to main when it cannot be resolved.
+    $commit = '0123456789abcdef0123456789abcdef01234567'
+    $commit | Set-Content "$env:COMPANION_TEST_LOG.commit"
+    $refreshed = Invoke-FixtureOperation -Name 'refresh-pinned' -Action Refresh -Request @{} -Session @{}
+    if ($refreshed.sourceCommit -ne $commit -or (Get-Content "$env:COMPANION_TEST_LOG.refs" -Tail 1) -ne $commit) { throw 'The catalog was not read from the latest commit.' }
+    Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.commit"
+    $unpinned = Invoke-FixtureOperation -Name 'refresh-unpinned' -Action Refresh -Request @{} -Session @{}
+    if ($unpinned.PSObject.Properties['sourceCommit'] -or (Get-Content "$env:COMPANION_TEST_LOG.refs" -Tail 1) -ne 'main' -or
+        (Get-Content (Join-Path $root 'refresh-unpinned\activity.log') -Raw) -notlike '*Using the main branch*') {
+        throw 'An unavailable commit lookup did not fall back to main with a warning.'
+    }
+    $pinnedManifest = Join-Path $root 'pinned-manifest.json'
+    @{ sourceCommit = $commit; stepDefinitions = $definitions } | ConvertTo-Json -Depth 10 | Set-Content $pinnedManifest
+    Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.refs"
+    $pinnedRequest = $oneStepRequest.Clone()
+    $pinnedRequest.manifestPath = $pinnedManifest
+    $null = Invoke-FixtureOperation -Name 'scan-pinned' -Action Preflight -Request $pinnedRequest -Session $policySession
+    $refs = @(Get-Content "$env:COMPANION_TEST_LOG.refs" | Sort-Object -Unique)
+    if (($refs -join ',') -ne "$commit,ref=$commit") { throw "Scan downloads were not pinned to the catalog commit: $($refs -join ',')" }
+    Write-Host 'PASS: catalog and scan downloads are pinned to one commit; an unavailable lookup falls back to main'
+
+    # A step whose default content is neither on the server nor in the catalog stops the scan.
+    $firstJson = Join-Path $global:CompanionTestFixtures 'StepDefJSONs\first.json'
+    $missingId = '0e4c1b8e-55a8-4f0a-9d0e-0123456789ab'
+    foreach ($default in @($missingId, $contentId)) {
+        @{ id = $stepIds[0]; name = 'First'; versions = @(@{ versionNo = 1; options = @(@{ name = 'Branding'; type = 'Content'; defaultValue = "$default`:1" }) }) } |
+            ConvertTo-Json -Depth 10 | Set-Content $firstJson
+        $before = @(Get-Content $env:COMPANION_TEST_LOG).Count
+        $caught = $false
+        try { $null = Invoke-FixtureOperation -Name "scan-default-$default" -Action Preflight -Request $oneStepRequest -Session $policySession }
+        catch {
+            if ($_.Exception.Message -notlike "*Import stopped before any server changes*'First' option 'Branding' needs content item $missingId*Refresh catalog*") { throw }
+            $caught = $true
+        }
+        Assert-NoFixtureWrites -Since $before
+        if ($caught -ne ($default -eq $missingId)) { throw "The missing-default check gave the wrong result for $default." }
+    }
+    @{ id = $stepIds[0]; name = 'First' } | ConvertTo-Json | Set-Content $firstJson
+    Write-Host 'PASS: scans stop before writes when a step defaults to content missing from the server and the catalog'
+
+    # On the server, sample content gets a stable SourceRepo folder; existing files are never replaced.
+    $sampleFolder = Join-Path $global:CompanionTestFixtures "StepDefRefContent\Shared\$contentId\1"
+    Move-Item -LiteralPath (Join-Path $sampleFolder "$contentId.wim") -Destination (Join-Path $root 'fixture.wim')
+    'catalog extra' | Set-Content (Join-Path $sampleFolder 'extra.txt')
+    $sourceRoot = Join-Path $root 'SourceRepo\Companion Content'
+    $sharedSource = Join-Path $sourceRoot 'Shared'
+    New-Item -ItemType Directory -Path $sharedSource -Force | Out-Null
+    'my notes' | Set-Content (Join-Path $sharedSource 'notes.txt')
+    $sourceRequest = $oneStepRequest.Clone()
+    $sourceRequest.contentSourceRoot = $sourceRoot
+    $sourceRequest.alwaysOverwrite = $true
+    $before = @(Get-Content $env:COMPANION_TEST_LOG).Count
+    $imported = Invoke-FixtureOperation -Name 'import-sourcerepo' -Action Import -Request $sourceRequest -Session $policySession
+    $calls = @(Get-Content $env:COMPANION_TEST_LOG | Select-Object -Skip $before)
+    $updatedCopies = @(Get-ChildItem -LiteralPath (Join-Path $sourceRoot '_Updated samples\Shared') -Recurse -Filter notes.txt)
+    $staged = Join-Path $imported.downloadRoot "$contentFolder\1"
+    $stagedMetadata = Get-Content (Join-Path $imported.downloadRoot $metadataFile) -Raw | ConvertFrom-Json
+    if ('content' -notin $calls -or
+        (Get-Content (Join-Path $sharedSource 'notes.txt') -Raw).Trim() -ne 'my notes' -or
+        (Get-Content (Join-Path $sharedSource 'extra.txt') -Raw).Trim() -ne 'catalog extra' -or
+        $updatedCopies.Count -ne 1 -or (Get-Content $updatedCopies[0].FullName -Raw).Trim() -ne 'fixture notes' -or
+        @($imported.sourceNotes).Count -ne 1 -or @($imported.sourceFolders)[0] -ne $sharedSource -or
+        (Get-Content (Join-Path $staged 'notes.txt') -Raw).Trim() -ne 'my notes' -or
+        $stagedMetadata.versions[0].description -ne $sharedSource) {
+        throw 'New content was not built from SourceRepo with missing samples added, existing files kept and differences noted.'
+    }
+    $contentMetadata | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$env:COMPANION_TEST_LOG.existing"
+    $before = @(Get-Content $env:COMPANION_TEST_LOG).Count
+    Remove-Item -LiteralPath (Join-Path $sharedSource 'extra.txt')
+    $kept = Invoke-FixtureOperation -Name 'import-sourcerepo-existing' -Action Import -Request $sourceRequest -Session $policySession
+    if ('content' -in @(Get-Content $env:COMPANION_TEST_LOG | Select-Object -Skip $before) -or
+        -not (Test-Path -LiteralPath (Join-Path $sharedSource 'extra.txt')) -or $kept.counts.Reuse -ne 1) {
+        throw 'Existing content must stay unchanged on the server while missing SourceRepo samples are restored.'
+    }
+    Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.existing", (Join-Path $sampleFolder 'extra.txt')
+    Move-Item -LiteralPath (Join-Path $root 'fixture.wim') -Destination (Join-Path $sampleFolder "$contentId.wim")
+    Write-Host 'PASS: SourceRepo sample folders add missing files, keep user files, save differing samples separately and feed new uploads'
 
     $connectionRun = Join-Path $root 'connection'
     New-Item -ItemType Directory -Path $connectionRun | Out-Null

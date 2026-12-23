@@ -87,11 +87,11 @@ public sealed partial class MainWindow
     private WorkerSession CreateProductWorker() =>
         new(Path.Combine(AppContext.BaseDirectory, "Worker", "CompanionWorker.ps1"), store.DataRoot);
 
-    private Task<string> ResolveStorageAsync(string category, CancellationToken token)
+    private Task<string> ResolveStorageAsync(string category, CancellationToken token, string? fallbackOverride = null)
     {
         var sourceRepo = settings.ServerProfiles.Single(profile => profile.Id == settings.SelectedServerProfileId).SourceRepo;
         var local = UsingLocalServer;
-        var fallback = Path.Combine(store.DataRoot, category == "Content" ? "Downloads" : category);
+        var fallback = fallbackOverride ?? Path.Combine(store.DataRoot, category == "Content" ? "Downloads" : category);
         IProgress<string> progress = new Progress<string>(message =>
         {
             ActivityBox.Text += Environment.NewLine + message;

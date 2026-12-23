@@ -1306,8 +1306,12 @@ public sealed partial class MainWindow : Window
         if (ids.Length == 0) throw new InvalidOperationException("Select one or more step definitions.");
         CaptureSettings();
         if (await AskAsync("Import selected steps?", $"Scan and import {ids.Length} step(s) into {settings.Server}? You can review or skip conflicts before any server changes.", "Scan & import") != ContentDialogResult.Primary) return;
-        var downloadPath = await ResolveStorageAsync("Content", token);
-        var result = await RunOperationAsync("Preflight", new { settings.Server, settings.ModulePath, downloadPath, ids, manifestPath = store.CatalogPath }, token, GetConnectionPasscode());
+        var downloadPath = Path.Combine(store.DataRoot, "Downloads");
+        Directory.CreateDirectory(downloadPath);
+        // Sample content gets a stable folder only in a usable SourceRepo on this server; otherwise it stays in the staging download.
+        var sourceRoot = await ResolveStorageAsync("Companion Content", token, downloadPath);
+        var contentSourceRoot = string.Equals(sourceRoot, downloadPath, StringComparison.OrdinalIgnoreCase) ? "" : sourceRoot;
+        var result = await RunOperationAsync("Preflight", new { settings.Server, settings.ModulePath, downloadPath, contentSourceRoot, ids, manifestPath = store.CatalogPath }, token, GetConnectionPasscode());
         var plan = result.Deserialize<ImportPlan>(CompanionJson.Options) ?? throw new InvalidDataException("The import scan returned no plan.");
         var decisions = new List<ImportDecision>();
         foreach (var item in plan.Items)
@@ -1334,7 +1338,13 @@ public sealed partial class MainWindow : Window
             decisions.Add(new ImportDecision(item.Key, action, item.NameMatches.Select(match => match.Id).ToArray()));
         }
         var imported = await RunOperationAsync("Import", new { settings.Server, settings.ModulePath, plan.PlanId, decisions, settings.AlwaysOverwrite }, token);
-        Notify("Import complete", $"Created: {imported["counts"]?["Create"]}, updated: {imported["counts"]?["Update"]}, reused: {imported["counts"]?["Reuse"]}, skipped: {imported["counts"]?["Skip"]}.", InfoBarSeverity.Success);
+        var summary = $"Created: {imported["counts"]?["Create"]}, updated: {imported["counts"]?["Update"]}, reused: {imported["counts"]?["Reuse"]}, skipped: {imported["counts"]?["Skip"]}.";
+        var folders = imported["sourceFolders"]?.AsArray().Select(node => node?.GetValue<string>()).OfType<string>().ToArray() ?? [];
+        var notes = imported["sourceNotes"]?.AsArray().Count ?? 0;
+        if (folders.Length > 0) summary += $"\nSample content source: {string.Join("; ", folders)}";
+        if (notes > 0)
+            Notify("Import complete - review sample files", $"{summary}\n{notes} sample file(s) differ from your SourceRepo copy and were not replaced. See the activity log.", InfoBarSeverity.Warning);
+        else Notify("Import complete", summary, InfoBarSeverity.Success);
         ActivityDrawer.IsExpanded = true;
     });
 

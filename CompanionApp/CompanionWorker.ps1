@@ -96,6 +96,7 @@
     2026-12-15 - Report transfer inventory and export progress.
     2026-12-15 - Discover and back up local product databases after confirmation.
     2026-12-22 - Scan and refresh task-sequence steps made from catalog step definitions.
+    2026-12-23 - Pin catalog downloads to the commit the catalog was read from, stop scans when a step's default content is missing, keep existing content items unchanged, and build sample content folders in SourceRepo.
 #>
 
 [CmdletBinding()]
@@ -129,8 +130,10 @@ $logPath = Join-Path $WorkDirectory 'activity.log'
 $commandLogPath = Join-Path $WorkDirectory 'commands.log'
 $resultPath = Join-Path $WorkDirectory 'result.json'
 $headers = @{ 'User-Agent' = 'DeployRCompanionApp'; Accept = 'application/vnd.github+json' }
-$repoRoot = 'https://raw.githubusercontent.com/gwblok/DeployRCompanion/main/StepDefinitions'
-$apiRoot = 'https://api.github.com/repos/gwblok/DeployRCompanion/contents'
+$apiRepo = 'https://api.github.com/repos/gwblok/DeployRCompanion'
+$apiRoot = "$apiRepo/contents"
+# Downloads use the commit the catalog was read from, so steps and their content always match.
+$script:catalogRef = 'main'
 $importContext = $null
 
 function Write-Activity {
@@ -138,15 +141,93 @@ function Write-Activity {
     Add-Content -LiteralPath $logPath -Value ("{0} {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message) -Encoding utf8
 }
 
+function Get-CatalogRepoRoot {
+    return "https://raw.githubusercontent.com/gwblok/DeployRCompanion/$($script:catalogRef)/StepDefinitions"
+}
+
 function Get-PublishedStepCatalog {
     Write-Activity 'Downloading the Companion catalog from GitHub.'
+    $commit = $null
+    try {
+        # Branch URLs on raw.githubusercontent.com can be cached for about 5 minutes; a commit URL never is stale.
+        $shaHeaders = $headers.Clone()
+        $shaHeaders['Accept'] = 'application/vnd.github.sha'
+        $commit = ([string](Invoke-RestMethod -Uri "$apiRepo/commits/main" -Headers $shaHeaders -TimeoutSec 30)).Trim()
+        if ($commit -notmatch '^[0-9a-f]{40}$') { throw "Unexpected commit ID '$commit'." }
+    }
+    catch {
+        Write-Activity "WARNING: The latest catalog commit could not be read ($($_.Exception.Message)). Using the main branch, which GitHub can cache for up to 5 minutes."
+        $commit = $null
+    }
+    $script:catalogRef = if ($commit) { $commit } else { 'main' }
     $catalogHeaders = $headers.Clone()
     $catalogHeaders['Cache-Control'] = 'no-cache'
-    $manifest = Invoke-RestMethod -Uri "$repoRoot/StepDefinitions.json" -Headers $catalogHeaders -TimeoutSec 60
+    $manifest = Invoke-RestMethod -Uri "$(Get-CatalogRepoRoot)/StepDefinitions.json" -Headers $catalogHeaders -TimeoutSec 60
     if ($manifest.stepDefinitions -isnot [array] -or $manifest.stepDefinitions.Count -eq 0) {
         throw 'The step-definition catalog is empty or invalid.'
     }
+    if ($commit) {
+        $manifest | Add-Member -NotePropertyName sourceCommit -NotePropertyValue $commit -Force
+        Write-Activity "Catalog read from commit $commit."
+    }
     return $manifest
+}
+
+function Get-ContentFolderName {
+    param([string]$Name)
+    $invalid = [IO.Path]::GetInvalidFileNameChars()
+    $clean = (-join ($Name.ToCharArray() | ForEach-Object { if ($_ -in $invalid) { '_' } else { $_ } })).Trim().TrimEnd('.')
+    if ([string]::IsNullOrWhiteSpace($clean)) { throw "The content item name '$Name' cannot be used as a folder name." }
+    return $clean
+}
+
+function Sync-SampleContentToSourceRepo {
+    <# Adds catalog sample files to SourceRepo\Companion Content\<item name> without replacing existing files. #>
+    param([object]$Item, [string]$SourceRoot)
+    $versions = @($Item.expected.versions)
+    $staged = if ($versions.Count -eq 1) { Join-Path (Split-Path $Item.sourceFile) "$($Item.id)\$($versions[0].versionNo)" }
+    if ($Item.expected.contentItemType -ne 'Folder' -or $versions.Count -ne 1 -or
+        (Test-Path -LiteralPath (Join-Path $staged "$($Item.id).wim"))) {
+        Write-Activity "SourceRepo: $($Item.name) was not copied to SourceRepo; only single-version, uncompressed folder content is supported."
+        return $null
+    }
+    $name = Get-ContentFolderName ([string]$Item.name)
+    $target = Join-Path $SourceRoot $name
+    New-Item -ItemType Directory -Path $target -Force | Out-Null
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $notes = [Collections.Generic.List[string]]::new()
+    $added = 0
+    foreach ($file in @(Get-ChildItem -LiteralPath $staged -Recurse -File)) {
+        $relative = [IO.Path]::GetRelativePath($staged, $file.FullName)
+        $destination = Join-Path $target $relative
+        if (-not (Test-Path -LiteralPath $destination)) {
+            New-Item -ItemType Directory -Path (Split-Path $destination) -Force | Out-Null
+            Copy-Item -LiteralPath $file.FullName -Destination $destination
+            $added++
+        }
+        elseif ((Get-FileHash -LiteralPath $destination).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
+            $copy = Join-Path $SourceRoot "_Updated samples\$name\$stamp\$relative"
+            New-Item -ItemType Directory -Path (Split-Path $copy) -Force | Out-Null
+            Copy-Item -LiteralPath $file.FullName -Destination $copy
+            $notes.Add("Kept your $relative in '$target'. The catalog sample differs and was saved to '$copy' for review.")
+        }
+    }
+    Write-Activity "SourceRepo: $($Item.name) source folder is '$target' ($added sample file(s) added)."
+    foreach ($note in $notes) { Write-Activity "SourceRepo NOTE: $note" }
+    return [pscustomobject]@{ folder = $target; notes = @($notes) }
+}
+
+function Get-MissingDefaultContent {
+    <# Lists Content options whose default content item is neither on the server nor part of the import. #>
+    param([object]$StepDefinition, [string[]]$KnownContentIds)
+    foreach ($version in @($StepDefinition.versions)) {
+        foreach ($option in @($version.options | Where-Object { $_ -and $_.type -eq 'Content' })) {
+            if ([string]$option.defaultValue -match '^(?<id>[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})(:\d+)?$' -and
+                $Matches.id -notin $KnownContentIds) {
+                "'$($StepDefinition.name)' option '$($option.name)' needs content item $($Matches.id)"
+            }
+        }
+    }
 }
 
 function Get-SafePath {
@@ -191,7 +272,7 @@ function Save-CompanionFile {
     $destination = Get-LocalPath $Root $safe
     New-Item -ItemType Directory -Path (Split-Path $destination) -Force | Out-Null
     Write-Activity "Downloading $safe"
-    $uri = "$repoRoot/$(Get-EncodedPath $safe)"
+    $uri = "$(Get-CatalogRepoRoot)/$(Get-EncodedPath $safe)"
     Write-CommandTrace -Command 'Invoke-WebRequest' -Parameters ([ordered]@{ Uri = $uri; OutFile = $destination }) -Why "Downloads $safe from the Companion GitHub repository."
     Invoke-WebRequest -Uri $uri -Headers $headers -OutFile $destination -TimeoutSec 300
     return $destination
@@ -201,7 +282,7 @@ function Save-ContentDirectory {
     param([string]$RepositoryPath, [string]$ContentRoot, [string]$DestinationRoot)
     $encoded = Get-EncodedPath $RepositoryPath
     # Invoke-RestMethod emits a JSON array as one object; assign it first so @() yields each folder entry.
-    $response = Invoke-RestMethod -Uri "$apiRoot/$encoded`?ref=main" -Headers $headers -TimeoutSec 60
+    $response = Invoke-RestMethod -Uri "$apiRoot/$encoded`?ref=$($script:catalogRef)" -Headers $headers -TimeoutSec 60
     $items = @($response)
     if ($items.Count -eq 0) { throw "The content folder '$RepositoryPath' is empty or unavailable." }
     foreach ($item in $items) {
@@ -250,39 +331,6 @@ function Get-HttpStatusCode {
     return $null
 }
 
-function ConvertTo-ComparableContent {
-    param([AllowNull()][object]$Value)
-    if ($null -eq $Value) { return $null }
-    if ($Value -is [array]) {
-        $items = [object[]]::new($Value.Length)
-        for ($i = 0; $i -lt $Value.Length; $i++) {
-            $items[$i] = ConvertTo-ComparableContent -Value $Value[$i]
-        }
-        return ,$items
-    }
-    if ($Value -is [pscustomobject]) {
-        $properties = [ordered]@{}
-        foreach ($property in ($Value.PSObject.Properties | Sort-Object Name)) {
-            # Preserve local labels and source notes when the content and its configuration match.
-            if ($property.Name -in @('createdDate', 'lastModifiedDate', 'versionsCount', 'name', 'description', 'tags')) { continue }
-            $properties[$property.Name] = ConvertTo-ComparableContent -Value $property.Value
-        }
-        return $properties
-    }
-    return $Value
-}
-
-function Test-ContentAlreadyCurrent {
-    param([object]$Expected, [object]$Existing)
-    if ($null -eq $Existing -or -not $Expected.versions) { return $false }
-    foreach ($version in @($Expected.versions)) {
-        if ([string]::IsNullOrWhiteSpace([string]$version.hash) -or $null -eq $version.contentSize) { return $false }
-    }
-    $expectedJson = ConvertTo-ComparableContent -Value $Expected | ConvertTo-Json -Depth 50 -Compress
-    $existingJson = ConvertTo-ComparableContent -Value $Existing | ConvertTo-Json -Depth 50 -Compress
-    return $expectedJson -ceq $existingJson
-}
-
 function Connect-CompanionServer {
     param([string]$Server, [string]$ModulePath, [string]$Passcode)
     if ($Session.server -eq $Server -and $Session.modulePath -eq $ModulePath) {
@@ -323,11 +371,8 @@ function New-ImportPlanItem {
     $nameMatches = @($Inventory | Where-Object {
         ([string]$_.name).Trim() -eq ([string]$Expected.name).Trim() -and [string]$_.id -ne [string]$Expected.id
     } | Select-Object id, name | Sort-Object id)
-    $action = if ($existing.Count) { 'Update' } else { 'Create' }
-    if ($Type -eq 'ContentItem' -and $existing.Count) {
-        $detail = Get-DeployRMetadata -Type ContentItem -Id $Expected.id -ErrorAction Stop
-        if (Test-ContentAlreadyCurrent -Expected $Expected -Existing $detail) { $action = 'Reuse' }
-    }
+    # Existing content items are never overwritten; users may have replaced the sample files.
+    $action = if (-not $existing.Count) { 'Create' } elseif ($Type -eq 'ContentItem') { 'Reuse' } else { 'Update' }
     return [pscustomobject]@{
         key = "$Type/$($Expected.id)"
         type = $Type
@@ -568,27 +613,6 @@ function Invoke-ContentMetadataEdit {
         updated = @($results | Where-Object outcome -eq 'Updated').Count
         failed = @($results | Where-Object outcome -eq 'Failed').Count
         unchanged = @($results | Where-Object outcome -eq 'Unchanged').Count
-    }
-}
-
-function Update-CompanionContent {
-    param([object]$Item)
-    Write-CommandTrace -Command 'Set-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem'; Object = (New-CommandTraceRaw "(Get-Content -LiteralPath $(ConvertTo-CommandTraceValue $Item.sourceFile) -Raw | ConvertFrom-Json)") }) -Why "Updates the metadata of content item '$($Item.name)'."
-    Set-DeployRMetadata -Type ContentItem -Object $Item.expected -ErrorAction Stop | Out-Null
-    foreach ($version in @($Item.expected.versions)) {
-        $folder = Join-Path (Split-Path $Item.sourceFile) "$($Item.id)\$($version.versionNo)"
-        $compressed = Join-Path $folder "$($Item.id).wim"
-        if ($Item.expected.contentItemType -eq 'Folder' -and (Test-Path -LiteralPath $compressed -PathType Leaf)) {
-            # The normal update helper captures a new WIM; preserve precompressed companion exports.
-            # Upload only the exported WIM: the server keeps a single file from a precompressed upload.
-            $files = @(Get-Item -LiteralPath $compressed)
-            Write-CommandTrace -Command 'Invoke-DeployRRestMethod' -Parameters ([ordered]@{ RelativeUri = "/v1/ContentItem/$($Item.id)/Versions/$($version.versionNo)/Upload?precompressed=true"; Method = 'POST'; Form = (New-CommandTraceRaw "@{ files = Get-Item -LiteralPath $(ConvertTo-CommandTraceValue $compressed) }") }) -Why "Uploads the already-compressed content for version $($version.versionNo) as is."
-            Invoke-DeployRRestMethod -RelativeUri "/v1/ContentItem/$($Item.id)/Versions/$($version.versionNo)/Upload?precompressed=true" -Method POST -Form @{ files = $files } -ErrorAction Stop | Out-Null
-        }
-        else {
-            Write-CommandTrace -Command 'Update-DeployRContentItemContent' -Parameters ([ordered]@{ ContentId = $Item.id; ContentVersion = $version.versionNo; SourceFolder = $folder }) -Why "Captures and uploads the content for version $($version.versionNo)."
-            Update-DeployRContentItemContent -ContentId $Item.id -ContentVersion $version.versionNo -SourceFolder $folder -ErrorAction Stop | Out-Null
-        }
     }
 }
 
@@ -2030,6 +2054,12 @@ try {
                 $manifest = Get-Content -LiteralPath ([string]$request.manifestPath) -Raw | ConvertFrom-Json
                 $definitions = @($manifest.stepDefinitions | Where-Object { [string]$_.id -in $selectedIds })
                 if ($definitions.Count -ne $selectedIds.Count) { throw 'The selection does not match the saved catalog. Refresh and retry.' }
+                $script:catalogRef = if ($manifest.PSObject.Properties['sourceCommit'] -and [string]$manifest.sourceCommit -match '^[0-9a-f]{40}$') { [string]$manifest.sourceCommit } else { 'main' }
+                Write-Activity "Downloading catalog files from $(if ($script:catalogRef -eq 'main') { 'the main branch' } else { "commit $($script:catalogRef)" })."
+                $sourceRoot = [string]$request.contentSourceRoot
+                if ($sourceRoot -and (-not [IO.Path]::IsPathFullyQualified($sourceRoot) -or -not (Test-Path -LiteralPath $sourceRoot -PathType Container))) {
+                    throw "The SourceRepo content folder '$sourceRoot' is not available."
+                }
                 $contentItems = @{}
                 foreach ($definition in $definitions) {
                     $id = [guid]::Empty
@@ -2080,6 +2110,15 @@ try {
                 ContentItem = @(Get-DeployRMetadata -Type ContentItem -ErrorAction Stop | Where-Object { $_ })
             }
             if (-not $request.planId) {
+                # A stale catalog can omit the content a step defaults to; stop before the step is imported without it.
+                $knownContent = @(@($inventory.ContentItem | ForEach-Object { [string]$_.id }) + @($contentItems.Keys))
+                $missing = @(foreach ($definition in $definitions) {
+                    $stepJson = Get-Content -LiteralPath (Get-LocalPath $downloadRoot ([string]$definition.jsonFile)) -Raw | ConvertFrom-Json
+                    Get-MissingDefaultContent -StepDefinition $stepJson -KnownContentIds $knownContent
+                })
+                if ($missing.Count) {
+                    throw "Import stopped before any server changes. These steps default to content items that are not on the server and are not included in the catalog you loaded:`n$($missing -join "`n")`nSelect Refresh catalog, then import again. If this still happens, report it on the Companion GitHub repository."
+                }
                 $items = @(
                     foreach ($contentId in $contentItems.Keys) {
                         $path = Get-LocalPath $downloadRoot ([string]$contentItems[$contentId].metadataFile)
@@ -2095,7 +2134,7 @@ try {
                 )
                 $plan = [pscustomobject]@{
                     planId = [guid]::NewGuid().ToString('N'); server = $server; modulePath = $clientInfo.modulePath
-                    downloadRoot = $downloadRoot; items = $items
+                    downloadRoot = $downloadRoot; sourceRoot = $sourceRoot; items = $items
                 }
             }
             else {
@@ -2152,6 +2191,8 @@ try {
             $requiredContent = @($activeSteps.references | Sort-Object -Unique)
             $null = $Session.Remove('importPlan')
             $counts = @{ Create = 0; Update = 0; Reuse = 0; Skip = 0 }
+            $sourceNotes = [Collections.Generic.List[string]]::new()
+            $sourceFolders = [Collections.Generic.List[string]]::new()
             foreach ($item in $plan.items) {
                 $itemAction = $actions[$item.key]
                 if ($item.type -eq 'ContentItem' -and $item.id -notin $requiredContent) { $itemAction = 'Skip' }
@@ -2160,21 +2201,36 @@ try {
                     Write-Activity "Skipping $($item.type) $($item.name) ($($item.id))."
                     continue
                 }
+                $source = $null
+                if ($item.type -eq 'ContentItem' -and $plan.sourceRoot) {
+                    $source = Sync-SampleContentToSourceRepo -Item $item -SourceRoot $plan.sourceRoot
+                    if ($source) {
+                        $sourceFolders.Add($source.folder)
+                        foreach ($note in $source.notes) { $sourceNotes.Add($note) }
+                    }
+                }
                 if ($itemAction -eq 'Reuse') {
-                    Write-Activity "Reusing unchanged content item $($item.name); configuration and version hashes match (local labels and notes preserved)."
+                    $hint = if ($source) { " To use the sample files, update it from '$($source.folder)'." } else { '' }
+                    Write-Activity "Keeping existing content item $($item.name) ($($item.id)); content items already on the server are never overwritten.$hint"
                     continue
                 }
                 $importContext = "importing $($item.type) '$($item.name)'"
                 $verb = if ($itemAction -eq 'Create') { 'Creating' } else { 'Updating' }
                 Write-Activity "$verb $($item.type) $($item.name) ($($item.id))."
                 if ($itemAction -eq 'Update') {
-                    if ($item.type -eq 'ContentItem') { Update-CompanionContent -Item $item }
-                    else {
-                        Write-CommandTrace -Command 'Set-DeployRMetadata' -Parameters ([ordered]@{ Type = 'StepDefinition'; Object = (New-CommandTraceRaw "(Get-Content -LiteralPath $(ConvertTo-CommandTraceValue $item.sourceFile) -Raw | ConvertFrom-Json)") }) -Why "Replaces the existing step definition '$($item.name)' with the downloaded file."
-                        Set-DeployRMetadata -Type StepDefinition -Object $item.expected -ErrorAction Stop | Out-Null
-                    }
+                    Write-CommandTrace -Command 'Set-DeployRMetadata' -Parameters ([ordered]@{ Type = 'StepDefinition'; Object = (New-CommandTraceRaw "(Get-Content -LiteralPath $(ConvertTo-CommandTraceValue $item.sourceFile) -Raw | ConvertFrom-Json)") }) -Why "Replaces the existing step definition '$($item.name)' with the downloaded file."
+                    Set-DeployRMetadata -Type StepDefinition -Object $item.expected -ErrorAction Stop | Out-Null
                 }
                 elseif ($item.type -eq 'ContentItem') {
+                    if ($source) {
+                        # Upload what is in SourceRepo, including files the user already placed there.
+                        $staged = Join-Path (Split-Path $item.sourceFile) "$($item.id)\$($item.expected.versions[0].versionNo)"
+                        Remove-Item -LiteralPath $staged -Recurse -Force
+                        Copy-Item -LiteralPath $source.folder -Destination $staged -Recurse
+                        $metadata = $item.expected | ConvertTo-Json -Depth 50 | ConvertFrom-Json
+                        $metadata.versions[0].description = $source.folder
+                        $metadata | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $item.sourceFile -Encoding utf8
+                    }
                     Write-CommandTrace -Command 'Import-DeployRContentItem' -Parameters ([ordered]@{ SourceFile = $item.sourceFile }) -Why "Creates the content item '$($item.name)' from the downloaded file."
                     Import-DeployRContentItem -SourceFile $item.sourceFile -ErrorAction Stop | Out-Null
                 }
@@ -2183,7 +2239,10 @@ try {
                     Import-DeployRStepDefinition -SourceFile $item.sourceFile -ErrorAction Stop | Out-Null
                 }
             }
-            @{ downloadRoot = $downloadRoot; server = $server; checkedAt = [DateTimeOffset]::UtcNow.ToString('o'); counts = $counts } | ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
+            @{
+                downloadRoot = $downloadRoot; server = $server; checkedAt = [DateTimeOffset]::UtcNow.ToString('o'); counts = $counts
+                sourceFolders = @($sourceFolders); sourceNotes = @($sourceNotes)
+            } | ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
             Write-Activity "Import complete. Created: $($counts.Create), updated: $($counts.Update), reused: $($counts.Reuse), skipped: $($counts.Skip). Downloads: $downloadRoot"
         }
     }
