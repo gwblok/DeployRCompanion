@@ -7,9 +7,14 @@ Please note this is BETA!  The last upload has known bugs that I'll deal with in
 The Change log is sorely behind too, but I've tried to keep the readme updated, and the build in documentation in the app as well.
 Thanks
 
+## Getting the App
+
+The app is available for download in the releases area: https://github.com/gwblok/DeployRCompanion/releases
+
+Grab the Zip File, it's a portable version, for simplicity, run it directly on the DeployR server you wish to manage.
 
 
-
+## What it is
 DeployR Companion helps create applications, import community step definitions,
 and manage content on your DeployR server. The community exports are free to use.
 
