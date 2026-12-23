@@ -2,6 +2,23 @@
 
 Changes to the companion's custom DeployR step definitions and their import tools.
 
+## 2026-12-23
+
+- Added the **BRANDING - Companion Samples** content item under `StepDefRefContent/Branding`,
+  with the Start Menu Layout files (`Start2.bin`, `settings.dat`) and sample lock screen,
+  wallpaper, and user account images. The Start Menu Layout, Lockscreen Image from Content
+  Item, Theme Settings, and User Account Image from Content Item steps default to it, and
+  Companion imports it with them. Select your own content item to use your own branding.
+- The Start Menu Layout step reads its files only from its layout content option; the
+  fallback to the retired shared content item is gone.
+- Removed the retired `CustomStepDefinitionsScripts` content item from the catalog. Copies
+  already on DeployR servers are not changed.
+- Catalog checks now accept a Content option default only when it points at a content item
+  in `StepDefRefContent`, and accept only data files in those content items.
+- A pull request that changes the catalog validator is now checked with its updated copy, and
+  the check shows a warning so the validator change gets reviewed. Other pull requests still use
+  the validator from `main`.
+
 ## 2026-12-22
 
 - Every catalog step now carries its scripts inside the step definition, so no content items

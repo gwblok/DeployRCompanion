@@ -5,10 +5,9 @@
 
 Import-Module DeployR.Utility
 
-[String]$ContentItem = ${TSEnv:_CONTENT-CONTENT}
-[String]$BrandedContentItem = ${TSEnv:_CONTENT-BRANDINGStartLayoutCI}
-
-
+# The step defaults to the catalog's "BRANDING - Companion Samples" content item; point it at your own
+# content item holding Start2.bin and settings.dat to use your layout.
+[String]$ContentLocation = ${TSEnv:_CONTENT-BRANDINGStartLayoutCI}
 
 Write-Host "===================================================================="
 Write-Host "Setting Start menu layout for Windows 11..."
@@ -17,13 +16,11 @@ if (([System.Environment]::OSVersion.Version).Build -lt 22000) {
 	exit 0
 }
 
-if ($BrandedContentItem -ne "") {
-	Write-Host "Using branded content item: $BrandedContentItem"
-	$ContentLocation = $BrandedContentItem
-} else {
-	Write-Host "Using default content item: $ContentItem"
-	$ContentLocation = "$ContentItem\Win11StartLayout"
+if ([string]::IsNullOrWhiteSpace($ContentLocation)) {
+	Write-Host "No Start Menu Layout content item is selected. Exiting..."
+	exit 0
 }
+Write-Host "Using content item: $ContentLocation"
 
 if (-not (Test-Path "$ContentLocation\Start2.bin")) {
 	Write-Host "Start2.bin location does not exist: $ContentLocation. Exiting..."

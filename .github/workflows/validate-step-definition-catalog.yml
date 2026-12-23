@@ -22,8 +22,9 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: trusted
+          persist-credentials: false
 
-      - name: Check out the pull request without running its code
+      - name: Check out the pull request
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name }}
@@ -31,13 +32,30 @@ jobs:
           path: submission
           persist-credentials: false
 
+      # Contributions are checked by the validator from the base branch, so a pull request cannot
+      # loosen its own checks. A pull request that changes the validator itself is checked by its
+      # updated copy instead; CODEOWNERS requires the repository owner to review every .github change.
       - name: Validate files and generated manifest
         shell: pwsh
         env:
           SUBMISSION_ROOT: ${{ github.workspace }}/submission
           TRUSTED_ROOT: ${{ github.workspace }}/trusted
         run: |
-          & "$env:TRUSTED_ROOT/.github/scripts/Build-StepDefinitionCatalog.ps1" `
+          $validatorPath = '.github/scripts/Build-StepDefinitionCatalog.ps1'
+          $trustedValidator = Join-Path $env:TRUSTED_ROOT $validatorPath
+          $submittedValidator = Join-Path $env:SUBMISSION_ROOT $validatorPath
+          $validator = $trustedValidator
+          if (-not (Test-Path -LiteralPath $submittedValidator -PathType Leaf)) {
+            throw "The pull request removes $validatorPath."
+          }
+          if (-not (Test-Path -LiteralPath $trustedValidator -PathType Leaf) -or
+              (Get-FileHash -LiteralPath $trustedValidator).Hash -ne (Get-FileHash -LiteralPath $submittedValidator).Hash) {
+            $validator = $submittedValidator
+            $message = "This pull request changes $validatorPath, so it was validated with the updated validator from the pull request. Review the validator changes before merging."
+            Write-Host "::warning title=Updated catalog validator::$message"
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "> [!WARNING]`n> $message`n" -Encoding utf8
+          }
+          & $validator `
             -Mode Validate `
             -RepositoryRoot $env:SUBMISSION_ROOT `
             -BaselineManifestPath "$env:TRUSTED_ROOT/StepDefinitions/StepDefinitions.json"

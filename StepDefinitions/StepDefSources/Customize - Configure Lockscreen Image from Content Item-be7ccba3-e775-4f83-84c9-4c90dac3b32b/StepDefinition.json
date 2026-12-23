@@ -33,7 +33,7 @@
           "displayName": "Content Item with Images",
           "description": "Please choose the Content Item which contains your lock screen image in .png format",
           "required": true,
-          "defaultValue": "",
+          "defaultValue": "553796b6-d721-4c6f-b96b-abd3dd55e576:1",
           "type": "Content",
           "contentItemPurpose": "Other",
           "hidden": false,

@@ -268,9 +268,13 @@ ago. Use **Refresh catalog** to check for new entries.
 
 The **Scripts** page links to the Companion repository's Scripts folder but remains
 coming soon; the app does not fetch or import standalone scripts from it yet.
-Catalog step definitions carry their scripts inside the definition, so importing a
-step never imports a content item. Content options (for example an image or a
-driver pack) are left empty; choose your own content in each task sequence.
+Catalog step definitions carry their scripts inside the definition. Most content
+options (for example a driver pack) are left empty; choose your own content in each
+task sequence. The Start Menu Layout, lock screen, theme, and user account image
+steps default to the catalog's **BRANDING - Companion Samples** content item, which
+the import scan lists and imports before those steps. Select your own content item
+in the step to use your own branding; importing these steps again overwrites the
+sample item.
 Older versions of these steps used the shared `CustomStepDefinitionsScripts`
 content item. Leave it on your server until you have re-imported the steps and
 refreshed your task sequences (see [Refresh task sequences](#refresh-task-sequences)).

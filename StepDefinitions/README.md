@@ -4,8 +4,10 @@ See the [step definitions changelog](./CHANGELOG.md) for updates.
 
 This folder contains the community catalog of DeployR custom step definitions.
 Every step is self-contained: its scripts are embedded in the step definition, so no
-content items are needed to import or run it. Options that take content (for example a
-wallpaper or a driver pack) are left empty for you to choose your own content item.
+content items are needed for its scripts. Options that take content (for example a driver
+pack) are usually left empty for you to choose your own content item. The branding steps
+default to a sample content item hosted in this catalog, which is imported with them (see
+[Sample branding content item](#sample-branding-content-item)).
 
 | Path | Purpose |
 | --- | --- |
@@ -13,7 +15,7 @@ wallpaper or a driver pack) are left empty for you to choose your own content it
 | `StepDefJSONs/` | Generated. The importable step definitions, with each script embedded. |
 | `DefinitionMetadata/<GUID>.json` | Catalog description, contributor, and the DeployR version the step was tested with. |
 | `StepDefinitions.json` | Generated manifest that Companion and the importer read. |
-| `StepDefRefContent/CustomStepDefinitionsScripts/` | Retired. The shared scripts content item that earlier step definitions referenced. It stays unchanged so existing task sequences keep working; new imports don't use it. |
+| `StepDefRefContent/<Group>/` | Content items that steps use as Content option defaults: `<Name>-<GUID>.json` metadata plus the files in `<GUID>/<versionNo>/`. Data files only (images, `.bin`, `.dat`, `.xml`, `.json`, `.txt`). |
 
 Never edit `StepDefJSONs` or `StepDefinitions.json` by hand. Change the source folder,
 then regenerate:
@@ -40,7 +42,9 @@ pwsh -File .github/scripts/Build-StepDefinitionCatalog.ps1 -Mode Generate
 The converter moves each script into a `.ps1` file, removes hidden content options, and
 clears the default on visible ones. If a Script option only names a file that came from
 a content item, pass `-ScriptSourcePath` with the folder holding those scripts. Existing
-source folders for the same GUID are updated in place.
+source folders for the same GUID are updated in place, so restore any Content default that
+points at a catalog content item (for example `553796b6-d721-4c6f-b96b-abd3dd55e576:1`)
+before you regenerate.
 
 A pull request must include the generated files; checks validate GUIDs, scripts, metadata,
 and the manifest without running contributed code.
@@ -57,11 +61,32 @@ values you set are kept.
 ### Retired shared scripts content item
 
 Earlier versions of these steps ran their scripts from one shared content item,
-`CustomStepDefinitionsScripts` (`d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab`). It stays in
-`StepDefRefContent` and on your server so task sequences that still use the older steps keep
-working. New imports don't use it, it isn't listed in the manifest, and the catalog checks
-reject any change to it or any new file beside it. After you re-import your steps and refresh
-your task sequences, no task sequence needs it and you can delete it from your server.
+`CustomStepDefinitionsScripts` (`d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab`). It has been removed
+from the catalog, and new imports don't use it. A copy already on your server is not
+changed. Keep it until you have re-imported your steps and refreshed your task sequences;
+after that, no task sequence needs it and you can delete it from your server.
+
+## Sample branding content item
+
+`StepDefRefContent/Branding` hosts one content item, **BRANDING - Companion Samples**
+(`553796b6-d721-4c6f-b96b-abd3dd55e576`). These steps use it as their content default, and
+Companion imports it before them:
+
+| Step | File used |
+| --- | --- |
+| Customize - Configure Default Start Menu Layout | `Start2.bin` and `settings.dat` |
+| Customize - Configure Lockscreen Image from Content Item | `lockscreen.png` |
+| Customize - Configure Theme Settings | `Background.png` |
+| Customize - Configure User Account Image from Content Item | `DefaultUserImage.png` |
+
+To use your own branding, create your own content item with files of the same names (or
+change each step's file-name option) and select it in the step. Don't edit the sample item
+on your server: importing any of these steps again overwrites it.
+
+To add files for another step, put them in this item's `1` folder and set that step's
+Content option default to `553796b6-d721-4c6f-b96b-abd3dd55e576:1`. The catalog checks reject
+a Content default that doesn't point at an item in `StepDefRefContent`, scripts or other
+non-data files in a content item, and content items that no step uses.
 
 Each definition's `addedAt` is its first publication time in UTC, not the catalog
 export time. Dates for existing definitions were backfilled from the earliest
@@ -112,7 +137,9 @@ items or updates existing items that have the same IDs.
 ## Import a single step manually
 
 Download the step-definition JSON from [StepDefJSONs](./StepDefJSONs). It already contains
-its scripts, so nothing else is needed. Connect to DeployR in an elevated PowerShell 7
+its scripts. For the branding steps, also import the
+[sample branding content item](#sample-branding-content-item) first, or select your own
+content item after the import. Connect to DeployR in an elevated PowerShell 7
 session, then import it. For example, with the file downloaded to `C:\Downloads`:
 
 ```powershell

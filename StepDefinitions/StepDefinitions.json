@@ -53,7 +53,17 @@
       "description": "This will set a clean Start Menu, or allow you to supply a content item which contains a Start2.bin and settings.dat files that you'd like to use as the Windows 11 Start Menu Layout",
       "jsonFile": "StepDefJSONs/Customize - Configure Default Start Menu Layout-49ddc4a3-5ec3-480b-a609-fc380587b20c.json",
       "sourceFolder": "StepDefSources/Customize - Configure Default Start Menu Layout-49ddc4a3-5ec3-480b-a609-fc380587b20c",
-      "referencedContentItems": []
+      "referencedContentItems": [
+        {
+          "id": "553796b6-d721-4c6f-b96b-abd3dd55e576",
+          "name": "BRANDING - Companion Samples",
+          "contentFolder": "StepDefRefContent/Branding/553796b6-d721-4c6f-b96b-abd3dd55e576",
+          "metadataFile": "StepDefRefContent/Branding/BrandingSamples-553796b6-d721-4c6f-b96b-abd3dd55e576.json",
+          "stepDefinitionVersions": [
+            "1"
+          ]
+        }
+      ]
     },
     {
       "id": "be7ccba3-e775-4f83-84c9-4c90dac3b32b",
@@ -62,7 +72,17 @@
       "description": "This will replace the default lock screen image with one you specify",
       "jsonFile": "StepDefJSONs/Customize - Configure Lockscreen Image from Content Item-be7ccba3-e775-4f83-84c9-4c90dac3b32b.json",
       "sourceFolder": "StepDefSources/Customize - Configure Lockscreen Image from Content Item-be7ccba3-e775-4f83-84c9-4c90dac3b32b",
-      "referencedContentItems": []
+      "referencedContentItems": [
+        {
+          "id": "553796b6-d721-4c6f-b96b-abd3dd55e576",
+          "name": "BRANDING - Companion Samples",
+          "contentFolder": "StepDefRefContent/Branding/553796b6-d721-4c6f-b96b-abd3dd55e576",
+          "metadataFile": "StepDefRefContent/Branding/BrandingSamples-553796b6-d721-4c6f-b96b-abd3dd55e576.json",
+          "stepDefinitionVersions": [
+            "1"
+          ]
+        }
+      ]
     },
     {
       "id": "5d7a8c81-808d-4999-aa7d-ef221b600e99",
@@ -80,7 +100,17 @@
       "description": "This will set the background and system mode (Dark/Light)",
       "jsonFile": "StepDefJSONs/Customize - Configure Theme Settings-7e40b89c-7e46-45f1-b9ae-c539b40ea937.json",
       "sourceFolder": "StepDefSources/Customize - Configure Theme Settings-7e40b89c-7e46-45f1-b9ae-c539b40ea937",
-      "referencedContentItems": []
+      "referencedContentItems": [
+        {
+          "id": "553796b6-d721-4c6f-b96b-abd3dd55e576",
+          "name": "BRANDING - Companion Samples",
+          "contentFolder": "StepDefRefContent/Branding/553796b6-d721-4c6f-b96b-abd3dd55e576",
+          "metadataFile": "StepDefRefContent/Branding/BrandingSamples-553796b6-d721-4c6f-b96b-abd3dd55e576.json",
+          "stepDefinitionVersions": [
+            "1"
+          ]
+        }
+      ]
     },
     {
       "id": "1965103f-e964-46a0-87f5-7bd4553ada60",
@@ -89,7 +119,17 @@
       "description": "Sets the default user account pictures from an image in a content item.",
       "jsonFile": "StepDefJSONs/Customize - Configure User Account Image from Content Item-1965103f-e964-46a0-87f5-7bd4553ada60.json",
       "sourceFolder": "StepDefSources/Customize - Configure User Account Image from Content Item-1965103f-e964-46a0-87f5-7bd4553ada60",
-      "referencedContentItems": []
+      "referencedContentItems": [
+        {
+          "id": "553796b6-d721-4c6f-b96b-abd3dd55e576",
+          "name": "BRANDING - Companion Samples",
+          "contentFolder": "StepDefRefContent/Branding/553796b6-d721-4c6f-b96b-abd3dd55e576",
+          "metadataFile": "StepDefRefContent/Branding/BrandingSamples-553796b6-d721-4c6f-b96b-abd3dd55e576.json",
+          "stepDefinitionVersions": [
+            "1"
+          ]
+        }
+      ]
     },
     {
       "id": "ff0e0038-d361-4ce0-87d8-b0b5ce0a0a98",
@@ -380,5 +420,42 @@
       "referencedContentItems": []
     }
   ],
-  "referencedContentItems": []
+  "referencedContentItems": [
+    {
+      "id": "553796b6-d721-4c6f-b96b-abd3dd55e576",
+      "name": "BRANDING - Companion Samples",
+      "contentFolder": "StepDefRefContent/Branding/553796b6-d721-4c6f-b96b-abd3dd55e576",
+      "metadataFile": "StepDefRefContent/Branding/BrandingSamples-553796b6-d721-4c6f-b96b-abd3dd55e576.json",
+      "referencedBy": [
+        {
+          "stepDefinitionId": "49ddc4a3-5ec3-480b-a609-fc380587b20c",
+          "stepDefinitionName": "Customize - Configure Default Start Menu Layout",
+          "versions": [
+            "1"
+          ]
+        },
+        {
+          "stepDefinitionId": "be7ccba3-e775-4f83-84c9-4c90dac3b32b",
+          "stepDefinitionName": "Customize - Configure Lockscreen Image from Content Item",
+          "versions": [
+            "1"
+          ]
+        },
+        {
+          "stepDefinitionId": "7e40b89c-7e46-45f1-b9ae-c539b40ea937",
+          "stepDefinitionName": "Customize - Configure Theme Settings",
+          "versions": [
+            "1"
+          ]
+        },
+        {
+          "stepDefinitionId": "1965103f-e964-46a0-87f5-7bd4553ada60",
+          "stepDefinitionName": "Customize - Configure User Account Image from Content Item",
+          "versions": [
+            "1"
+          ]
+        }
+      ]
+    }
+  ]
 }

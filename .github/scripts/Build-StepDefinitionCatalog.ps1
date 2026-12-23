@@ -11,10 +11,11 @@
     option and writes the importable result to StepDefinitions/StepDefJSONs/<Name>-<GUID>.json, so
     no content item is needed to run the step.
 
-    The catalog carries scripts only. Content options must be left empty so each organization chooses
-    its own content items; tools, images, and other binaries are not accepted. The one exception is the
-    retired CustomStepDefinitionsScripts content item under StepDefRefContent, kept unchanged and out of
-    the manifest so task sequences built from earlier imports keep working.
+    The catalog carries scripts plus a small set of shared data files. A Content option is normally left
+    empty so each organization chooses its own content item. It may instead default to a content item
+    hosted in StepDefRefContent/<Group>/ (metadata <Name>-<GUID>.json plus files in <GUID>/<versionNo>/);
+    the manifest lists it so Companion imports it with the step. Content items hold data files only
+    (images, .bin, .dat, .xml, .json, .txt), and each must be used by at least one step.
 
     Generate writes the importable JSON files and StepDefinitions.json. Validate rebuilds both in
     memory and checks that the committed files match, using the trusted main-branch manifest to
@@ -46,6 +47,9 @@
     2026-12-20 - Generate and validate the contributor catalog from exported files.
     2026-12-22 - Build step definitions from source folders with embedded scripts; content items are no longer accepted.
     2026-12-22 - Keep the retired shared scripts content item, unchanged, for existing task sequences.
+    2026-12-23 - Remove the retired shared scripts content item; host data-only content items in
+                 StepDefRefContent that steps can use as Content defaults and that Companion imports with them.
+    2026-12-23 - Show definition IDs correctly in the pull request summary.
 #>
 
 [CmdletBinding()]
@@ -188,26 +192,90 @@ $metadataRoot = Join-Path $catalogRoot 'DefinitionMetadata'
 if (-not (Test-Path -LiteralPath $sourcesRoot -PathType Container)) {
     throw "Required catalog folder was not found: $sourcesRoot"
 }
-# The retired shared scripts content item stays published, unchanged, so task sequences that still
-# reference it keep working. It is not in the manifest and nothing new may be added beside it.
-$legacyContentRoot = Join-Path $catalogRoot 'StepDefRefContent'
-$legacyContentFiles = @{
-    'StepDefRefContent/CustomStepDefinitionsScripts/CustomStepDefinitionsScripts-d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab.json' = '433533E3F2FCB131DCECAE5F4107F35B0C35C5619351F50B40B869A2A916CC36'
-    'StepDefRefContent/CustomStepDefinitionsScripts/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab/1/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab.wim' = '36985D96E291854DCED401561BC1EBDE5BEBFEEE7078245EF3862315A1350026'
-}
-if (Test-Path -LiteralPath $legacyContentRoot) {
-    foreach ($legacyFile in Get-ChildItem -LiteralPath $legacyContentRoot -Recurse -File -Force) {
-        $relative = [IO.Path]::GetRelativePath($catalogRoot, $legacyFile.FullName) -replace '\\', '/'
-        if (-not $legacyContentFiles.ContainsKey($relative)) {
-            throw "StepDefRefContent only holds the retired shared scripts content item; new content items are not accepted. Leave Content options empty so users choose their own content: $relative"
+# Catalog-hosted content items: StepDefRefContent/<Group>/<Name>-<GUID>.json describes the item and
+# <Group>/<GUID>/<versionNo>/ holds its files. Only data files are accepted, never scripts or executables.
+$contentRoot = Join-Path $catalogRoot 'StepDefRefContent'
+$contentFileExtensions = @('.png', '.jpg', '.jpeg', '.bmp', '.gif', '.ico', '.bin', '.dat', '.xml', '.json', '.txt')
+$catalogContent = @{}
+$contentFiles = [System.Collections.Generic.List[string]]::new()
+if (Test-Path -LiteralPath $contentRoot -PathType Container) {
+    foreach ($stray in Get-ChildItem -LiteralPath $contentRoot -File -Force) {
+        throw "Only group folders belong in StepDefRefContent: $($stray.FullName)"
+    }
+    foreach ($group in Get-ChildItem -LiteralPath $contentRoot -Directory -Force | Sort-Object Name) {
+        if ($group.Name -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') {
+            throw "StepDefRefContent group folder names may use only letters, digits, '.', '_' and '-': $($group.Name)"
         }
-        # Hash text files with LF endings so the check matches on Windows checkouts and Linux runners.
-        $bytes = [IO.File]::ReadAllBytes($legacyFile.FullName)
-        if ($legacyFile.Extension -eq '.json') {
-            $bytes = [Text.Encoding]::UTF8.GetBytes(([Text.Encoding]::UTF8.GetString($bytes) -replace "`r`n", "`n"))
+        $groupIds = @{}
+        foreach ($metadataFile in Get-ChildItem -LiteralPath $group.FullName -File -Force | Sort-Object Name) {
+            if ($metadataFile.Extension -cne '.json' -or $metadataFile.BaseName -notmatch $guidSuffixPattern) {
+                throw "StepDefRefContent/$($group.Name) holds only <Name>-<GUID>.json metadata files and <GUID> folders; found '$($metadataFile.Name)'."
+            }
+            $contentId = Get-CanonicalGuid $Matches.id "Content item '$($metadataFile.Name)'"
+            if ($catalogContent.ContainsKey($contentId)) {
+                throw "Content item GUID '$contentId' appears more than once in StepDefRefContent."
+            }
+            $metadata = Read-JsonNode $metadataFile.FullName
+            if ((Get-CanonicalGuid (Get-NodeText $metadata 'id') "Content item '$($metadataFile.Name)'") -ne $contentId) {
+                throw "Content item '$($metadataFile.Name)' has a different GUID inside the file."
+            }
+            $contentName = Get-NodeText $metadata 'name'
+            if ([string]::IsNullOrWhiteSpace($contentName)) {
+                throw "Content item '$($metadataFile.Name)' has no name."
+            }
+            if ((Get-NodeText $metadata 'contentItemType') -cne 'Folder') {
+                throw "Content item '$contentName' must have contentItemType 'Folder'."
+            }
+            $contentFolder = Get-ChildItem -LiteralPath $group.FullName -Directory -Force | Where-Object Name -CEQ $contentId
+            if (-not $contentFolder) {
+                throw "Content item '$contentName' has no StepDefRefContent/$($group.Name)/$contentId folder."
+            }
+            $contentVersions = $metadata['versions']
+            if ($null -eq $contentVersions -or $contentVersions.GetValueKind() -ne 'Array' -or $contentVersions.AsArray().Count -eq 0) {
+                throw "Content item '$contentName' has no versions."
+            }
+            $contentVersionNumbers = @{}
+            foreach ($contentVersion in $contentVersions.AsArray()) {
+                $null = Get-CanonicalGuid (Get-NodeText $contentVersion 'id') "Version in content item '$contentName'"
+                if ((Get-CanonicalGuid (Get-NodeText $contentVersion 'contentItemId') "Version in content item '$contentName'") -ne $contentId) {
+                    throw "Content item '$contentName' contains a version linked to a different content item GUID."
+                }
+                $contentVersionNo = Get-NodeScalar $contentVersion 'versionNo'
+                if ($contentVersionNo -notmatch '^[1-9][0-9]*$' -or $contentVersionNumbers.ContainsKey($contentVersionNo)) {
+                    throw "Content item '$contentName' has a missing, invalid, or duplicate versionNo."
+                }
+                $contentVersionNumbers[$contentVersionNo] = $true
+                $versionFolder = Get-ChildItem -LiteralPath $contentFolder.FullName -Directory -Force | Where-Object Name -CEQ $contentVersionNo
+                $versionFiles = if ($versionFolder) { @(Get-ChildItem -LiteralPath $versionFolder.FullName -Force) } else { @() }
+                if ($versionFiles.Count -eq 0) {
+                    throw "Content item '$contentName' version $contentVersionNo has no files in StepDefRefContent/$($group.Name)/$contentId/$contentVersionNo."
+                }
+                foreach ($contentFile in $versionFiles) {
+                    if ($contentFile.PSIsContainer -or $contentFile.Extension.ToLowerInvariant() -notin $contentFileExtensions) {
+                        throw "Content item files must be data files ($($contentFileExtensions -join ', ')) with no subfolders: $($contentFile.FullName)"
+                    }
+                    $contentFiles.Add("StepDefinitions/StepDefRefContent/$($group.Name)/$contentId/$contentVersionNo/$($contentFile.Name)")
+                }
+            }
+            foreach ($child in Get-ChildItem -LiteralPath $contentFolder.FullName -Force) {
+                if (-not $child.PSIsContainer -or -not $contentVersionNumbers.ContainsKey($child.Name)) {
+                    throw "'$($child.Name)' in StepDefRefContent/$($group.Name)/$contentId is not a version folder listed in its metadata."
+                }
+            }
+            $groupIds[$contentId] = $true
+            $catalogContent[$contentId] = [ordered]@{
+                id = $contentId
+                name = $contentName
+                contentFolder = Get-SafeRelativePath "StepDefRefContent/$($group.Name)/$contentId"
+                metadataFile = Get-SafeRelativePath "StepDefRefContent/$($group.Name)/$($metadataFile.Name)"
+                versions = $contentVersionNumbers
+                referencedBy = [System.Collections.Generic.List[object]]::new()
+            }
         }
-        if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) -ne $legacyContentFiles[$relative]) {
-            throw "The retired shared scripts content item must not be changed: $relative"
+        foreach ($folder in Get-ChildItem -LiteralPath $group.FullName -Directory -Force) {
+            if (-not $groupIds.ContainsKey($folder.Name) -or $folder.Name -cne $catalogContent[$folder.Name].id) {
+                throw "StepDefRefContent/$($group.Name)/$($folder.Name) has no matching <Name>-$($folder.Name).json metadata file."
+            }
         }
     }
 }
@@ -289,6 +357,7 @@ foreach ($folder in $sourceFolders) {
     }
 
     $usedScripts = @{}
+    $stepContent = [ordered]@{}
     foreach ($version in $versions.AsArray()) {
         $versionId = Get-CanonicalGuid (Get-NodeText $version 'id') "Version in '$name'"
         if ($versionIds.ContainsKey($versionId)) {
@@ -311,9 +380,25 @@ foreach ($folder in $sourceFolders) {
             $optionName = Get-NodeText $option 'name'
             $type = Get-NodeText $option 'type'
             $value = Get-NodeText $option 'defaultValue'
+            if ($type -eq 'Content' -and -not [string]::IsNullOrWhiteSpace($value)) {
+                # A Content default may only point at a content item hosted in StepDefRefContent, as <GUID>:<versionNo>.
+                $contentId = $null
+                if ($value -match '^(?<id>[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}):(?<version>[1-9][0-9]*)$') {
+                    $contentVersionNo = $Matches.version
+                    $contentId = Get-CanonicalGuid $Matches.id "'$name' option '$optionName'"
+                }
+                if (-not $contentId -or -not $catalogContent.ContainsKey($contentId) -or -not $catalogContent[$contentId].versions.ContainsKey($contentVersionNo)) {
+                    throw "'$name' option '$optionName' has the default '$value'. A Content default must be <GUID>:<versionNo> of a content item in StepDefRefContent; otherwise leave it empty so users choose their own."
+                }
+                if (-not $stepContent.Contains($contentId)) {
+                    $stepContent[$contentId] = [System.Collections.Generic.SortedSet[int]]::new()
+                }
+                $null = $stepContent[$contentId].Add([int]$versionNumber)
+                continue
+            }
             if ($type -in @('Content', 'ContentItem', 'StepDefinition', 'TaskSequence')) {
                 if (-not [string]::IsNullOrWhiteSpace($value)) {
-                    throw "'$name' option '$optionName' has a default $type reference. The catalog carries scripts only; leave it empty so users choose their own."
+                    throw "'$name' option '$optionName' has a default $type reference. The catalog does not carry $type references; leave it empty so users choose their own."
                 }
                 continue
             }
@@ -383,9 +468,31 @@ foreach ($folder in $sourceFolders) {
     $entry.description = $description
     $entry.jsonFile = "StepDefJSONs/$jsonName"
     $entry.sourceFolder = "StepDefSources/$($folder.Name)"
-    # Kept empty for Companion builds that still read this list.
-    $entry.referencedContentItems = @()
+    $entry.referencedContentItems = @(
+        foreach ($contentId in $stepContent.Keys) {
+            $content = $catalogContent[$contentId]
+            $stepVersions = @($stepContent[$contentId] | ForEach-Object { [string]$_ })
+            [ordered]@{
+                id = $content.id
+                name = $content.name
+                contentFolder = $content.contentFolder
+                metadataFile = $content.metadataFile
+                stepDefinitionVersions = $stepVersions
+            }
+            $content.referencedBy.Add([ordered]@{
+                stepDefinitionId = $id
+                stepDefinitionName = $name
+                versions = $stepVersions
+            })
+        }
+    )
     $definitions.Add($entry)
+}
+
+foreach ($content in $catalogContent.Values) {
+    if ($content.referencedBy.Count -eq 0) {
+        throw "Content item '$($content.name)' in $($content.metadataFile) is not the default of any step's Content option. Remove it or reference it."
+    }
 }
 
 foreach ($file in Get-ChildItem -LiteralPath $metadataRoot -Filter '*.json' -File -Force) {
@@ -407,7 +514,17 @@ else {
 $generated = [ordered]@{
     exportedAt = $exportedAt
     stepDefinitions = $definitions.ToArray()
-    referencedContentItems = @()
+    referencedContentItems = @(
+        foreach ($content in $catalogContent.Values | Sort-Object { $_.name }, { $_.id }) {
+            [ordered]@{
+                id = $content.id
+                name = $content.name
+                contentFolder = $content.contentFolder
+                metadataFile = $content.metadataFile
+                referencedBy = @($content.referencedBy | Sort-Object { $_.stepDefinitionName }, { $_.stepDefinitionId })
+            }
+        }
+    )
 }
 
 if ($Mode -eq 'Generate') {
@@ -499,14 +616,17 @@ $summary = @(
     "| Updated definitions | $($updated.Count) |"
     "| Removed definitions | $($removed.Count) |"
     "| Scripts | $($scriptFiles.Count) |"
+    "| Content items | $($catalogContent.Count) |"
+    "| Content files | $($contentFiles.Count) |"
     "| Catalog size | $([math]::Round($totalBytes / 1MB, 2)) MiB |"
     ''
     '### Definition changes'
 )
-foreach ($entry in $added) { $summary += "- **Added:** $($entry.name) (`$($entry.id)`)" }
-foreach ($entry in $updated) { $summary += "- **Updated:** $($entry.name) (`$($entry.id)`)" }
-foreach ($entry in $removed) { $summary += "- **Removed:** $($entry.name) (`$($entry.id)`)" }
+foreach ($entry in $added) { $summary += "- **Added:** $($entry.name) (``$($entry.id)``)" }
+foreach ($entry in $updated) { $summary += "- **Updated:** $($entry.name) (``$($entry.id)``)" }
+foreach ($entry in $removed) { $summary += "- **Removed:** $($entry.name) (``$($entry.id)``)" }
 $summary += ''
 $summary += 'Scripts are never run by validation. Review every changed .ps1 file in StepDefSources before merging; the matching StepDefJSONs file only embeds it.'
+$summary += 'Review every changed file in StepDefRefContent too: content items are imported with the steps that use them.'
 Add-GitHubSummary ($summary -join "`n")
 Write-Host "Catalog validation passed: $($definitions.Count) definitions, $($scriptFiles.Count) scripts."

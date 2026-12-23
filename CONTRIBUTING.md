@@ -23,7 +23,8 @@ choose **Export for GitHub**, then continue with step 2 below.
    scripts. Remove organization-specific settings and any credentials,
    tokens, private URLs, or other information you do not have permission to publish.
    Every script a step runs must be in its source folder; a step cannot rely on scripts
-   delivered by a content item.
+   delivered by a content item. If a step needs sample data files (for example an image),
+   see [Sample branding content item](StepDefinitions/README.md#sample-branding-content-item).
 3. Generate the catalog from the repository root:
 
    ```powershell
@@ -37,12 +38,16 @@ choose **Export for GitHub**, then continue with step 2 below.
 ## Validation and review
 
 The required catalog workflow checks definition GUIDs, source folders, that every hidden
-Script option names a `.ps1` file in its folder, that no option points at a content item,
-that the retired shared scripts content item in `StepDefRefContent` is unchanged and nothing
-was added beside it,
+Script option names a `.ps1` file in its folder, that a Content option default only points
+at a content item hosted in `StepDefRefContent`, that those content items hold only data
+files and are used by at least one step,
 descriptions, generated manifest consistency, symbolic links, and size limits (5 MiB per
-file, 100 MiB total). It uses the validator from the trusted base branch and
-does not execute pull-request code. The PR summary lists catalog changes and potentially
+file, 100 MiB total). It uses the validator from the trusted base branch, so a pull request
+cannot loosen its own checks, and it does not execute contributed scripts. The one exception
+is a pull request that changes `.github/scripts/Build-StepDefinitionCatalog.ps1` itself: it is
+validated with its updated copy so new catalog rules can be checked before they merge. The
+check then shows a warning and the PR summary says so; review the validator changes
+before approving. The PR summary lists catalog changes and potentially
 executable files.
 
 Automated validation cannot establish that a script is safe, correct, or licensed for
