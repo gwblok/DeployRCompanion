@@ -641,7 +641,7 @@
                                 <ListView x:Name="AutomationJobs" Grid.Row="2" SelectionMode="Single"
                                           SelectionChanged="AutomationJob_Changed" AutomationProperties.AutomationId="AutomationJobs">
                                     <ListView.ItemContainerStyle>
-                                        <Style TargetType="ListViewItem">
+                                        <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
                                             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                                             <Setter Property="Padding" Value="12,16" />
                                         </Style>
@@ -813,10 +813,10 @@
                                 <ListView x:Name="CatalogList" SelectionMode="Multiple" IsMultiSelectCheckBoxEnabled="True"
                                           SelectionChanged="Catalog_SelectionChanged" AutomationProperties.AutomationId="CatalogList">
                                     <ListView.ItemContainerStyle>
-                                        <Style TargetType="ListViewItem">
+                                        <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
                                             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                                             <Setter Property="Margin" Value="0,2" />
-                                            <Setter Property="Padding" Value="8,12" />
+                                            <Setter Property="Padding" Value="12,12,8,12" />
                                         </Style>
                                     </ListView.ItemContainerStyle>
                                     <ListView.ItemTemplate>
