@@ -10,9 +10,10 @@ public sealed class ApplicationCard
     public ApplicationDefinition Definition { get; }
     public ApplicationRelease? Release { get; set; }
     public CheckBox Selected { get; }
-    public TextBlock ServerStatus { get; } = new() { Text = "DeployR: Connect to check", TextWrapping = TextWrapping.Wrap };
-    public TextBlock OnlineStatus { get; } = new() { Text = "Online: Refresh to check", TextWrapping = TextWrapping.Wrap };
-    public TextBlock State { get; } = new() { Text = "Not checked", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+    public TextBlock ServerStatus { get; } = new() { Text = "DeployR: Connect to check", TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+    public TextBlock OnlineStatus { get; } = new() { Text = "Online: Refresh to check", TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+    public TextBlock State { get; } = new() { Text = "Not checked", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+        TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     public Button Build { get; } = new() { Content = "Review and create/update", IsEnabled = false };
     private readonly ComboBox architecture;
     private readonly ComboBox language;
@@ -55,7 +56,7 @@ public sealed class ApplicationCard
         Grid.SetColumn(summary, 1);
         header.Children.Add(summary);
         View.Header = header;
-        architecture = new ComboBox { Header = "Architecture", ItemsSource = definition.Architectures, SelectedItem = settings.Architecture };
+        architecture = new ComboBox { Header = "Architecture", ItemsSource = ApplicationPackage.NewArchitectures, SelectedItem = settings.Architecture };
         language = new ComboBox { Header = "Language", ItemsSource = ApplicationPackage.Languages, SelectedItem = settings.Language,
             Visibility = definition.Localized ? Visibility.Visible : Visibility.Collapsed };
         if (architecture.SelectedItem is null || definition.Localized && language.SelectedItem is null)
@@ -70,7 +71,10 @@ public sealed class ApplicationCard
         AutomationProperties.SetAutomationId(automationTags, $"ApplicationAutomationTags_{definition.Id}");
         AutomationProperties.SetAutomationId(newVersion, $"ApplicationNewVersion_{definition.Id}");
         AutomationProperties.SetAutomationId(Build, $"ApplicationBuild_{definition.Id}");
-        var installationHint = new TextBlock { Text = $"Example installation command (actual filename is determined at download): {ApplicationPackage.InstallCommand(definition, definition.Id is "firefox" or "thunderbird" or "7zip" or "jiffshot" or "paintdotnet" ? "installer-filename.msi" : "installer-filename.exe")}",
+        var exampleFile = definition.Id == "sysinternals" ? "SysinternalsSuite.zip"
+            : definition.Id is "firefox" or "thunderbird" or "7zip" or "jiffshot" or "paintdotnet" or "rdm" or "windirstat" or "chrome" or "libreoffice"
+                ? "installer-filename.msi" : "installer-filename.exe";
+        var installationHint = new TextBlock { Text = $"Example installation command (actual filename is determined at download): {ApplicationPackage.InstallCommand(definition, exampleFile)}",
             TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
         AutomationProperties.SetAutomationId(installationHint, $"ApplicationInstallHint_{definition.Id}");
         var content = new StackPanel { Spacing = 12, Padding = new Thickness(12) };

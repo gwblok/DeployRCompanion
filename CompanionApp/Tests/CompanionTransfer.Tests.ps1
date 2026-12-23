@@ -8,6 +8,10 @@
     Author: Copilot
     Created: 2026-12-15
     Change History:
+    2026-12-17 - Verify enrollment tokens are excluded without blocking dependent transfers.
+    2026-12-17 - Verify server-generated single-file hashes against staged content.
+    2026-12-17 - Verify selected items sharing a type and name are flagged for review at preflight.
+    2026-12-16 - Verify DeployR commands are recorded in commands.log.
     2026-12-15 - Cover transfer dependency discovery, staging, conflicts and failures.
     2026-12-15 - Exercise real export reference shapes, pinned version IDs and WIM names.
     2026-12-15 - Verify built-in dependencies are never exported or imported and destination versions are checked.
@@ -26,6 +30,7 @@ $global:transferWrites = [System.Collections.Generic.List[string]]::new()
 $global:transferExports = [System.Collections.Generic.List[string]]::new()
 $global:transferFail = ''
 $global:transferFailUpload = ''
+$global:transferGenerateUploadHash = $false
 $global:transferOmitVersion = ''
 $global:transferTargetExportMarker = ''
 $global:transferSourceExportMarker = ''
@@ -133,6 +138,11 @@ function Invoke-DeployRRestMethod {
         if (@($Form.files).Count -ne 1) { throw 'Expected one original file.' }
         if ($Form.files[0].Extension -eq '.wim' -and $RelativeUri -notlike '*precompressed=true') { throw 'Expected a precompressed WIM upload.' }
         if ($Form.files[0].Extension -ne '.wim' -and $RelativeUri -like '*precompressed=true') { throw 'Single-file content must not use the precompressed WIM flag.' }
+        if ($global:transferGenerateUploadHash) {
+            $parts = $RelativeUri.Split('/')
+            $version = @($global:transferTarget.ContentItem[$parts[3]].versions | Where-Object { [string]$_.versionNo -eq $parts[5] })[0]
+            $version.hash = (Get-FileHash -LiteralPath $Form.files[0].FullName -Algorithm SHA256).Hash
+        }
     }
     else { throw "Unexpected mock REST call $Method $RelativeUri" }
 }
@@ -173,6 +183,8 @@ try {
     $inventoryResult = Get-Content -LiteralPath (Join-Path $work 'result.json') -Raw | ConvertFrom-Json
     Assert-True ($inventoryResult.taskSequences.Count -eq 2 -and $inventoryResult.contentItems.Count -eq 1 -and $inventoryResult.stepDefinitions.Count -eq 1) 'worker dispatch and inventory protocol'
     $activity = Get-Content -LiteralPath (Join-Path $work 'activity.log') -Raw
+    $workerTrace = Get-Content -LiteralPath (Join-Path $work 'commands.log') -Raw
+    Assert-True (@($workerTrace -split "`n" | Where-Object { $_ -match 'Get-DeployRMetadata -Type' }).Count -ge 3) 'worker TransferInventory records its DeployR commands'
     foreach ($type in @('TaskSequence', 'ContentItem', 'StepDefinition')) {
         Assert-True ($activity -match "Loading $type inventory" -and $activity -match "Loaded \d+ $type items in") "worker reports $type inventory progress"
     }
@@ -204,8 +216,11 @@ try {
     $global:transferSourceExportMarker = 'different from export file'
     Assert-Throws { New-TransferPlan -Server 'https://source.example' -Items $selected } 'changed during export'
     $global:transferSourceExportMarker = ''
+    $commandLogPath = Join-Path $fixture 'commands.log'
     $prepared = New-TransferPlan -Server 'https://source.example' -Items $selected
-    Assert-True ($prepared.counts.total -eq 4 -and $prepared.counts.dependencies -eq 3) 'recursive dependencies and child task sequence'
+    $traceText = Get-Content -LiteralPath $commandLogPath -Raw
+    Assert-True ($traceText -match 'Export-DeployRContentItem -Id' -and $traceText -match 'Export-DeployRStepDefinition -Id' -and $traceText -match 'Export-DeployRTaskSequence -Id') 'transfer prepare records each DeployR export command'
+    Assert-True ($prepared.counts.total -eq 4 -and $prepared.counts.dependencies -eq 3)     'recursive dependencies and child task sequence'
     $stagedContent = Join-Path (Split-Path $prepared.planPath) "ContentItem\$content\$content"
     Assert-True ((Test-Path (Join-Path $stagedContent "1\$content.wim")) -and (Test-Path (Join-Path $stagedContent "2\$content.wim"))) 'all versions remain WIM files'
     Assert-True ([IO.File]::ReadAllText((Join-Path $stagedContent "1\$content.wim")) -eq 'WIM version 1') 'non-ID export filename renamed without recompression'
@@ -238,6 +253,8 @@ try {
     $preflight = Get-TransferPreflight $loaded 'https://target.example'
     $result = Invoke-TransferApply $loaded 'https://target.example' (New-Choices $preflight) $true
     Assert-True $result.success 'overwrite and dependent imports succeed'
+    $traceText = Get-Content -LiteralPath $commandLogPath -Raw
+    Assert-True ($traceText -match 'Invoke-DeployRRestMethod -RelativeUri' -and $traceText -match 'Import-DeployRTaskSequence|Invoke-DeployRRestMethod -RelativeUri ''/v1/TaskSequence') 'transfer apply records the import commands'
     Assert-True (@($global:transferWrites | Where-Object { $_ -like '*precompressed=true' }).Count -eq 2) 'every WIM version uploaded without recompression'
     Assert-True (-not (Test-Path $prepared.planPath)) 'successful staging removed'
     Assert-True ($global:transferWrites[-1] -eq "TaskSequence/$ts") 'child task sequence imported before parent'
@@ -266,6 +283,28 @@ try {
     $preflight = Get-TransferPreflight $loaded 'https://target.example'
     $result = Invoke-TransferApply $loaded 'https://target.example' (New-Choices $preflight) $true
     Assert-True ($result.success -and @($global:transferWrites | Where-Object { $_ -eq "POST /v1/ContentItem/$single/Versions/1/Upload" }).Count -eq 1) 'single-file content uses regular upload endpoint'
+
+    $global:transferServer = 'source'
+    $global:transferSource.ContentItem[$single].versions[0].hash = $null
+    $prepared = New-TransferPlan -Server 'https://source.example' -Items @(@{ type = 'ContentItem'; id = $single })
+    $global:transferServer = 'target'
+    $loaded = Read-TransferPlan $prepared.planPath 'https://target.example'
+    $singleItem = @($loaded.plan.items | Where-Object id -eq $single)[0]
+    $singleExport = Join-Path $loaded.operation $singleItem.exportPath
+    $singleFile = Get-ChildItem -LiteralPath (Join-Path $loaded.operation "ContentItem\$single\$single\1") -File
+    $global:transferTarget.ContentItem[$single] = Copy-TransferFixture $global:transferSource.ContentItem[$single]
+    $global:transferTarget.ContentItem[$single].versions[0].hash = (Get-FileHash -LiteralPath $singleFile.FullName -Algorithm SHA256).Hash
+    Assert-TransferImported $singleItem $singleExport
+    $global:transferTarget.ContentItem[$single].versions[0].hash = 'incorrect'
+    Assert-Throws { Assert-TransferImported $singleItem $singleExport } 'content hash differs'
+    $global:transferTarget.ContentItem[$single].versions[0].hash = (Get-FileHash -LiteralPath $singleFile.FullName -Algorithm SHA256).Hash
+    $global:transferTarget.ContentItem[$single] | Add-Member -NotePropertyName unexpectedMetadata -NotePropertyValue 'different'
+    Assert-Throws { Assert-TransferImported $singleItem $singleExport } 'metadata does not match'
+    $global:transferGenerateUploadHash = $true
+    $preflight = Get-TransferPreflight $loaded 'https://target.example'
+    $result = Invoke-TransferApply $loaded 'https://target.example' (New-Choices $preflight) $true
+    $global:transferGenerateUploadHash = $false
+    Assert-True $result.success 'single-file import accepts the verified server-generated hash'
 
     $global:transferServer = 'source'
     $prepared = New-TransferPlan -Server 'https://source.example' -Items $selected
@@ -361,6 +400,74 @@ try {
     $result = Invoke-TransferApply $loaded 'https://target.example' (New-Choices $preflight) $true
     Assert-True ($result.success -and @($result.results | Where-Object { $_.status -eq 'Reused' }).Count -eq 2) 'built-ins reused without requiring matching content'
     Assert-True ($global:transferWrites.Count -eq 1 -and $global:transferWrites[0] -eq "TaskSequence/$ts") 'only custom task sequence was imported'
+
+    $enrollmentToken = '00000000-0000-0000-0000-000000000007'
+    $global:transferServer = 'source'
+    $global:transferSource.ContentItem[$enrollmentToken] = [pscustomobject]@{
+        id = $enrollmentToken; name = 'DeployR Entra ID join bulk enrollment token'; readOnly = $false
+        contentItemType = 'Folder'; versions = @()
+    }
+    $tokenFixture = Copy-TransferFixture $global:transferSource.ContentItem[$enrollmentToken]
+    $global:transferSource.TaskSequence[$ts].versions[0].steps = @(
+        @{ isGroup = $true; contentItems = @{ token = "${enrollmentToken}:1" } }
+    )
+    $inventoryResult = Get-TransferInventoryResult
+    Assert-True (@($inventoryResult.contentItems | Where-Object id -eq $enrollmentToken).Count -eq 0) 'editable enrollment token is hidden from selection'
+    Assert-Throws { New-TransferPlan -Server 'https://source.example' -Items @(@{ type = 'ContentItem'; id = $enrollmentToken }) } 'enrollment token'
+    Assert-Throws { Invoke-TransferImport ([pscustomobject]@{ type = 'ContentItem'; id = $enrollmentToken; key = "ContentItem/$enrollmentToken"; builtIn = $false; readOnly = $false }) '' 'Create' } 'cannot be transferred'
+    foreach ($targetHasToken in @($false, $true)) {
+        $global:transferServer = 'source'
+        if ($targetHasToken) { $global:transferSource.ContentItem.Remove($enrollmentToken) }
+        $global:transferExports.Clear()
+        $prepared = New-TransferPlan -Server 'https://source.example' -Items $selected
+        Assert-True (@($global:transferExports | Where-Object { $_ -eq "ContentItem/$enrollmentToken" }).Count -eq 0) 'enrollment token is never exported'
+        Assert-True (-not (Test-Path (Join-Path (Split-Path $prepared.planPath) "ContentItem\$enrollmentToken"))) 'no enrollment token is staged'
+        $exported = Export-TransferPlan -Path $prepared.planPath -Server 'https://source.example' -Destination (Join-Path $fixture 'exports') -Activity { param($message) }
+        Assert-True (-not (Test-Path (Join-Path $exported.folder "ContentItem\$enrollmentToken"))) 'local export excludes enrollment token'
+        $global:transferServer = 'target'
+        $global:transferTarget = @{ TaskSequence = @{}; StepDefinition = @{}; ContentItem = @{} }
+        if ($targetHasToken) { $global:transferTarget.ContentItem[$enrollmentToken] = Copy-TransferFixture $tokenFixture }
+        $global:transferWrites.Clear()
+        $loaded = Read-TransferPlan $prepared.planPath 'https://target.example'
+        $preflight = Get-TransferPreflight $loaded 'https://target.example'
+        Assert-True (@($preflight.items | Where-Object { $_.id -eq $enrollmentToken -and $_.action -eq 'Omit' -and $_.reason -match 'not exported or transferred' }).Count -eq 1) 'enrollment token is reported as intentionally omitted'
+        $result = Invoke-TransferApply $loaded 'https://target.example' (New-Choices $preflight) $true
+        Assert-True ($result.success -and @($result.results | Where-Object { $_.id -eq $enrollmentToken -and $_.status -eq 'NotTransferred' -and $_.note -match 'not exported or transferred' }).Count -eq 1) 'omitted token does not fail the transfer'
+        Assert-True ($global:transferWrites.Count -eq 1 -and $global:transferWrites[0] -eq "TaskSequence/$ts") 'dependent task sequence imports without token writes'
+    }
+    $global:transferServer = 'source'
+    $prepared = New-TransferPlan -Server 'https://source.example' -Items $selected
+    $operation = Split-Path $prepared.planPath
+    $modifiedPlan = Get-Content -LiteralPath $prepared.planPath -Raw | ConvertFrom-Json
+    $modifiedToken = @($modifiedPlan.items | Where-Object id -eq $enrollmentToken)[0]
+    $modifiedToken.builtIn = $false
+    $modifiedPlan | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $prepared.planPath
+    Assert-Throws { Read-TransferPlan $prepared.planPath 'https://target.example' } 'Enrollment token content cannot be exported or transferred'
+    $modifiedToken.builtIn = $true
+    $tokenFolder = Join-Path $operation "ContentItem\$enrollmentToken"
+    New-Item -ItemType Directory -Path $tokenFolder -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $tokenFolder 'fixture.txt') -Value 'not a real token'
+    $modifiedPlan.files = @(Get-TransferFiles $operation)
+    $modifiedPlan | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $prepared.planPath
+    Assert-Throws { Read-TransferPlan $prepared.planPath 'https://target.example' } 'Enrollment token content cannot be exported or transferred'
+
+    $global:transferServer = 'source'
+    $duplicateA = '88888888-8888-8888-8888-888888888881'
+    $duplicateB = '88888888-8888-8888-8888-888888888882'
+    $global:transferSource.StepDefinition[$duplicateA] = [pscustomobject]@{ id = $duplicateA; name = 'Duplicate step'; versions = @(@{ id = '88888888-8888-8888-8888-888888888883'; versionNo = 1; options = @() }) }
+    $global:transferSource.StepDefinition[$duplicateB] = [pscustomobject]@{ id = $duplicateB; name = ' duplicate STEP'; versions = @(@{ id = '88888888-8888-8888-8888-888888888884'; versionNo = 1; options = @() }) }
+    $prepared = New-TransferPlan -Server 'https://source.example' -Items @(@{ type = 'StepDefinition'; id = $duplicateA }, @{ type = 'StepDefinition'; id = $duplicateB })
+    $global:transferServer = 'target'
+    $global:transferTarget = @{ TaskSequence = @{}; StepDefinition = @{}; ContentItem = @{} }
+    $global:transferWrites.Clear()
+    $loaded = Read-TransferPlan $prepared.planPath 'https://target.example'
+    $preflight = Get-TransferPreflight $loaded 'https://target.example'
+    $duplicateItems = @($preflight.items | Where-Object { $_.action -eq 'Review' -and $_.conflict -eq 'SameNameDifferentId' -and $_.reason -match 'Another selected item has the same name' })
+    Assert-True ($duplicateItems.Count -eq 2) 'two new same-named step definitions are both flagged for review at preflight'
+    Assert-True (@($duplicateItems | Where-Object { $_.id -eq $duplicateA -and @($_.nameConflicts).Count -eq 1 -and $_.nameConflicts[0].id -eq $duplicateB }).Count -eq 1) 'duplicate review lists the other selected item'
+    Assert-Throws { Invoke-TransferApply $loaded 'https://target.example' (New-Choices $preflight) $true } 'not safe'
+    Assert-True ($global:transferWrites.Count -eq 0) 'duplicate names cannot be created'
+    Write-Host 'PASS: selected items with the same type and name are flagged for review before any import'
 
     $a = '{"id":"11111111-1111-1111-1111-111111111111","settings":{"relativePath":"first"}}' | ConvertFrom-Json
     $b = '{"id":"11111111-1111-1111-1111-111111111111","settings":{"relativePath":"second"}}' | ConvertFrom-Json

@@ -4,7 +4,7 @@ using DeployRCompanion;
 try
 {
     if (args.Length != 2 || args[0] is not ("--run" or "--verify"))
-        throw new ArgumentException("Usage: DeployRMarket.Runner.exe --run|--verify <job-id>");
+        throw new ArgumentException($"Usage: {AutomationEnvironment.RunnerFileName} --run|--verify <job-id>");
     AutomationEnvironment.RequireAdministrator();
     AutomationEnvironment.RequireTrustedPath(Environment.ProcessPath!);
     if (!WindowsIdentity.GetCurrent().IsSystem)
@@ -23,13 +23,8 @@ try
 catch (Exception exception)
 {
     Console.Error.WriteLine(exception);
-    try
-    {
-        AutomationEnvironment.RequireSecureData();
-        if (Directory.Exists(AutomationEnvironment.DataRoot))
-            File.AppendAllText(Path.Combine(AutomationEnvironment.DataRoot, "runner-errors.log"),
-                $"{DateTimeOffset.Now:O} {exception}{Environment.NewLine}");
-    }
+    // Only the data folder's own safety is re-checked, so legacy data or a bad job file cannot suppress this log.
+    try { AutomationEnvironment.AppendRunnerError($"{DateTimeOffset.Now:O} {exception}{Environment.NewLine}"); }
     catch (Exception loggingException) { Console.Error.WriteLine($"Could not write runner diagnostics: {loggingException}"); }
     return 1;
 }

@@ -1,0 +1,51 @@
+{
+  "id": "bc5ba3d4-fba6-4351-b96f-bf44d6c474fc",
+  "name": "Import registry files",
+  "description": "Imports .reg files into the applied OS from Windows PE, or into the running OS. HKEY_CURRENT_USER goes to the Default user, so every new user gets it. The .reg files themselves are never changed.",
+  "readOnly": false,
+  "typeName": "ImportRegistry",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "526a8a0d-c0d9-43e1-9d2a-c259866d17bb",
+      "stepDefinitionId": "bc5ba3d4-fba6-4351-b96f-bf44d6c474fc",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "RegistryFiles",
+          "displayName": ".reg files",
+          "description": "One per line, in order: a name or mask in the content (Optional\\EnableAnonymousSMB.reg), or a full path",
+          "required": true,
+          "defaultValue": "*.reg",
+          "type": "LargeText"
+        },
+        {
+          "name": "RegistryContent",
+          "displayName": "Registry content",
+          "description": "Where the .reg files are",
+          "required": false,
+          "defaultValue": "",
+          "type": "Content",
+          "contentItemPurpose": "Other"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "ImportRegistry.ps1",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1794778609,
+      "lastModifiedDate": 1794778609
+    }
+  ],
+  "createdDate": 1794778609,
+  "lastModifiedDate": 1794778609
+}

@@ -1,1 +1,182 @@
-{"id":"e148a1ad-77ed-4849-925c-858e23a8f66a","name":"Customize - Configure User Taskbar Defaults","description":"This will modify the defaults for the User's Task Bar","typeName":"Windows Customization","versions":[{"id":"9467b871-430d-49c5-be97-df318397cc4d","stepDefinitionId":"e148a1ad-77ed-4849-925c-858e23a8f66a","versionNo":1,"status":"Active","description":"Configures selected taskbar and Start menu defaults, including taskbar buttons, alignment and search.","options":[{"name":"TaskBarRemoveTaskView","displayName":"Taskbar Remove TaskView","description":"Remove Taskbar TaskView Icon","required":true,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"TaskBarRemoveCopilot","displayName":"Taskbar Remove Copilot","description":"Remove Copilot Icon from Taskbar","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"TaskBarRemoveWidgets","displayName":"Taskbar Remove Widgets","description":"Remove Widgets from Taskbar","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"TaskBarRemoveChat","displayName":"Taskbar Remove Chat","description":"Remove Chat Icon from Task Bar","required":true,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"TaskBarMoveStartLeft","displayName":"Taskbar Move Start Left","description":"Position the Start Button to the Left of the Screen","required":true,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"TaskBarRemoveSearch","displayName":"Taskbar Remove Search (Run Once)","description":"Leveraging the User's Run Once Keys, it will disable the Search bar, which is delayed a couple minutes after first logon.","required":true,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"StartMenuDisableBing","displayName":"Disable Web Results in Start Menu","description":"This will disable the Web Results in the Start Menu when you start typing","required":true,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"TaskBarStartMorePins","displayName":"Taskbar Start More Pins","description":"This adds more Pins options to your Start Menu","required":false,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"TaskBarStartMoreRecommendations","displayName":"Taskbar Start More Recommendations","description":"This lets your Start Menu have more recommendations","required":false,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"Content","displayName":"Content","description":"Content","required":true,"defaultValue":"d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab:1","type":"Content","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"ScriptName","displayName":"ScriptName","description":"Does the Stuff","required":true,"defaultValue":"Set-UserTaskBarSettings.ps1","type":"Script","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"SetDarkMode","displayName":"Enable Dark Mode (Run Once)","description":"This will enable Dark Mode on first logon by leveraging the Run Once function, which is delayed a couple minutes after first logon.","required":false,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"StartMenuAddMore","displayName":"Start Menu Add More Items: ","description":"Do you want to enlarge your start menu with more Pins or Recommendations?  Or leave default?","required":false,"defaultValue":"default","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"default","value":"default"},{"displayName":"Pins","value":"Pins"},{"displayName":"Recommendations","value":"Recommendations"}]}],"validators":null,"createdDate":1785965240,"lastModifiedDate":1785965240}],"versionsCount":0,"createdDate":1785965240,"lastModifiedDate":1785965240,"readOnly":false,"tags":null}
+{
+  "id": "e148a1ad-77ed-4849-925c-858e23a8f66a",
+  "name": "Customize - Configure User Taskbar Defaults",
+  "description": "This will modify the defaults for the User's Task Bar",
+  "typeName": "Windows Customization",
+  "versions": [
+    {
+      "id": "9467b871-430d-49c5-be97-df318397cc4d",
+      "stepDefinitionId": "e148a1ad-77ed-4849-925c-858e23a8f66a",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Configures selected taskbar and Start menu defaults, including taskbar buttons, alignment and search.",
+      "options": [
+        {
+          "name": "TaskBarRemoveTaskView",
+          "displayName": "Taskbar Remove TaskView",
+          "description": "Remove Taskbar TaskView Icon",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "TaskBarRemoveCopilot",
+          "displayName": "Taskbar Remove Copilot",
+          "description": "Remove Copilot Icon from Taskbar",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "TaskBarRemoveWidgets",
+          "displayName": "Taskbar Remove Widgets",
+          "description": "Remove Widgets from Taskbar",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "TaskBarRemoveChat",
+          "displayName": "Taskbar Remove Chat",
+          "description": "Remove Chat Icon from Task Bar",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "TaskBarMoveStartLeft",
+          "displayName": "Taskbar Move Start Left",
+          "description": "Position the Start Button to the Left of the Screen",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "TaskBarRemoveSearch",
+          "displayName": "Taskbar Remove Search (Run Once)",
+          "description": "Leveraging the User's Run Once Keys, it will disable the Search bar, which is delayed a couple minutes after first logon.",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "StartMenuDisableBing",
+          "displayName": "Disable Web Results in Start Menu",
+          "description": "This will disable the Web Results in the Start Menu when you start typing",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "TaskBarStartMorePins",
+          "displayName": "Taskbar Start More Pins",
+          "description": "This adds more Pins options to your Start Menu",
+          "required": false,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": true,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "TaskBarStartMoreRecommendations",
+          "displayName": "Taskbar Start More Recommendations",
+          "description": "This lets your Start Menu have more recommendations",
+          "required": false,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": true,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "ScriptName",
+          "displayName": "ScriptName",
+          "description": "Does the Stuff",
+          "required": true,
+          "defaultValue": "<#Several Tweaks for Windows 10/11\r\n2Pint Software - Gary Blok\r\nFor use with DeployR Task Sequence\r\n#>\r\nif ($env:SystemDrive -eq \"X:\"){\r\n    Write-Host \"Running in WinPE, this step requires a full Windows environment to run properly.\"\r\n    exit 0\r\n}\r\nImport-Module DeployR.Utility\r\n\r\n# Get the provided variables\r\n$TaskBarRemoveTaskView = ${TSEnv:TaskBarRemoveTaskView}\r\n$TaskBarRemoveCopilot = ${TSEnv:TaskBarRemoveCopilot}\r\n$TaskBarRemoveWidgets = ${TSEnv:TaskBarRemoveWidgets}\r\n$TaskBarRemoveChat = ${TSEnv:TaskBarRemoveChat}\r\n$TaskBarMoveStartLeft = ${TSEnv:TaskBarMoveStartLeft}\r\n$TaskBarRemoveSearch = ${TSEnv:TaskBarRemoveSearch}\r\n$TaskBarStartMorePins = ${TSEnv:TaskBarStartMorePins}\r\n$TaskBarStartMoreRecommendations = ${TSEnv:TaskBarStartMoreRecommendations}\r\n$SetDarkMode = ${TSEnv:SetDarkMode}\r\n$StartMenuAddMore = ${TSEnv:StartMenuAddMore}\r\n$StartMenuDisableBing = ${TSEnv:StartMenuDisableBing}\r\n\r\n\r\nwrite-host \"===================================================================\"\r\nwrite-host \"User Taskbar Settings for Windows 11 UI\"\r\nwrite-host \"Reporting Variables:\"\r\nwrite-host \"TaskBarRemoveTaskView: $TaskBarRemoveTaskView\" \r\nwrite-host \"TaskBarRemoveCopilot: $TaskBarRemoveCopilot\"\r\nwrite-host \"TaskBarRemoveWidgets: $TaskBarRemoveWidgets\"\r\nwrite-host \"TaskBarRemoveChat: $TaskBarRemoveChat\"\r\nwrite-host \"TaskBarMoveStartLeft: $TaskBarMoveStartLeft\"\r\nwrite-host \"TaskBarRemoveSearch: $TaskBarRemoveSearch\"\r\nWrite-Host \"StartMenuDisableBing: $StartMenuDisableBing\"\r\nwrite-host \"TaskBarStartMorePins: $TaskBarStartMorePins\"\r\nwrite-host \"TaskBarStartMoreRecommendations: $TaskBarStartMoreRecommendations\"\r\nWrite-Host \"SetDarkMode: $SetDarkMode\"\r\nWrite-Host \"StartMenuAddMore: $StartMenuAddMore\"\r\n\r\n\r\n<#\r\nCustomize Taskbar in Windows 11\r\nSassan Fanai / Jörgen Nilsson\r\n- then modified heavily by Gary Blok\r\nVersion 25.6.25\r\n#>\r\n[GC]::Collect()\r\nWrite-Host \"Mounting Default User Registry Hive (REG LOAD HKLM\\Default C:\\Users\\Default\\NTUSER.DAT)\"\r\nREG LOAD HKLM\\Default C:\\Users\\Default\\NTUSER.DAT\r\n# Removes Task View from the Taskbar\r\nif ($TaskBarRemoveTaskView -eq $true) {\r\n    Write-Host \"Attempting to run: TaskBarRemoveTaskView\"\r\n    $reg = New-ItemProperty \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\" -Name \"ShowTaskViewButton\" -Value \"0\" -PropertyType Dword -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n    \r\n}\r\n# Removes Widgets from the Taskbar\r\nif ($TaskBarRemoveWidgets -eq $true) {\r\n    Write-Host \"Attempting to run: TaskBarRemoveWidgets\"\r\n    $reg = New-ItemProperty \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\" -Name \"TaskbarDa\" -Value \"0\" -PropertyType Dword -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n}\r\n# Removes Copilot from the Taskbar\r\nif ($TaskBarRemoveCopilot -eq $true) {\r\n    Write-Host \"Attempting to run: TaskBarRemoveCopilot\"\r\n    $reg = New-ItemProperty \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\" -Name \"ShowCopilotButton\" -Value \"0\" -PropertyType Dword -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n}\r\n# Removes Chat from the Taskbar\r\nif ($TaskBarRemoveChat -eq $true) {\r\n    Write-Host \"Attempting to run: TaskBarRemoveChat\"\r\n    $reg = New-ItemProperty \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\" -Name \"TaskbarMn\" -Value \"0\" -PropertyType Dword -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n}\r\n# Default StartMenu alignment 0=Left\r\nif ($TaskBarMoveStartLeft -eq $true) {\r\n    Write-Host \"Attempting to run: TaskBarMoveStartLeft\"\r\n    $reg = New-ItemProperty \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\" -Name \"TaskbarAl\" -Value \"0\" -PropertyType Dword -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n}\r\n# Start Menu Disable Bing Search Results\r\nif ($StartMenuDisableBing -eq $true) {\r\n    Write-Host \"Attempting to run: StartMenuDisableBing\"\r\n    New-Item -Path \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Search\" -Force | Out-Null\r\n    $reg = New-ItemProperty \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Search\" -Name \"DisableSearchBoxSuggestions\" -Value \"1\" -PropertyType Dword -Force\r\n    $reg = New-ItemProperty \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Search\" -Name \"BingSearchEnabled\" -Value \"0\" -PropertyType Dword -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n}\r\n#Start Menu Size, add more pins or recommendations?\r\nif ($StartMenuAddMore -eq \"default\"){\r\n    Write-Host \"Attempting to run: StartMenuAddMore, but it's set to default, so nothing will happen\"\r\n}\r\nelseif ($StartMenuAddMore -eq \"Pins\") {\r\n    Write-Host \"Attempting to run: TaskBarStartMorePins\"\r\n    $reg = New-ItemProperty \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\" -Name \"Start_Layout\" -Value \"1\" -PropertyType Dword -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n}\r\nelseif  ($StartMenuAddMore -eq \"Recommendations\"){\r\n    Write-Host \"Attempting to run: TaskBarStartMoreRecommendations\"\r\n    $reg = New-ItemProperty \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\" -Name \"Start_Layout\" -Value \"2\" -PropertyType Dword -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n}\r\nelse {\r\n    Write-Host \"You should never see this message in the log, if you do... my logic is broken\"\r\n}\r\n<#  Moved this into the logic above, but leaving here for reference\r\n# Default StartMenu pins layout 0=Default, 1=More Pins, 2=More Recommendations (requires Windows 11 22H2)\r\nif ($TaskBarStartMorePins -eq $true) {\r\n    Write-Host \"Attempting to run: TaskBarStartMorePins\"\r\n    $reg = New-ItemProperty \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\" -Name \"Start_Layout\" -Value \"1\" -PropertyType Dword -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n}\r\n# Default StartMenu pins layout 0=Default, 1=More Pins, 2=More Recommendations (requires Windows 11 22H2)\r\nif ($TaskBarStartMoreRecommendations -eq $true) {\r\n    Write-Host \"Attempting to run: TaskBarStartMoreRecommendations\"\r\n    $reg = New-ItemProperty \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\" -Name \"Start_Layout\" -Value \"2\" -PropertyType Dword -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n    \r\n}    \r\n#>\r\n# Removes search from the Taskbar\r\nif ($TaskBarRemoveSearch -eq $true) {\r\n    Write-Host \"Attempting to run: TaskBarRemoveSearch RunOnce\"\r\n    $RegKey = \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce\"\r\n    if (-not(Test-Path $RegKey )) {\r\n        $reg = New-Item $RegKey -Force | Out-Null\r\n        try { $reg.Handle.Close() } catch {}\r\n    }\r\n    $reg = New-ItemProperty $RegKey -Name \"RemoveSearch\"  -Value \"reg add HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Search /t REG_DWORD /v SearchboxTaskbarMode /d 0 /f\" -PropertyType String -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n\r\n    Write-Host \"Attempting to run: TaskBarRemoveSearch HKCU\"\r\n    $RegKey = \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Search\"\r\n    if (-not(Test-Path $RegKey )) {\r\n        $reg = New-Item $RegKey -Force | Out-Null\r\n        try { $reg.Handle.Close() } catch {}\r\n    }\r\n    $reg = New-ItemProperty $RegKey -Name \"SearchboxTaskbarMode\"  -Value \"0\" -PropertyType String -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n}\r\n#$SetDarkMode = $true\r\nif ($SetDarkMode -eq $true) {\r\n    Write-Host \"Attempting to run: Set Dark Mode RunOnce\"\r\n    $RegKey = \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce\"\r\n    if (-not(Test-Path $RegKey )) {\r\n        $reg = New-Item $RegKey -Force | Out-Null\r\n        try { $reg.Handle.Close() } catch {}\r\n    }\r\n    $reg = New-ItemProperty $RegKey -Name \"DarkModeSystem\"  -Value \"reg add HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize /t REG_DWORD /v SystemUsesLightTheme /d 0 /f\" -PropertyType String -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n    $reg = New-ItemProperty $RegKey -Name \"DarkModeApps\"  -Value \"reg add HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize /t REG_DWORD /v AppsUseLightTheme /d 0 /f\" -PropertyType String -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n    $reg = New-ItemProperty $RegKey -Name \"RestartExplorer\"  -Value \"powershell.exe -WindowStyle hidden -command Start-Sleep -Milliseconds 100; stop-process -name explorer\" -PropertyType String -Force\r\n    try { $reg.Handle.Close() } catch {}\r\n}\r\n\r\n[GC]::Collect()\r\nWrite-Host \"Unmounting Default User Registry Hive (REG UNLOAD HKLM\\Default)\"\r\nREG UNLOAD HKLM\\Default\r\n\r\n\r\nwrite-host \"Tweaks for Windows 11 UI COMPLETE\"\r\nwrite-host \"===================================================================\"",
+          "type": "Script",
+          "contentItemPurpose": "Other",
+          "hidden": true,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "SetDarkMode",
+          "displayName": "Enable Dark Mode (Run Once)",
+          "description": "This will enable Dark Mode on first logon by leveraging the Run Once function, which is delayed a couple minutes after first logon.",
+          "required": false,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "StartMenuAddMore",
+          "displayName": "Start Menu Add More Items: ",
+          "description": "Do you want to enlarge your start menu with more Pins or Recommendations?  Or leave default?",
+          "required": false,
+          "defaultValue": "default",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "default",
+              "value": "default"
+            },
+            {
+              "displayName": "Pins",
+              "value": "Pins"
+            },
+            {
+              "displayName": "Recommendations",
+              "value": "Recommendations"
+            }
+          ]
+        }
+      ],
+      "validators": null,
+      "createdDate": 1785965240,
+      "lastModifiedDate": 1785965240
+    }
+  ],
+  "versionsCount": 0,
+  "createdDate": 1785965240,
+  "lastModifiedDate": 1785965240,
+  "readOnly": false,
+  "tags": null
+}

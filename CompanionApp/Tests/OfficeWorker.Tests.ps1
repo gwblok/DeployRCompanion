@@ -2,10 +2,10 @@
 
 <#
 .SYNOPSIS
-    Tests Office and application content creation and upload.
+    Tests Office, application, and WinGet content checks and uploads.
 .DESCRIPTION
-    Exercises Office uploads with a mock dashboard and application uploads with
-    a mock authenticated DeployR module, including stale checks and new versions.
+    Exercises Office, application, and WinGet uploads with a mock authenticated
+    DeployR module, including identity collisions, stale checks, and new versions.
     No server is contacted.
 .EXAMPLE
     pwsh -NoProfile -File .\Tests\OfficeWorker.Tests.ps1
@@ -13,6 +13,9 @@
     Author: Not specified
     Created: 2026-12-12
     Change History:
+    2026-12-18 - Verify WinGet name control-character and generated-length validation, identity collisions, stale checks, and architecture-scoped uploads.
+    2026-12-18 - Verify Office publishing through DeployR without Dashboard credentials.
+    2026-12-17 - Verify interactive application checks and uploads compare the selected architecture/language and still count untagged older uploads.
     2026-12-14 - Verify plain language-code uploads and backward-compatible scheduled matching of legacy tags.
     2026-12-12 - Test Office preflight, upload, and stale-match safeguards.
     2026-12-13 - Test authenticated dashboard uploads and relative paths.
@@ -50,6 +53,17 @@ function global:New-WindowsImage {
     param([string]$CapturePath, [string]$ImagePath, [string]$Name)
     if (-not (Test-Path -LiteralPath $CapturePath -PathType Container) -or $Name -ne 'Folder') {
         throw 'Invalid application image capture request.'
+    }
+    if ($global:deployRAppTest.verifyWinGetLease) {
+        $blocked = $false
+        try {
+            $write = [IO.File]::Open((Join-Path $CapturePath 'fixture.exe'), [IO.FileMode]::Open,
+                [IO.FileAccess]::Write, [IO.FileShare]::None)
+            $write.Dispose()
+        }
+        catch [IO.IOException] { $blocked = $true }
+        if (-not $blocked) { throw 'WinGet installer was not locked during WIM capture.' }
+        $global:deployRAppTest.leaseBlocked = $true
     }
     [IO.File]::WriteAllText($ImagePath, 'fixture WIM')
     if ($global:deployRAppTest.addVersionDuringCapture) {
@@ -117,7 +131,7 @@ function global:Invoke-RestMethod {
         $total = $parts[2].ReadAsStringAsync().GetAwaiter().GetResult()
         $size = $parts[0].Headers.ContentLength
         $global:officeTest.chunks.Add("$filename|$index|$total|$size")
-        if ($global:officeTest.stopLargeFile -and $filename -eq 'content/Office/Data/oversized.dat') {
+        if ($global:officeTest.stopLargeFile -and $filename -eq 'content/oversized.dat') {
             throw 'Reached the first oversized-file chunk.'
         }
         return
@@ -160,88 +174,7 @@ try {
         Set-Content (Join-Path $content 'configuration.xml')
     'nested' | Set-Content (Join-Path $content 'Office\Data\nested.dat')
     'build' | Set-Content (Join-Path $content 'Office\Data\16.0.20625.20206\build.dat')
-    $large = [IO.File]::Create((Join-Path $content 'Office\Data\large.dat'))
-    try { $large.SetLength(32MB + 3) } finally { $large.Dispose() }
     $credential = [pscredential]::new('domain\fixture', (ConvertTo-SecureString 'fixture' -AsPlainText -Force))
-    $session = @{}
-    $request = @{ dashboardUrl = 'https://example.test/Dashboard'; name = 'Office'; existingId = ''; contentFolder = $content
-        itemTags = @('item-only'); versionTags = @('version-only') }
-    $run = Join-Path $root 'run'
-    New-Item -ItemType Directory -Path $run | Out-Null
-    $request | ConvertTo-Json | Set-Content (Join-Path $run 'request.json')
-    & $worker -Action OfficeCheck -WorkDirectory $run -Session $session -DashboardCredential $credential
-    & $worker -Action OfficeUpload -WorkDirectory $run -Session $session -DashboardCredential $credential
-    $result = Get-Content (Join-Path $run 'result.json') -Raw | ConvertFrom-Json
-    if ($result.version -ne 1 -or ($global:officeTest.writes -join ',') -ne 'create,version,start,stop') { throw 'Unexpected creation order.' }
-    if ($global:officeTest.item.description -ne 'Offline Office installation - build 16.0.20625.20206' -or
-        $global:officeTest.versions[1].description -ne $global:officeTest.item.description) { throw 'Build descriptions were not saved.' }
-    foreach ($tag in @('Windows', 'x64', 'en-US', 'fr-FR')) {
-        if ($tag -notin $global:officeTest.item.tags -or $tag -notin $global:officeTest.versions[1].tags) { throw "Missing tag: $tag" }
-    }
-    if ('item-only' -notin $global:officeTest.item.tags -or 'item-only' -in $global:officeTest.versions[1].tags -or
-        'version-only' -notin $global:officeTest.versions[1].tags -or 'version-only' -in $global:officeTest.item.tags) {
-        throw 'Office user tags were not kept separate between item and version.'
-    }
-    foreach ($path in @('content/setup.exe', 'content/configuration.xml', 'content/Office/Data/nested.dat')) {
-        if ($path -notin $global:officeTest.files) { throw "Missing upload path: $path" }
-    }
-    if ('content/Office/Data/large.dat|0|2|33554432' -notin $global:officeTest.chunks -or
-        'content/Office/Data/large.dat|1|2|3' -notin $global:officeTest.chunks) {
-        throw 'A large file was not split into the expected chunks.'
-    }
-    $failed = $false
-    try { & $worker -Action OfficeUpload -WorkDirectory $run -Session $session -DashboardCredential $credential }
-    catch { $failed = $_.Exception.Message -like '*changed since confirmation*' }
-    if (-not $failed -or $global:officeTest.writes.Count -ne 4) { throw 'Stale preflight was not rejected.' }
-    $request.existingId = $result.id
-    $request | ConvertTo-Json | Set-Content (Join-Path $run 'request.json')
-    & $worker -Action OfficeUpload -WorkDirectory $run -Session $session -DashboardCredential $credential
-    $skipped = Get-Content (Join-Path $run 'result.json') -Raw | ConvertFrom-Json
-    if (-not $skipped.skipped -or $global:officeTest.writes.Count -ne 4) { throw 'Identical build was not skipped before writing.' }
-    Rename-Item -LiteralPath (Join-Path $content 'Office\Data\16.0.20625.20206') -NewName '16.0.20625.20205'
-    & $worker -Action OfficeUpload -WorkDirectory $run -Session $session -DashboardCredential $credential
-    $skipped = Get-Content (Join-Path $run 'result.json') -Raw | ConvertFrom-Json
-    if (-not $skipped.skipped -or $global:officeTest.writes.Count -ne 4) { throw 'Older build was not skipped before writing.' }
-    Rename-Item -LiteralPath (Join-Path $content 'Office\Data\16.0.20625.20205') -NewName '16.0.20625.20207'
-    & $worker -Action OfficeUpload -WorkDirectory $run -Session $session -DashboardCredential $credential
-    if ($global:officeTest.versions.Count -ne 1 -or ($global:officeTest.writes -join ',') -ne 'create,version,start,stop,start,stop') {
-        throw 'Default upload did not replace version 1.'
-    }
-    $request.createNewVersion = $true
-    Rename-Item -LiteralPath (Join-Path $content 'Office\Data\16.0.20625.20207') -NewName '16.0.20625.20208'
-    $request | ConvertTo-Json | Set-Content (Join-Path $run 'request.json')
-    & $worker -Action OfficeUpload -WorkDirectory $run -Session $session -DashboardCredential $credential
-    $newResult = Get-Content (Join-Path $run 'result.json') -Raw | ConvertFrom-Json
-    if ($newResult.version -ne 2 -or $global:officeTest.versions.Count -ne 2) { throw 'Optional new version was not created.' }
-    $version2Before = $global:officeTest.versions[2] | ConvertTo-Json -Compress
-    $request.createNewVersion = $false
-    Rename-Item -LiteralPath (Join-Path $content 'Office\Data\16.0.20625.20208') -NewName '16.0.20625.20209'
-    $request | ConvertTo-Json | Set-Content (Join-Path $run 'request.json')
-    & $worker -Action OfficeUpload -WorkDirectory $run -Session $session -DashboardCredential $credential
-    if (($global:officeTest.versions[2] | ConvertTo-Json -Compress) -ne $version2Before) { throw 'Replacing version 1 changed version 2.' }
-    $request | ConvertTo-Json | Set-Content (Join-Path $run 'request.json')
-    $global:officeTest.failUpload = $true
-    Rename-Item -LiteralPath (Join-Path $content 'Office\Data\16.0.20625.20209') -NewName '16.0.20625.20210'
-    $failed = $false
-    try { & $worker -Action OfficeUpload -WorkDirectory $run -Session $session -DashboardCredential $credential }
-    catch { $failed = $_.Exception.Message -like '*Simulated upload failure*' }
-    if (-not $failed -or $global:officeTest.writes[-1] -ne 'start') { throw 'Upload failure was not propagated.' }
-    $global:officeTest.failUpload = $false
-    $global:officeTest.stopLargeFile = $true
-    $oversizedPath = Join-Path $content 'Office\Data\oversized.dat'
-    [IO.File]::WriteAllBytes($oversizedPath, [byte[]]::new(0))
-    # A sparse file exercises the actual 2.9 GB length without allocating 2.9 GB.
-    $sparseResult = & fsutil sparse setflag $oversizedPath 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "Unable to create a sparse test file: $sparseResult" }
-    $oversized = [IO.File]::OpenWrite($oversizedPath)
-    try { $oversized.SetLength(2939026850) } finally { $oversized.Dispose() }
-    $failed = $false
-    try { & $worker -Action OfficeUpload -WorkDirectory $run -Session $session -DashboardCredential $credential }
-    catch { $failed = $_.Exception.Message -like '*Reached the first oversized-file chunk*' }
-    if (-not $failed -or 'content/Office/Data/oversized.dat|0|88|33554432' -notin $global:officeTest.chunks) {
-        throw 'A file larger than 2 GB did not reach its first correctly sized upload chunk.'
-    }
-    Write-Host 'PASS: dashboard Office creation, nested paths, large-file chunks, stale preflight, and upload failures'
     $applicationId = 'a0b0c0d0-0000-0000-0000-000000000001'
     $global:officeTest.application = $true
     $global:officeTest.item = [pscustomobject]@{
@@ -259,6 +192,9 @@ try {
     $applicationFolder = Join-Path $root 'dashboard-application'
     New-Item -ItemType Directory -Path $applicationFolder | Out-Null
     'fixture' | Set-Content (Join-Path $applicationFolder 'installer.msi')
+    New-Item -ItemType Directory -Path (Join-Path $applicationFolder 'nested') | Out-Null
+    $large = [IO.File]::Create((Join-Path $applicationFolder 'nested\large.dat'))
+    try { $large.SetLength(32MB + 3) } finally { $large.Dispose() }
     $dashboardApplicationRun = Join-Path $root 'dashboard-application-run'
     New-Item -ItemType Directory -Path $dashboardApplicationRun | Out-Null
     $dashboardApplicationRequest = @{
@@ -293,6 +229,26 @@ try {
             throw 'Remote application uploads did not normalize legacy tags to plain language codes.'
         }
     }
+    if ('content/nested/large.dat|0|2|33554432' -notin $global:officeTest.chunks -or
+        'content/nested/large.dat|1|2|3' -notin $global:officeTest.chunks) {
+        throw 'Dashboard nested content was not split into the expected chunks.'
+    }
+    $dashboardApplicationRequest.applicationVersion = '1.2.4'
+    $dashboardApplicationRequest | ConvertTo-Json | Set-Content (Join-Path $dashboardApplicationRun 'request.json')
+    $oversizedPath = Join-Path $applicationFolder 'oversized.dat'
+    [IO.File]::WriteAllBytes($oversizedPath, [byte[]]::new(0))
+    $sparseResult = & fsutil sparse setflag $oversizedPath 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "Unable to create a sparse test file: $sparseResult" }
+    $oversized = [IO.File]::OpenWrite($oversizedPath)
+    try { $oversized.SetLength(2939026850) } finally { $oversized.Dispose() }
+    $global:officeTest.stopLargeFile = $true
+    $failed = $false
+    try { & $worker -Action DashboardApplicationUpload -WorkDirectory $dashboardApplicationRun -Session @{} -DashboardCredential $credential }
+    catch { $failureMessage = $_.Exception.Message; $failed = $failureMessage.Contains('oversized-file chunk') }
+    if (-not $failed -or 'content/oversized.dat|0|88|33554432' -notin $global:officeTest.chunks) {
+        throw "A file larger than 2 GB did not reach its first correctly sized Dashboard upload chunk. Error: $failureMessage"
+    }
+    $global:officeTest.stopLargeFile = $false
     Write-Host 'PASS: remote application upload requires Dashboard credentials and uploads through the authenticated Dashboard API'
     $module = Join-Path $root 'MockDeployR.psm1'
     @'
@@ -361,7 +317,7 @@ function Invoke-DeployRRestMethod {
     [CmdletBinding()] param([string]$RelativeUri, [string]$Method, [hashtable]$Form)
     if (-not $global:deployRAppTest.authenticated -or $Method -ne 'POST' -or
         $RelativeUri -notmatch '^/v1/ContentItem/[0-9a-f-]+/Versions/(\d+)/Upload\?precompressed=true$' -or
-        @($Form.files).Count -ne 1 -or $Form.files[0].Name -ne 'application-content.wim') {
+        @($Form.files).Count -ne 1 -or $Form.files[0].Name -notin @('application-content.wim', 'winget-content.wim')) {
         throw 'Invalid authenticated precompressed upload.'
     }
     $versionNumber = [int]$Matches[1]
@@ -370,6 +326,82 @@ function Invoke-DeployRRestMethod {
     $global:deployRAppTest.calls.Add("upload:$versionNumber")
 }
 '@ | Set-Content -LiteralPath $module -Encoding utf8
+    $officeRun = Join-Path $root 'office-api-run'
+    New-Item -ItemType Directory -Path $officeRun | Out-Null
+    $officeSession = @{}
+    $officeRequest = @{ server = 'https://example.test:7443'; modulePath = $module; name = 'Office'
+        existingId = ''; contentFolder = $content; itemTags = @('item-only'); versionTags = @('version-only')
+        createNewVersion = $false }
+    $officeRequest | ConvertTo-Json | Set-Content (Join-Path $officeRun 'request.json')
+    $global:deployRAppTest.item = $null
+    $global:deployRAppTest.calls.Clear()
+    & $worker -Action OfficeCheck -WorkDirectory $officeRun -Session $officeSession -ConnectionPasscode 'fixture-passcode'
+    $check = Get-Content (Join-Path $officeRun 'result.json') -Raw | ConvertFrom-Json
+    if ($check.id -or $check.uploadedBuild) { throw 'New Office item preflight returned an existing item.' }
+    & $worker -Action OfficeUpload -WorkDirectory $officeRun -Session $officeSession -ConnectionPasscode 'fixture-passcode'
+    $result = Get-Content (Join-Path $officeRun 'result.json') -Raw | ConvertFrom-Json
+    $officeItem = $global:deployRAppTest.item
+    $officeVersion = $officeItem.versions[0]
+    if ($result.version -ne 1 -or $officeItem.description -ne 'Offline Office installation - build 16.0.20625.20206' -or
+        $officeVersion.description -ne $officeItem.description -or $officeVersion.installationCommandLine -ne 'setup.exe /configure configuration.xml' -or
+        $global:deployRAppTest.calls -notcontains 'upload:1') {
+        throw 'DeployR Office creation did not upload and describe the prepared package.'
+    }
+    foreach ($tag in @('Windows', 'x64', 'en-US', 'fr-FR')) {
+        if ($tag -notin $officeItem.tags -or $tag -notin $officeVersion.tags) { throw "Missing Office tag: $tag" }
+    }
+    if ('item-only' -notin $officeItem.tags -or 'item-only' -in $officeVersion.tags -or
+        'version-only' -notin $officeVersion.tags -or 'version-only' -in $officeItem.tags) {
+        throw 'Office item and version tags were not kept separate.'
+    }
+    $failed = $false
+    try { & $worker -Action OfficeUpload -WorkDirectory $officeRun -Session $officeSession -ConnectionPasscode 'fixture-passcode' }
+    catch { $failed = $_.Exception.Message -like '*changed since confirmation*' }
+    if (-not $failed) { throw 'A stale Office preflight was not rejected.' }
+    $officeRequest.existingId = $result.id
+    $officeRequest | ConvertTo-Json | Set-Content (Join-Path $officeRun 'request.json')
+    $global:deployRAppTest.calls.Clear()
+    & $worker -Action OfficeUpload -WorkDirectory $officeRun -Session $officeSession -ConnectionPasscode 'fixture-passcode'
+    $skipped = Get-Content (Join-Path $officeRun 'result.json') -Raw | ConvertFrom-Json
+    if (-not $skipped.skipped -or $global:deployRAppTest.calls.Count) { throw 'An equal Office build was not skipped without writes.' }
+    $officeItem.tags += 'existing-item'
+    $officeVersion.tags += 'existing-version'
+    Rename-Item -LiteralPath (Join-Path $content 'Office\Data\16.0.20625.20206') -NewName '16.0.20625.20207'
+    & $worker -Action OfficeUpload -WorkDirectory $officeRun -Session $officeSession -ConnectionPasscode 'fixture-passcode'
+    if ($global:deployRAppTest.calls -notcontains 'upload:1' -or
+        'existing-item' -notin $global:deployRAppTest.item.tags -or
+        'existing-version' -notin $global:deployRAppTest.item.versions[0].tags) {
+        throw 'Office overwrite did not preserve existing tags.'
+    }
+    $officeRequest.createNewVersion = $true
+    $officeRequest | ConvertTo-Json | Set-Content (Join-Path $officeRun 'request.json')
+    Rename-Item -LiteralPath (Join-Path $content 'Office\Data\16.0.20625.20207') -NewName '16.0.20625.20208'
+    $previous = $global:deployRAppTest.item.versions[0] | ConvertTo-Json -Compress
+    & $worker -Action OfficeUpload -WorkDirectory $officeRun -Session $officeSession -ConnectionPasscode 'fixture-passcode'
+    $result = Get-Content (Join-Path $officeRun 'result.json') -Raw | ConvertFrom-Json
+    if ($result.version -ne 2 -or ($global:deployRAppTest.item.versions[0] | ConvertTo-Json -Compress) -ne $previous) {
+        throw 'Office append did not preserve the previous version.'
+    }
+    Rename-Item -LiteralPath (Join-Path $content 'Office\Data\16.0.20625.20208') -NewName '16.0.20625.20209'
+    $versionOne = $global:deployRAppTest.item.versions[0]
+    $global:deployRAppTest.item.versions = @($global:deployRAppTest.item.versions | Where-Object versionNo -ne 1)
+    $officeRequest.createNewVersion = $false
+    $officeRequest | ConvertTo-Json | Set-Content (Join-Path $officeRun 'request.json')
+    $global:deployRAppTest.calls.Clear()
+    $failed = $false
+    try { & $worker -Action OfficeUpload -WorkDirectory $officeRun -Session $officeSession -ConnectionPasscode 'fixture-passcode' }
+    catch { $failed = $_.Exception.Message -like '*Version 1 is missing*' }
+    if (-not $failed -or $global:deployRAppTest.calls.Count) { throw 'Office overwrite did not reject a missing version 1.' }
+    $global:deployRAppTest.item.versions = @($versionOne) + @($global:deployRAppTest.item.versions)
+    $officeRequest.createNewVersion = $true
+    $officeRequest | ConvertTo-Json | Set-Content (Join-Path $officeRun 'request.json')
+    $global:deployRAppTest.calls.Clear()
+    $global:deployRAppTest.addVersionDuringCapture = $true
+    $failed = $false
+    try { & $worker -Action OfficeUpload -WorkDirectory $officeRun -Session $officeSession -ConnectionPasscode 'fixture-passcode' }
+    catch { $failed = $_.Exception.Message -like '*changed during preparation*' }
+    if (-not $failed -or $global:deployRAppTest.calls.Count) { throw 'Office upload ignored a change during WIM capture.' }
+    Write-Host 'PASS: Office API creation, preflight, build checks, tags, overwrite, append, and concurrent-change guard'
     $global:deployRAppTest.item = [pscustomobject]@{
         id = 'a0b0c0d0-0000-0000-0000-000000000001'; name = '7-Zip'; contentItemType = 'Folder'
         contentItemPurpose = 'Application'; description = 'Application version: 1.2.2'; tags = @('existing-item')
@@ -449,6 +481,12 @@ function Invoke-DeployRRestMethod {
         $global:officeTest.writes.Count -ne $dashboardWritesBefore) {
         throw 'Passcode-only application upload did not create an isolated, verified in-development version.'
     }
+    $appTrace = Get-Content -LiteralPath (Join-Path $appRun 'commands.log') -Raw
+    if ($appTrace -match 'fixture-passcode' -or $appTrace -notmatch 'Connect-DeployR -Url .* -Passcode \(Read-Host' -or
+        $appTrace -notmatch 'New-DeployRContentItemVersion -ContentItemId' -or $appTrace -notmatch 'Invoke-DeployRRestMethod -RelativeUri' -or
+        $appTrace -notmatch 'Set-DeployRMetadata -Type ContentItemVersion') {
+        throw 'Application upload did not record its DeployR commands without exposing the passcode.'
+    }
     foreach ($sameOrOlder in @('1.2.3', '1.2.2')) {
         $request.applicationVersion = $sameOrOlder
         $request | ConvertTo-Json | Set-Content (Join-Path $appRun 'request.json')
@@ -504,6 +542,44 @@ function Invoke-DeployRRestMethod {
     catch { $failed = $_.Exception.Message -like '*tags must be text*' }
     if (-not $failed -or $global:deployRAppTest.calls.Count -ne $writesBeforeInvalid) { throw 'Invalid tags caused server writes.' }
     Write-Host 'PASS: passcode-only application preflight/upload, new-version isolation, overwrite policy, and validation'
+    # Interactive checks compare builds of the selected architecture/language; untagged older uploads still count.
+    $global:deployRAppTest.item.versions = @(
+        [pscustomobject]@{ versionNo = 1; status = 'Active'; description = 'Application version: 2.0'
+            contentSize = 100; installationCommandLine = 'x64-command'; tags = @('Windows', 'x64', 'en-US') },
+        [pscustomobject]@{ versionNo = 2; status = 'Active'; description = 'Application version: 1.5'
+            contentSize = 100; installationCommandLine = 'legacy-command'; tags = @('Windows') }
+    )
+    foreach ($case in @(
+        @{ Architecture = 'x64'; Language = 'en-US'; Expected = '2.0.0.0' }, @{ Architecture = 'arm64'; Language = ''; Expected = '1.5.0.0' },
+        @{ Architecture = 'x64'; Language = 'de'; Expected = '1.5.0.0' }, @{ Architecture = ''; Language = ''; Expected = '2.0.0.0' }
+    )) {
+        @{ server = $request.server; modulePath = $module; name = '7-Zip'; architecture = $case.Architecture; language = $case.Language } |
+            ConvertTo-Json | Set-Content (Join-Path $appRun 'request.json')
+        & $worker -Action ApplicationCheck -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+        $check = Get-Content (Join-Path $appRun 'result.json') -Raw | ConvertFrom-Json
+        if ($check.uploadedBuild -ne $case.Expected) {
+            throw "Interactive check for '$($case.Architecture)'/'$($case.Language)' reported $($check.uploadedBuild), expected $($case.Expected)."
+        }
+    }
+    $request.architecture = 'arm64'
+    $request.applicationVersion = '1.6'
+    $request.itemTags = @()
+    $request | ConvertTo-Json | Set-Content (Join-Path $appRun 'request.json')
+    & $worker -Action ApplicationUpload -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $result = Get-Content (Join-Path $appRun 'result.json') -Raw | ConvertFrom-Json
+    $armVersion = $global:deployRAppTest.item.versions | Where-Object versionNo -eq 3
+    if ($result.skipped -or $result.version -ne 3 -or 'arm64' -notin $armVersion.tags -or $armVersion.description -ne '1.6') {
+        throw 'An older build for a newly selected architecture was skipped because another architecture had a newer build.'
+    }
+    $request.architecture = 'ia64'
+    $request | ConvertTo-Json | Set-Content (Join-Path $appRun 'request.json')
+    $writesBeforeInvalid = $global:deployRAppTest.calls.Count
+    $failed = $false
+    try { & $worker -Action ApplicationCheck -WorkDirectory $appRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode' }
+    catch { $failed = $_.Exception.Message -like '*Invalid application architecture or language*' }
+    if (-not $failed -or $global:deployRAppTest.calls.Count -ne $writesBeforeInvalid) { throw 'An unsupported architecture was accepted by the application check.' }
+    $request.architecture = 'x64'
+    Write-Host 'PASS: interactive application checks compare the selected architecture/language and still count untagged older uploads'
     $global:deployRAppTest.item.name = 'Renamed existing application'
     $global:deployRAppTest.item.tags = @('Windows', 'x64', 'retain-item')
     $global:deployRAppTest.item.versions = @(
@@ -690,7 +766,7 @@ function Invoke-DeployRRestMethod {
 
     $stifleRWorkerRoot = Join-Path $root 'stifler-worker'
     New-Item -ItemType Directory -Path $stifleRWorkerRoot | Out-Null
-    foreach ($name in @('CompanionWorker.ps1', 'CompanionClient.ps1', 'CompanionProductUpdates.ps1', 'CompanionStifleRClient.ps1')) {
+    foreach ($name in @('CompanionWorker.ps1', 'CompanionClient.ps1', 'CompanionCommandTrace.ps1', 'CompanionProductUpdates.ps1', 'CompanionStifleRClient.ps1')) {
         Copy-Item -LiteralPath (Join-Path (Split-Path $worker) $name) -Destination (Join-Path $stifleRWorkerRoot $name)
     }
     @'
@@ -779,6 +855,156 @@ function Assert-TwoPintInstaller { param([string]$Path) }
     catch { $failed = $_.Exception.Message -like '*older than the uploaded client*' }
     if (-not $failed -or $global:deployRAppTest.calls.Count -ne 0) { throw 'A known newer StifleR client was downgraded.' }
     Write-Host 'PASS: StifleR creation, same-version settings updates, latest (non-v1) overwrite/append, statuses, older-version/tag preservation, and stale-content guards'
+
+    $global:deployRAppTest.item = $null
+    $global:deployRAppTest.calls.Clear()
+    $wingetFolder = Join-Path $root 'winget-content'
+    New-Item -ItemType Directory -Path $wingetFolder | Out-Null
+    'fixture installer' | Set-Content -LiteralPath (Join-Path $wingetFolder 'fixture.exe')
+    $wingetRun = Join-Path $root 'winget-run'
+    New-Item -ItemType Directory -Path $wingetRun | Out-Null
+    $wingetRequest = @{
+        server = 'https://example.test:7443'; modulePath = $module; name = 'Example WinGet App'
+        wingetPackageId = 'Contoso.FixtureApp'; applicationVersion = '4.2.0-beta.1'
+        architecture = 'arm64'; existingId = ''; expectedUploadedBuild = ''
+        contentFolder = $wingetFolder; installerFile = 'fixture.exe'
+        installationCommand = '"fixture.exe" /S'; sha256 = (Get-FileHash -LiteralPath (Join-Path $wingetFolder 'fixture.exe')).Hash
+        createNewVersion = $true; itemTags = @(); versionTags = @()
+    }
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    & $worker -Action WinGetCheck -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $wingetCheck = Get-Content -LiteralPath (Join-Path $wingetRun 'result.json') -Raw | ConvertFrom-Json
+    if ($wingetCheck.id -ne '' -or $wingetCheck.uploadedBuild -ne '' -or
+        $wingetCheck.duplicate -or $wingetCheck.identityConflict) {
+        throw 'WinGet preflight did not report a new package with no existing versions.'
+    }
+    $validWingetName = $wingetRequest.name
+    foreach ($invalidName in @("Bad`nApp [Contoso.FixtureApp]", ('N' * 257))) {
+        $wingetRequest.name = $invalidName
+        $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+        $global:deployRAppTest.calls.Clear()
+        $failed = $false
+        try { & $worker -Action WinGetCheck -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode' }
+        catch {
+            $failed = if ($invalidName -match '[\p{Cc}]') {
+                $_.Exception.Message -like '*control characters*'
+            } else {
+                $_.Exception.Message -like '*256 characters*'
+            }
+        }
+        if (-not $failed -or @($global:deployRAppTest.calls | Where-Object { $_ -ne 'connect' }).Count -gt 0) {
+            throw 'WinGet accepted an unsafe/overlong name or read metadata before rejecting it.'
+        }
+    }
+    $wingetRequest.name = $validWingetName
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    $validWingetHash = $wingetRequest.sha256
+    $wingetRequest.sha256 = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    $failed = $false
+    try { & $worker -Action WinGetUpload -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode' }
+    catch { $failed = $_.Exception.Message -like '*changed after manifest verification*' }
+    if (-not $failed -or $global:deployRAppTest.calls -contains 'create-item') {
+        throw 'WinGet upload did not reject a changed installer hash before creating server metadata.'
+    }
+    $wingetRequest.sha256 = $validWingetHash
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    $global:deployRAppTest.calls.Clear()
+    $global:deployRAppTest.verifyWinGetLease = $true
+    $global:deployRAppTest.leaseBlocked = $false
+    & $worker -Action WinGetUpload -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $wingetResult = Get-Content -LiteralPath (Join-Path $wingetRun 'result.json') -Raw | ConvertFrom-Json
+    $wingetVersion = $global:deployRAppTest.item.versions | Select-Object -First 1
+    if ($wingetResult.version -ne 1 -or $wingetResult.status -ne 'In Development' -or
+        $global:deployRAppTest.item.description -notmatch 'WinGet package ID: Contoso\.FixtureApp' -or
+        @($global:deployRAppTest.item.tags).Count -ne 0 -or
+        $wingetVersion.description -ne 'WinGet version: 4.2.0-beta.1' -or
+        $wingetVersion.status -notin @('2', 'In_Development') -or
+        @($wingetVersion.tags).Count -ne 2 -or 'Windows' -notin $wingetVersion.tags -or
+        'arm64' -notin $wingetVersion.tags -or
+        $wingetVersion.installationCommandLine -ne '"fixture.exe" /S' -or
+        -not $global:deployRAppTest.leaseBlocked -or
+        $global:deployRAppTest.calls -notcontains 'upload:1') {
+        throw 'WinGet upload did not create an In Development version with Windows/architecture tags and the opaque version text.'
+    }
+    $global:deployRAppTest.verifyWinGetLease = $false
+    Write-Host 'PASS: WinGet preflight and append-only opaque-version upload keep packages In Development'
+
+    $wingetVersion.tags = @($wingetVersion.tags) + 'CustomTag'
+    $wingetRequest.existingId = $global:deployRAppTest.item.id
+    $wingetRequest.architecture = 'x64'
+    $wingetRequest.applicationVersion = '4.2.0-beta.1'
+    $wingetRequest.expectedUploadedBuild = ''
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    & $worker -Action WinGetCheck -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $x64Check = Get-Content -LiteralPath (Join-Path $wingetRun 'result.json') -Raw | ConvertFrom-Json
+    if ($x64Check.duplicate -or $x64Check.identityConflict -or $x64Check.uploadedBuild -ne '') {
+        throw 'WinGet treated an arm64 upload as a duplicate or uploaded build for x64.'
+    }
+    & $worker -Action WinGetUpload -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $x64Version = $global:deployRAppTest.item.versions | Where-Object { [int]$_.versionNo -eq 2 }
+    if ($null -eq $x64Version -or 'Windows' -notin $x64Version.tags -or 'x64' -notin $x64Version.tags) {
+        throw 'WinGet did not append the same version for a different architecture with architecture tags.'
+    }
+    $wingetRequest.architecture = 'arm64'
+    $wingetRequest.expectedUploadedBuild = '4.2.0-beta.1'
+    $wingetRequest.applicationVersion = 'v5.0-rc'
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    & $worker -Action WinGetUpload -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $appendedWinGetVersion = $global:deployRAppTest.item.versions | Where-Object { [int]$_.versionNo -eq 3 }
+    if ($global:deployRAppTest.item.versions.Count -ne 3 -or
+        $appendedWinGetVersion.description -ne 'WinGet version: v5.0-rc') {
+        throw 'WinGet upload replaced existing content or rejected a nonnumeric package version.'
+    }
+    $global:deployRAppTest.calls.Clear()
+    $wingetRequest.applicationVersion = '6.0'
+    $wingetRequest.expectedUploadedBuild = '4.2.0-beta.1'
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    $failed = $false
+    try { & $worker -Action WinGetUpload -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode' }
+    catch { $failed = $_.Exception.Message -like '*changed after preflight*' }
+    if (-not $failed -or $global:deployRAppTest.calls -contains 'create-version:4' -or
+        $global:deployRAppTest.calls -contains 'upload:4') {
+        throw 'WinGet upload did not reject a stale uploadedBuild snapshot before writing.'
+    }
+    $wingetRequest.applicationVersion = 'v5.0-rc'
+    $wingetRequest.expectedUploadedBuild = 'v5.0-rc'
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    $global:deployRAppTest.calls.Clear()
+    & $worker -Action WinGetCheck -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $duplicateCheck = Get-Content -LiteralPath (Join-Path $wingetRun 'result.json') -Raw | ConvertFrom-Json
+    if (-not $duplicateCheck.duplicate -or $duplicateCheck.identityConflict -or
+        $duplicateCheck.uploadedBuild -ne 'v5.0-rc') {
+        throw 'WinGet preflight did not flag an already uploaded opaque version.'
+    }
+    $failed = $false
+    try { & $worker -Action WinGetUpload -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode' }
+    catch { $failed = $_.Exception.Message -like '*already uploaded*' }
+    if (-not $failed -or $global:deployRAppTest.calls -contains 'create-version:4') {
+        throw 'WinGet duplicate upload was not stopped before writes.'
+    }
+
+    $wingetRequest.applicationVersion = '6.0'
+    $wingetRequest.expectedUploadedBuild = 'v5.0-rc'
+    $wingetRequest.installationCommand = '"fixture.exe" /S & whoami'
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    $global:deployRAppTest.calls.Clear()
+    $failed = $false
+    try { & $worker -Action WinGetUpload -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode' }
+    catch { $failed = $_.Exception.Message -like '*unsafe or unsupported*' }
+    if (-not $failed -or $global:deployRAppTest.calls -contains 'create-version:4') {
+        throw 'WinGet upload accepted unsafe installer switches or wrote server metadata.'
+    }
+
+    $global:deployRAppTest.item.description = 'Generated by DeployR Companion'
+    $wingetRequest | ConvertTo-Json | Set-Content (Join-Path $wingetRun 'request.json')
+    & $worker -Action WinGetCheck -WorkDirectory $wingetRun -Session $applicationSession -ConnectionPasscode 'fixture-passcode'
+    $collision = Get-Content -LiteralPath (Join-Path $wingetRun 'result.json') -Raw | ConvertFrom-Json
+    if ($collision.duplicate -or -not $collision.identityConflict -or $collision.id -ne '' -or
+        $global:deployRAppTest.calls -contains 'create-version:4') {
+        throw 'WinGet preflight did not distinguish a name-only identity collision from an uploaded duplicate.'
+    }
+    Write-Host 'PASS: WinGet duplicate and stale checks, platform/architecture tags, safe switches, and identity-conflict reporting'
 }
 finally {
     Remove-Item Function:\global:Get-Service -ErrorAction SilentlyContinue

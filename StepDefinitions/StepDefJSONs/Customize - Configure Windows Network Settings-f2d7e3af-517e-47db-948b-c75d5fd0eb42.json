@@ -1,1 +1,73 @@
-{"id":"f2d7e3af-517e-47db-948b-c75d5fd0eb42","name":"Customize - Configure Windows Network Settings","description":"This will enable different items in Windows Networking","typeName":"Windows Customization","versions":[{"id":"ae812238-3e94-4a8c-a234-c48c948f0731","stepDefinitionId":"f2d7e3af-517e-47db-948b-c75d5fd0eb42","versionNo":1,"status":"Active","description":"Optionally enables Remote Desktop, ICMP echo firewall rules and Windows location services.","options":[{"name":"content","displayName":"content","description":"content","required":true,"defaultValue":"d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab:1","type":"Content","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"scriptName","displayName":"scriptName","description":"scriptName","required":true,"defaultValue":"Set-WinNetworkSettings.ps1","type":"Script","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"EnableRDP","displayName":"Enable RDP","description":"This will set the proper registry value and firewall settings to enable RDP","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"EnableICMP","displayName":"Enable ICMP","description":"Opens the Firewall ports to enable Ping (ICMP) on the device.","required":true,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"EnableLocationServices","displayName":"Enable Location Services","description":"This will enable the Location Services to auto set your timezone.","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]}],"validators":null,"createdDate":1785965240,"lastModifiedDate":1785965240}],"versionsCount":0,"createdDate":1785965240,"lastModifiedDate":1785965240,"readOnly":false,"tags":null}
+{
+  "id": "f2d7e3af-517e-47db-948b-c75d5fd0eb42",
+  "name": "Customize - Configure Windows Network Settings",
+  "description": "This will enable different items in Windows Networking",
+  "typeName": "Windows Customization",
+  "versions": [
+    {
+      "id": "ae812238-3e94-4a8c-a234-c48c948f0731",
+      "stepDefinitionId": "f2d7e3af-517e-47db-948b-c75d5fd0eb42",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Optionally enables Remote Desktop, ICMP echo firewall rules and Windows location services.",
+      "options": [
+        {
+          "name": "scriptName",
+          "displayName": "scriptName",
+          "description": "scriptName",
+          "required": true,
+          "defaultValue": "# Set-WinNetworkSettings.ps1\r\n\r\nif ($env:SystemDrive -eq \"X:\"){\r\n    Write-Host \"Running in WinPE, this step requires a full Windows environment to run properly.\"\r\n    exit 0\r\n}\r\n\r\nImport-Module DeployR.Utility\r\n\r\n\r\n# Variables - Set these to $true or $false as needed\r\n[string]$EnableRDP = ${TSEnv:EnableRDP}\r\n[string]$EnableICMP = ${TSEnv:EnableICMP}\r\n[string]$EnableLocationServices = ${TSEnv:EnableLocationServices}\r\n\r\n# Write out which script is running, and the variables being used\r\nwrite-host \"===================================================================\"\r\nwrite-host \"Set-WinNetworkSettings Script\" \r\nwrite-host \"Reporting Variables:\"\r\nwrite-host \"EnableRDP: $EnableRDP\"  \r\nwrite-host \"EnableICMP: $EnableICMP\"\r\n\r\n\r\n# Enable RDP if requested\r\nif ($EnableRDP -eq \"True\") {\r\n    Write-Host \"Enabling RDP...\"\r\n    # Enable Remote Desktop\r\n    Set-ItemProperty -Path 'HKLM:\\System\\CurrentControlSet\\Control\\Terminal Server' -Name 'fDenyTSConnections' -Value 0  | Out-Null\r\n    # Enable RDP firewall rule\r\n    Enable-NetFirewallRule -DisplayGroup \"Remote Desktop\"\r\n}\r\n\r\n# Enable ICMP (Ping) if requested\r\nif ($EnableICMP -eq \"True\") {\r\n    Write-Host \"Enabling ICMP (Ping)...\"\r\n# Run as Administrator\r\n# Enable ICMP Echo Request (Ping) for both IPv4 and IPv6\r\n\r\n# Enable ICMPv4-In\r\nNew-NetFirewallRule -DisplayName \"Allow ICMPv4-In\" -Protocol ICMPv4 -IcmpType 8 -Action Allow -Profile Any -Enabled True  | Out-Null\r\n\r\n# Enable ICMPv6-In\r\nNew-NetFirewallRule -DisplayName \"Allow ICMPv6-In\" -Protocol ICMPv6 -IcmpType 8 -Action Allow -Profile Any -Enabled True  | Out-Null\r\n\r\nWrite-Host \"ICMP (Ping) has been enabled in Windows Firewall for both IPv4 and IPv6\"\r\n}\r\n\r\n\r\nif ($EnableLocationServices -eq \"true\") {\r\n    if ($env:SystemDrive -eq \"X:\"){\r\n        Write-Output \"Running in WinPE, Mounting offline Registry to enable Location Services...\"\r\n        #Mounting the Offline Software Hive\r\n        [GC]::Collect()\r\n        Start-Sleep -Milliseconds 500\r\n        $offlineSoftwareHive = \"S:\\Windows\\System32\\config\\SOFTWARE\"\r\n        REG LOAD HKLM\\OfflineSoftware $offlineSoftwareHive\r\n        Write-Host \"Creating Registry Key: HKLM:\\OfflineSoftware\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\location\"\r\n        New-Item -path \"HKLM:\\OfflineSoftware\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\location\" -Force -ItemType directory | Out-Null\r\n        write-host \"Setting Registry Value: HKLM:\\OfflineSoftware\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\location Value to Allow\"\r\n        Set-ItemProperty -Path \"HKLM:\\OfflineSoftware\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\location\" -Name \"Value\" -Type \"String\" -Value \"Allow\" -Force\r\n\t    write-host \"Creating Registry Key: HKLM:\\OfflineSoftware\\Microsoft\\Windows NT\\CurrentVersion\\Sensor\\Overrides\\{BFA794E4-F964-4FDB-90F6-51056BFE4B44}\"\r\n        New-Item -path \"HKLM:\\OfflineSoftware\\Microsoft\\Windows NT\\CurrentVersion\\Sensor\\Overrides\\{BFA794E4-F964-4FDB-90F6-51056BFE4B44}\" -Force -ItemType directory | Out-Null\r\n        Write-Host \"Setting Registry Value: HKLM:\\OfflineSoftware\\Microsoft\\Windows NT\\CurrentVersion\\Sensor\\Overrides\\{BFA794E4-F964-4FDB-90F6-51056BFE4B44} SensorPermissionState to 1\"\r\n        Set-ItemProperty -Path \"HKLM:\\OfflineSoftware\\Microsoft\\Windows NT\\CurrentVersion\\Sensor\\Overrides\\{BFA794E4-F964-4FDB-90F6-51056BFE4B44}\" -Name \"SensorPermissionState\" -Type \"DWord\" -Value 1 -Force\r\n        #unload the offline registry hive\r\n        [GC]::Collect()\r\n        REG UNLOAD HKLM\\OfflineSoftware\r\n        Start-Sleep -Milliseconds 500\r\n        [GC]::Collect()\r\n    }\r\n    else{\r\n            Write-Output \"Enabling Location Services...\"\r\n\t# Enable location services so the time zone will be set automatically (even when skipping the privacy page in OOBE) when an administrator signs in\r\n\tSet-ItemProperty -Path \"HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\location\" -Name \"Value\" -Type \"String\" -Value \"Allow\" -Force\r\n\tSet-ItemProperty -Path \"HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Sensor\\Overrides\\{BFA794E4-F964-4FDB-90F6-51056BFE4B44}\" -Name \"SensorPermissionState\" -Type \"DWord\" -Value 1 -Force\r\n\tStart-Service -Name \"lfsvc\" -ErrorAction SilentlyContinue\r\n    Write-Output \"Location Services enabled.\"\r\n    }\r\n}\r\nWrite-Host \"Network settings updated.\"\r\nwrite-host \"===================================================================\"",
+          "type": "Script",
+          "contentItemPurpose": "Other",
+          "hidden": true,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "EnableRDP",
+          "displayName": "Enable RDP",
+          "description": "This will set the proper registry value and firewall settings to enable RDP",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "EnableICMP",
+          "displayName": "Enable ICMP",
+          "description": "Opens the Firewall ports to enable Ping (ICMP) on the device.",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "EnableLocationServices",
+          "displayName": "Enable Location Services",
+          "description": "This will enable the Location Services to auto set your timezone.",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": true,
+          "validations": [],
+          "dropdownOptions": []
+        }
+      ],
+      "validators": null,
+      "createdDate": 1785965240,
+      "lastModifiedDate": 1785965240
+    }
+  ],
+  "versionsCount": 0,
+  "createdDate": 1785965240,
+  "lastModifiedDate": 1785965240,
+  "readOnly": false,
+  "tags": null
+}

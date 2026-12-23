@@ -1,0 +1,14 @@
+D:\GitHub\DeployRCompanion\CompanionApp\Tests\WinGetLogic\bin\Debug\net10.0\WinGetLogic.Tests.exe
+D:\GitHub\DeployRCompanion\CompanionApp\Tests\WinGetLogic\bin\Debug\net10.0\WinGetLogic.Tests.deps.json
+D:\GitHub\DeployRCompanion\CompanionApp\Tests\WinGetLogic\bin\Debug\net10.0\WinGetLogic.Tests.runtimeconfig.json
+D:\GitHub\DeployRCompanion\CompanionApp\Tests\WinGetLogic\bin\Debug\net10.0\WinGetLogic.Tests.dll
+D:\GitHub\DeployRCompanion\CompanionApp\Tests\WinGetLogic\bin\Debug\net10.0\WinGetLogic.Tests.pdb
+D:\GitHub\DeployRCompanion\CompanionApp\Tests\WinGetLogic\obj\Debug\net10.0\WinGetLogic.Tests.GeneratedMSBuildEditorConfig.editorconfig
+D:\GitHub\DeployRCompanion\CompanionApp\Tests\WinGetLogic\obj\Debug\net10.0\WinGetLogic.Tests.AssemblyInfoInputs.cache
+D:\GitHub\DeployRCompanion\CompanionApp\Tests\WinGetLogic\obj\Debug\net10.0\WinGetLogic.Tests.AssemblyInfo.cs
+D:\GitHub\DeployRCompanion\CompanionApp\Tests\WinGetLogic\obj\Debug\net10.0\WinGetLogic.Tests.csproj.CoreCompileInputs.cache
+D:\GitHub\DeployRCompanion\CompanionApp\Tests\WinGetLogic\obj\Debug\net10.0\WinGetLogic.Tests.dll
+D:\GitHub\DeployRCompanion\CompanionApp\Tests\WinGetLogic\obj\Debug\net10.0\refint\WinGetLogic.Tests.dll
+D:\GitHub\DeployRCompanion\CompanionApp\Tests\WinGetLogic\obj\Debug\net10.0\WinGetLogic.Tests.pdb
+D:\GitHub\DeployRCompanion\CompanionApp\Tests\WinGetLogic\obj\Debug\net10.0\WinGetLogic.Tests.genruntimeconfig.cache
+D:\GitHub\DeployRCompanion\CompanionApp\Tests\WinGetLogic\obj\Debug\net10.0\ref\WinGetLogic.Tests.dll

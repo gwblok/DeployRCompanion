@@ -1,0 +1,98 @@
+{
+  "id": "728486c3-35c0-425a-ab83-d8f7c9c1bd8d",
+  "name": "Remove Startup Entries",
+  "description": "Removes programs that start at sign-in, from the Run and RunOnce keys and the Startup folders, for all users and each user (Default too), when their name or command matches the include patterns and not the exclude patterns. Runs in Windows PE (after Apply OS) or the full OS.",
+  "readOnly": false,
+  "typeName": "RemoveStartupEntries",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "40b518d5-2b77-462c-bbe9-99186d8eb84f",
+      "stepDefinitionId": "728486c3-35c0-425a-ab83-d8f7c9c1bd8d",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "StartupEntriesInclude",
+          "displayName": "Include (Regex)",
+          "description": "Entries to remove, one regex per line, tried on the name and the command (e.g. ^OneDriveSetup$)",
+          "required": true,
+          "defaultValue": "",
+          "type": "LargeText"
+        },
+        {
+          "name": "StartupEntriesExclude",
+          "displayName": "Exclude (Regex)",
+          "description": "Entries to keep even when they match Include, one regex per line",
+          "required": false,
+          "defaultValue": "",
+          "type": "LargeText"
+        },
+        {
+          "name": "StartupEntriesAllUsersRun",
+          "displayName": "All Users Run Keys",
+          "description": "Run and RunOnce for every user, 64-bit and 32-bit, and the policy Run key",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "StartupEntriesUserRun",
+          "displayName": "User Run Keys",
+          "description": "Each user's own Run, RunOnce and policy Run keys, Default too",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "StartupEntriesAllUsersFolder",
+          "displayName": "All Users Startup Folder",
+          "description": "The Startup folder every user shares",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "StartupEntriesUserFolders",
+          "displayName": "User Startup Folders",
+          "description": "Each user's own Startup folder, Default too",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "StartupEntriesPreviewOnly",
+          "displayName": "Preview Only",
+          "description": "Log what would be removed without removing anything",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "StartupEntriesContinueOnError",
+          "displayName": "Continue on Error",
+          "description": "An entry that can't be removed is a warning, and the rest are still removed",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "RemoveStartupEntries.ps1",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1796664017,
+      "lastModifiedDate": 1796664017
+    }
+  ],
+  "createdDate": 1796664017,
+  "lastModifiedDate": 1796664017
+}

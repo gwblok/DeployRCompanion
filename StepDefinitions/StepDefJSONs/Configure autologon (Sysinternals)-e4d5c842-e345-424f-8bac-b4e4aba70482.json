@@ -1,0 +1,83 @@
+{
+  "id": "e4d5c842-e345-424f-8bac-b4e4aba70482",
+  "name": "Configure autologon (Sysinternals)",
+  "description": "Configures Windows to sign in automatically using Sysinternals Autologon, which stores the password encrypted. Runs in the full OS.",
+  "readOnly": false,
+  "typeName": "Autologon",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "7ca1b17e-8198-4ed0-aaca-9c672b7168f8",
+      "stepDefinitionId": "e4d5c842-e345-424f-8bac-b4e4aba70482",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "AutologonUserName",
+          "displayName": "User name",
+          "description": "Account to sign in as, %Variables% allowed",
+          "required": true,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "AutologonDomain",
+          "displayName": "Domain",
+          "description": "Domain of the account, blank for a local account on this computer",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "AutologonSecretName",
+          "displayName": "Password secret name",
+          "description": "Name of a DeployR secret holding the password (preferred)",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "AutologonPassword",
+          "displayName": "Password",
+          "description": "Used when no secret name is set; shown in the console, never logged",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "AutologonCount",
+          "displayName": "Number of logons",
+          "description": "Stop after this many automatic logons, blank or 0 for no limit",
+          "required": false,
+          "defaultValue": "",
+          "type": "Number"
+        },
+        {
+          "name": "AutologonContent",
+          "displayName": "Autologon content",
+          "description": "Autologon per architecture (the Sysinternals Autologon content item)",
+          "required": true,
+          "defaultValue": "",
+          "type": "Content",
+          "contentItemPurpose": "Other"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "Write-Host \"Configure autologon (Sysinternals)\"\r\n\r\nImport-Module DeployR.Utility\r\n\r\n$ErrorActionPreference = \"Stop\"\r\n\r\n# Autologon stores the password for the running Windows, so this can't run in Windows PE\r\nif (Test-Path \"HKLM:\\System\\CurrentControlSet\\Control\\MiniNT\") {\r\n\tthrow \"This step only runs in the full OS. Put it after Reboot.\"\r\n}\r\n\r\n# Resolve-DeployRVariables won't take an empty string, and blank options are allowed\r\nfunction Resolve-Option($value) {\r\n\tif ([string]::IsNullOrWhiteSpace($value)) {\r\n\t\treturn \"\"\r\n\t}\r\n\treturn Resolve-DeployRVariables $value\r\n}\r\n\r\n# Quote one command-line argument the way Windows programs parse them (quotes and trailing backslashes escaped)\r\nfunction ConvertTo-Argument($value) {\r\n\t$escaped = [regex]::Replace($value, '(\\\\*)\"', { param($match) $match.Groups[1].Value * 2 + '\\\"' })\r\n\t$escaped = [regex]::Replace($escaped, '(\\\\+)$', { param($match) $match.Groups[1].Value * 2 })\r\n\treturn \"`\"$escaped`\"\"\r\n}\r\n\r\n$userName = Resolve-Option ${TSEnv:AutologonUserName}\r\n$domain = Resolve-Option ${TSEnv:AutologonDomain}\r\nif ([string]::IsNullOrWhiteSpace($userName)) {\r\n\tthrow \"No user name specified.\"\r\n}\r\nif ([string]::IsNullOrWhiteSpace($domain)) {\r\n\t$domain = $env:COMPUTERNAME\r\n}\r\n\r\n# The password comes from a DeployR secret when one is named, otherwise from the step's password option.\r\n# Option names containing PASSWORD or SECRET are never logged by DeployR, and the value is never written here.\r\n$secretName = Resolve-Option ${TSEnv:AutologonSecretName}\r\nif (-not [string]::IsNullOrWhiteSpace($secretName)) {\r\n\ttry {\r\n\t\t$securePassword = Get-Secret -Vault DeployR -Name $secretName -ErrorAction Stop\r\n\t} catch {\r\n\t\tthrow \"Unable to read DeployR secret '$secretName': $($_.Exception.Message)\"\r\n\t}\r\n\tif ($securePassword -isnot [securestring]) {\r\n\t\tthrow \"DeployR secret '$secretName' is not a password (string) secret.\"\r\n\t}\r\n\t$password = (New-Object -TypeName 'System.Net.NetworkCredential' -ArgumentList \"\", $securePassword).Password\r\n\t$passwordSource = \"DeployR secret '$secretName'\"\r\n} else {\r\n\t$password = ${TSEnv:AutologonPassword}\r\n\t$passwordSource = \"the step's password option\"\r\n}\r\nif ([string]::IsNullOrEmpty($password)) {\r\n\tthrow \"No password: set a secret name or a password.\"\r\n}\r\n\r\n# Find Autologon for this architecture in the content item\r\nswitch ($env:PROCESSOR_ARCHITECTURE) {\r\n\t\"ARM64\" { $architecture = \"arm64\"; $exeName = \"Autologon64a.exe\" }\r\n\t\"x86\" { $architecture = \"x86\"; $exeName = \"Autologon.exe\" }\r\n\tdefault { $architecture = \"x64\"; $exeName = \"Autologon64.exe\" }\r\n}\r\n$contentFolder = ${TSEnv:_Content-AutologonContent}\r\nif (-not [string]::IsNullOrWhiteSpace($contentFolder)) {\r\n\t# The content has one folder per architecture; a plain extracted zip works too\r\n\t$exePath = Join-Path -Path $contentFolder -ChildPath \"$architecture\\$exeName\"\r\n\tif (-not (Test-Path -Path $exePath -PathType Leaf)) {\r\n\t\t$exePath = Get-ChildItem -Path $contentFolder -Filter $exeName -Recurse -File | Select-Object -First 1 -ExpandProperty FullName\r\n\t}\r\n\tif ($null -eq $exePath) {\r\n\t\tthrow \"The Autologon content has no $exeName for $architecture.\"\r\n\t}\r\n\tWrite-Host \"Using $exePath from the Autologon content ($architecture)\"\r\n} else {\r\n\t# Nothing is downloaded during a deployment: Autologon comes from content\r\n\tthrow \"No Autologon content attached. Attach the Sysinternals Autologon content item.\"\r\n}\r\n\r\n# Only run it if Microsoft signed it\r\n$signature = Get-AuthenticodeSignature -FilePath $exePath\r\nif ($signature.Status -ne \"Valid\" -or $signature.SignerCertificate.Subject -notmatch \"O=Microsoft Corporation\") {\r\n\tthrow \"$exePath is not validly signed by Microsoft (signature status: $($signature.Status)).\"\r\n}\r\nWrite-Host \"Signature checked: $($signature.SignerCertificate.Subject)\"\r\n\r\n# Configure it.  /accepteula accepts the Sysinternals licence so no dialog appears.\r\nWrite-Host \"Configuring autologon for $domain\\$userName, password from $passwordSource\"\r\n$arguments = \"/accepteula $(ConvertTo-Argument $userName) $(ConvertTo-Argument $domain) $(ConvertTo-Argument $password)\"\r\n$process = Start-Process -FilePath $exePath -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden\r\n$arguments = $null\r\n$password = $null\r\n$securePassword = $null\r\n\r\n# Check it took, rather than relying on Autologon's exit code\r\n$winlogon = \"HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\"\r\n$settings = Get-ItemProperty -Path $winlogon\r\nif ($settings.AutoAdminLogon -ne \"1\" -or $settings.DefaultUserName -ne $userName) {\r\n\tthrow \"Autologon did not configure Windows (exit code $($process.ExitCode), AutoAdminLogon = '$($settings.AutoAdminLogon)', DefaultUserName = '$($settings.DefaultUserName)').\"\r\n}\r\n\r\n# Limit the number of automatic logons, or clear an old limit\r\n$logonCount = ${TSEnv:AutologonCount}\r\nif (-not [string]::IsNullOrWhiteSpace($logonCount) -and [int]$logonCount -gt 0) {\r\n\tWrite-Host \"Limiting autologon to $logonCount logon(s)\"\r\n\tSet-ItemProperty -Path $winlogon -Name AutoLogonCount -Value ([int]$logonCount) -Type DWord\r\n} elseif ($null -ne $settings.AutoLogonCount) {\r\n\tWrite-Host \"Removing the previous autologon limit\"\r\n\tRemove-ItemProperty -Path $winlogon -Name AutoLogonCount\r\n}\r\n\r\nWrite-Host \"Autologon configured for $domain\\$userName\"\r\n$global:LASTEXITCODE = 0\r\n",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1794519941,
+      "lastModifiedDate": 1794519941
+    }
+  ],
+  "createdDate": 1794519941,
+  "lastModifiedDate": 1794519941
+}

@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.IO.Compression;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Win32;
 using DeployRCompanion;
@@ -33,13 +35,88 @@ if (args.Contains("--check-app-download"))
     return;
 }
 
+DeploymentLogTests.Run();
+if (args.Contains("--deployment-logs")) return;
+
 var root = Path.Combine(Path.GetTempPath(), $"DeployRCompanionNativeTests-{Guid.NewGuid():N}");
 Directory.CreateDirectory(root);
+var settingsKeyRoot = $"{SettingsStore.TestKeyPrefix}{Guid.NewGuid():N}";
 var oldLog = Environment.GetEnvironmentVariable("COMPANION_NATIVE_TEST_LOG");
 var log = Path.Combine(root, "connect.log");
 Environment.SetEnvironmentVariable("COMPANION_NATIVE_TEST_LOG", log);
 try
 {
+    var catalogNow = new DateTimeOffset(2026, 12, 20, 6, 0, 0, TimeSpan.Zero);
+    var catalog = JsonSerializer.Deserialize<CompanionCatalog>("""
+        {"stepDefinitions":[{"name":"A undated"},{"name":"Zulu","addedAt":"2026-12-20T05:00:00Z"},
+        {"name":"Bravo","addedAt":"2026-12-19T23:00:00-06:00"},{"name":"Old","addedAt":"2026-12-06T06:00:00Z"}]}
+        """, CompanionJson.Options)!;
+    Check(CompanionCatalog.Sort(catalog.StepDefinitions, byName: false).Select(item => item.Name)
+        .SequenceEqual(["Bravo", "Zulu", "Old", "A undated"]), "Newest catalog sort lost timestamp ties or undated entries.");
+    Check(CompanionCatalog.Sort(catalog.StepDefinitions, byName: true).Select(item => item.Name)
+        .SequenceEqual(["A undated", "Bravo", "Old", "Zulu"]), "Alphabetical catalog sort still used date order.");
+    Check(CompanionCatalog.LatestAddition(catalog.StepDefinitions, catalogNow) == catalogNow.AddHours(-1),
+        "The badge did not use the latest eligible addition.");
+    Check(CompanionCatalog.LatestAddition(catalog.StepDefinitions.Where(item => item.Name is "A undated" or "Old")
+            .Append(new CompanionDefinition { AddedAt = catalogNow.AddTicks(1) }), catalogNow) is null,
+        "The badge accepted an undated, expired, or future entry.");
+    var oldest = catalog.StepDefinitions.Single(item => item.Name == "Old");
+    Check(CompanionCatalog.LatestAddition([oldest], catalogNow.AddTicks(-1)) == oldest.AddedAt,
+        "The badge excluded an entry still inside its 14-day window.");
+
+    using (var metadataJson = JsonDocument.Parse("""
+        {"createdDate":1720555744,"contentSize":23639665,"flags":0,"tags":["Windows","x64"],
+         "installationCommandLine":"install /quiet","futureField":{"inner":[1,2]},"missing":null}
+        """))
+    {
+        var metadata = metadataJson.RootElement.EnumerateObject().ToDictionary(property => property.Name, property => property.Value);
+        var details = ContentMetadataFormatter.Format(metadata, true);
+        Check(details.Contains("1720555744") && details.Contains("23639665 B") && !details.Contains("Flags:") &&
+            details.Contains("Windows, x64") && details.Contains("install /quiet") &&
+            details.Contains("\"inner\"") && details.Contains("Missing: N/A"),
+            "Content details lost a date, size, tags, command, unknown nested field, or null.");
+        using var compactJson = JsonDocument.Parse("""
+            {"id":"item-id","name":"Item name","readOnly":false,"flags":1,"description":"Item description"}
+            """);
+        var compactDetails = ContentMetadataFormatter.Format(compactJson.RootElement.EnumerateObject()
+            .ToDictionary(property => property.Name, property => property.Value), true);
+        Check(compactDetails == "ID: item-id\nDescription: Item description",
+            "Item details repeated the heading or included hidden fields or excess spacing.");
+        using var versionJson = JsonDocument.Parse("""
+            {"id":"version-id","contentItemId":"item-id","versionNo":1,"status":"Active",
+             "tags":["production"],"readOnly":false,"flags":1,"description":"Version description"}
+            """);
+        var versionDetails = ContentMetadataFormatter.Format(versionJson.RootElement.EnumerateObject()
+            .ToDictionary(property => property.Name, property => property.Value), false);
+        Check(versionDetails == "ID: version-id\nDescription: Version description",
+            "Version details repeated the item ID or version header, or included hidden fields.");
+        Check(new ContentEditTarget { Status = "Active", VersionNo = 1 }.IsActive &&
+            !new ContentEditTarget { Status = "0", VersionNo = 1 }.CanActivate &&
+            !new ContentEditTarget { Status = "In_Development", VersionNo = 1 }.IsActive,
+            "Active content version status was not recognized.");
+        using var edgeCases = JsonDocument.Parse("""{"tags":null,"createdDate":9223372036854775807,"lastModifiedDate":"not-a-date"}""");
+        var edgeDetails = ContentMetadataFormatter.Format(edgeCases.RootElement.EnumerateObject()
+            .ToDictionary(property => property.Name, property => property.Value), true);
+        Check(edgeDetails.Contains("Content item tags: None") && edgeDetails.Contains("9223372036854775807") &&
+            edgeDetails.Contains("not-a-date"), "Null tags or invalid dates were not displayed accurately.");
+    }
+    var editGroup = new ContentEditGroup(new ContentEditTarget { ContentId = "item" },
+        [new ContentEditTarget { ContentId = "item", VersionNo = 1 }, new ContentEditTarget { ContentId = "item", VersionNo = 2 }]);
+    var selectionChanges = 0;
+    editGroup.SelectionChanged += (_, _) => selectionChanges++;
+    editGroup.SelectAllVersions(true);
+    Check(editGroup.AllVersionsSelected == true && !editGroup.Item.Selected && editGroup.Versions.All(version => version.Selected),
+        "Selecting all versions also selected item tags or missed a version.");
+    editGroup.Versions[0].Selected = false;
+    Check(!editGroup.AllVersionsSelected && editGroup.AllVersionsLabel.Contains("1 of 2 selected") && selectionChanges == 3,
+        "A partial version selection was not reported.");
+    editGroup.Item.Selected = true;
+    editGroup.SelectAllVersions(false);
+    Check(editGroup.Item.Selected && editGroup.AllVersionsSelected == false && editGroup.Versions.All(version => !version.Selected),
+        "Clearing all versions changed item selection or left a version selected.");
+    var emptyEditGroup = new ContentEditGroup(new ContentEditTarget { ContentId = "empty" }, []);
+    Check(!emptyEditGroup.HasVersions && emptyEditGroup.AllVersionsSelected == false,
+        "An item without versions permitted selecting versions.");
     Check(ServerConnectionDiagnostics.Hostname("https://DEPLOYR.example.test:7281", "Profile") == "deployr.example.test",
         "Home did not separate the server hostname from its URL.");
     Check(ServerConnectionDiagnostics.Hostname("", "DeployR") == "DeployR", "An unconfigured server lost its profile fallback.");
@@ -55,9 +132,22 @@ try
     catch (InvalidDataException) { invalidService = true; }
     Check(invalidService, "An invalid service status was accepted.");
     Console.WriteLine("PASS: Home hostname labeling and accurate stopped/running/paused/pending service diagnostics");
+    foreach (var (filter, purposes) in new (string, string[])[]
+    {
+        ("Application", ["Application", "1"]), ("OperatingSystem", ["OperatingSystem", "0"]),
+        ("DriverPack", ["DriverPack", "Drivers", "2"]), ("Other", ["Other", "3"])
+    })
+    {
+        foreach (var purpose in purposes)
+            Check(ContentPurpose.Matches(purpose, filter), $"Content purpose {purpose} did not match {filter}.");
+        Check(!ContentPurpose.Matches("BootImage", filter), $"Boot-image content was included in {filter}.");
+    }
+    Check(ContentPurpose.Matches("BootImage", "All") && !ContentPurpose.Matches("Application", "Other"),
+        "Content purpose filtering included the wrong items.");
     await AutomationTests.RunAsync(root);
     foreach (var app in ApplicationPackage.Catalog)
     {
+        if (app.Id == "sysinternals") continue;
         foreach (var architecture in app.Architectures)
         {
             var options = new ApplicationSettings { Architecture = architecture };
@@ -66,6 +156,11 @@ try
                 "notepad-plus-plus" => $"npp.1.2.3.Installer{(architecture == "x64" ? ".x64" : "")}.exe",
                 "7zip" => $"7z123{(architecture == "x64" ? "-x64" : "")}.msi",
                 "jiffshot" => $"Devolutions.Jiffshot-windows-{architecture}-1.2.3.msi",
+                "powertoys" => $"PowerToysSetup-1.2.3.0-{architecture}.exe",
+                "windirstat" => $"WinDirStat-{architecture}.msi",
+                "obsidian" => "Obsidian-1.2.3.exe",
+                "git" => "Git-1.2.3-64-bit.exe",
+                "brave" => "BraveBrowserStandaloneSetup.exe",
                 "paintdotnet" => $"paint.net.1.2.3.winmsi.{architecture}.zip",
                 "obs" => $"OBS-Studio-1.2.3-Windows-{architecture}-Installer.exe",
                 _ => ""
@@ -74,9 +169,14 @@ try
                 ? """{"LATEST_FIREFOX_VERSION":"1.2.3","LATEST_THUNDERBIRD_VERSION":"1.2.3"}"""
                 : app.Id == "vscode" ? $$"""{"productVersion":"1.2.3","url":"https://vscode.download.prss.microsoft.com/installer.exe","sha256hash":"{{new string('a', 64)}}"}"""
                 : app.Id == "vlc" ? "<a>vlc-1.2.3.tar.xz</a>"
+                : app.Id == "rdm" ? """<a href="https://cdn.devolutions.net/download/Setup.RemoteDesktopManager.win-x64.1.2.3.0.msi">MSI</a>"""
+                : app.Id == "chrome" ? """[{"version":"1.2.3"}]"""
+                : app.Id == "libreoffice" ? """<a href="1.2.3/">1.2.3/</a>"""
+                : app.Id == "git" ? $$"""{"tag_name":"v1.2.3.windows.1","assets":[{"name":"{{asset}}","browser_download_url":"https://github.com/git-for-windows/git/releases/download/v1.2.3.windows.1/{{asset}}","digest":"sha256:{{new string('a', 64)}}"}]}"""
+                : app.Id == "windirstat" ? $$"""{"tag_name":"release/v1.2.3","assets":[{"name":"{{asset}}","browser_download_url":"https://github.com/windirstat/windirstat/releases/download/release/v1.2.3/{{asset}}","digest":"sha256:{{new string('a', 64)}}"}]}"""
                 : $$"""{"tag_name":"v1.2.3","assets":[{"name":"{{asset}}","browser_download_url":"https://github.com/vendor/app/releases/download/v1.2.3/{{asset}}","digest":"sha256:{{new string('a', 64)}}"}]}""";
             var release = ApplicationPackage.ReadRelease(app, options, metadata);
-            Check(release.Version == "1.2.3" && release.Url.Scheme == "https", $"{app.Name} {architecture} metadata was not resolved.");
+            Check(release.Version == (app.Id is "rdm" or "powertoys" ? "1.2.3.0" : "1.2.3") && release.Url.Scheme == "https", $"{app.Name} {architecture} metadata was not resolved.");
             if (app.Id == "vlc") Check(release.Url.AbsolutePath.Contains(architecture == "x64" ? "/win64/" : "/win32/"), "VLC installer architecture was not matched.");
             if (app.Repository is not null)
             {
@@ -87,6 +187,106 @@ try
             }
         }
     }
+    var rdm = ApplicationPackage.Catalog.Single(app => app.Id == "rdm");
+    var rdmSettings = new ApplicationSettings();
+    var rdmRelease = ApplicationPackage.ReadRelease(rdm, rdmSettings, """
+        <a href="https://cdn.devolutions.net/download/Setup.RemoteDesktopManager.win-x64.2026.9.9.0.msi">Maintenance</a>
+        <a href='https://cdn.devolutions.net/download/Setup.RemoteDesktopManager.win-x64.2026.10.1.0.msi'>Current</a>
+        <a href="https://example.test/download/Setup.RemoteDesktopManager.win-x64.9999.1.1.0.msi">Untrusted</a>
+        <a href="https://cdn.devolutions.net/download/Setup.RemoteDesktopManager.win-arm64.9999.1.1.0.msi">Other architecture</a>
+        """);
+    Check(rdmRelease.Version == "2026.10.1.0" &&
+        rdmRelease.Url.AbsoluteUri == "https://cdn.devolutions.net/download/Setup.RemoteDesktopManager.win-x64.2026.10.1.0.msi",
+        "Remote Desktop Manager did not select the newest official x64 MSI numerically.");
+    foreach (var invalid in new[] {
+        "<html>No installers</html>",
+        """<a href="https://cdn.devolutions.net.example.test/download/Setup.RemoteDesktopManager.win-x64.2026.1.1.0.msi">Bad host</a>""",
+        """<a href="http://cdn.devolutions.net/download/Setup.RemoteDesktopManager.win-x64.2026.1.1.0.msi">Insecure</a>"""
+    })
+    {
+        var rejectedRdmLink = false;
+        try { ApplicationPackage.ReadRelease(rdm, rdmSettings, invalid); }
+        catch (InvalidDataException) { rejectedRdmLink = true; }
+        Check(rejectedRdmLink, "Remote Desktop Manager accepted an absent or untrusted MSI link.");
+    }
+    var unsupportedRdmArchitecture = false;
+    try { await ApplicationPackage.GetReleaseAsync(rdm, new ApplicationSettings { Architecture = "arm64" }, CancellationToken.None); }
+    catch (InvalidDataException) { unsupportedRdmArchitecture = true; }
+    Check(unsupportedRdmArchitecture, "Remote Desktop Manager accepted an unsupported architecture.");
+    var powerToys = ApplicationPackage.Catalog.Single(app => app.Id == "powertoys");
+    const string powerToysMetadata = """
+        {"tag_name":"v0.102.3290","assets":[
+        {"name":"PowerToysUserSetup-0.102.3290.0-x64.exe","browser_download_url":"https://github.com/microsoft/PowerToys/user.exe"},
+        {"name":"PowerToysSetup-0.102.3290.0-x64.exe","browser_download_url":"https://github.com/microsoft/PowerToys/machine-x64.exe"},
+        {"name":"PowerToysSetup-0.102.3290.0-arm64.exe","browser_download_url":"https://github.com/microsoft/PowerToys/machine-arm64.exe"},
+        {"name":"PowerToysSetup-0.102.3291.0-x64.exe","browser_download_url":"https://github.com/microsoft/PowerToys/wrong-version.exe"}]}
+        """;
+    foreach (var architecture in powerToys.Architectures)
+    {
+        var release = ApplicationPackage.ReadRelease(powerToys, new ApplicationSettings { Architecture = architecture }, powerToysMetadata);
+        Check(release.Version == "0.102.3290.0" && release.Url.AbsolutePath.EndsWith($"machine-{architecture}.exe"),
+            $"PowerToys did not choose the version-matched machine-wide {architecture} installer.");
+    }
+    var onlyUserInstaller = false;
+    try { ApplicationPackage.ReadRelease(powerToys, new ApplicationSettings(), """
+        {"tag_name":"v0.102.3290","assets":[
+        {"name":"PowerToysUserSetup-0.102.3290.0-x64.exe","browser_download_url":"https://github.com/microsoft/PowerToys/user.exe"}]}
+        """); }
+    catch (InvalidDataException) { onlyUserInstaller = true; }
+    Check(onlyUserInstaller, "PowerToys accepted a per-user installer instead of a machine-wide installer.");
+    Check(ApplicationPackage.InstallCommand(powerToys, "PowerToysSetup-0.102.3290.0-x64.exe") ==
+        "\"PowerToysSetup-0.102.3290.0-x64.exe\" /quiet /norestart", "PowerToys silent install command is incorrect.");
+    var windirstat = ApplicationPackage.Catalog.Single(app => app.Id == "windirstat");
+    var windirstatRelease = ApplicationPackage.ReadRelease(windirstat, new ApplicationSettings(), """
+        {"tag_name":"release/v2.9.3","assets":[
+        {"name":"WinDirStat-x86.msi","browser_download_url":"https://github.com/windirstat/windirstat/releases/download/release/v2.9.3/WinDirStat-x86.msi"},
+        {"name":"WinDirStat-x64.msi","browser_download_url":"https://github.com/windirstat/windirstat/releases/download/release/v2.9.3/WinDirStat-x64.msi"},
+        {"name":"WinDirStat.zip","browser_download_url":"https://github.com/windirstat/windirstat/releases/download/release/v2.9.3/WinDirStat.zip"}]}
+        """);
+    Check(windirstatRelease.Version == "2.9.3" && windirstatRelease.Url.AbsolutePath.EndsWith("/WinDirStat-x64.msi"),
+        "WinDirStat did not select the x64 MSI or parse the release tag.");
+    var obsidian = ApplicationPackage.Catalog.Single(app => app.Id == "obsidian");
+    Check(ApplicationPackage.InstallCommand(obsidian, "Obsidian-1.15.1.exe") == "\"Obsidian-1.15.1.exe\" /S /allusers",
+        "Obsidian's machine-wide silent installation command is incorrect.");
+    var git = ApplicationPackage.Catalog.Single(app => app.Id == "git");
+    var gitRevision = ApplicationPackage.ReadRelease(git, new ApplicationSettings(), """
+        {"tag_name":"v2.56.1.windows.2","assets":[
+        {"name":"Git-2.56.1.2-64-bit.exe","browser_download_url":"https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-64-bit.exe"},
+        {"name":"Git-2.56.1.2-arm64.exe","browser_download_url":"https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-arm64.exe"}]}
+        """);
+    Check(gitRevision.Version == "2.56.1.2" && gitRevision.Url.AbsolutePath.EndsWith("Git-2.56.1.2-64-bit.exe"),
+        "Git for Windows did not resolve the x64 installer and Windows revision.");
+    var brave = ApplicationPackage.Catalog.Single(app => app.Id == "brave");
+    Check(ApplicationPackage.InstallCommand(brave, "BraveBrowserStandaloneSetup.exe") ==
+        "\"BraveBrowserStandaloneSetup.exe\" /silent /install", "Brave's machine-wide silent command is incorrect.");
+    var libreoffice = ApplicationPackage.Catalog.Single(app => app.Id == "libreoffice");
+    var libreofficeRelease = ApplicationPackage.ReadRelease(libreoffice, new ApplicationSettings(),
+        """<a href="26.2.10/">older</a><a href="26.8.3/">latest</a><a href="26.8.2/">previous</a>""");
+    Check(libreofficeRelease.Version == "26.8.3" && libreofficeRelease.Url.Host == "ftp.osuosl.org",
+        "LibreOffice did not select the newest stable x64 MSI.");
+    var expectedLibreHash = new string('a', 64);
+    Check(ApplicationPackage.ReadLibreOfficeChecksum("26.8.3", $"{expectedLibreHash}  LibreOffice_26.8.3_Win_x86-64.msi\n") == expectedLibreHash,
+        "LibreOffice did not accept the matching vendor checksum.");
+    var rejectedLibreHash = false;
+    try { ApplicationPackage.ReadLibreOfficeChecksum("26.8.3", $"{expectedLibreHash}  wrong.msi"); }
+    catch (InvalidDataException) { rejectedLibreHash = true; }
+    Check(rejectedLibreHash, "LibreOffice accepted a checksum for the wrong installer.");
+    var sysinternals = ApplicationPackage.Catalog.Single(app => app.Id == "sysinternals");
+    var suiteTime = new DateTimeOffset(2026, 12, 15, 16, 12, 40, TimeSpan.Zero);
+    var suite = ApplicationPackage.SysinternalsRelease(suiteTime, "\"suite-etag\"");
+    Check(suite.Version == "2026.12.15.161240" && suite.ETag == "\"suite-etag\"" &&
+        suite.Url.AbsoluteUri == "https://download.sysinternals.com/files/SysinternalsSuite.zip",
+        "Sysinternals did not derive its version from the archive's UTC modification time.");
+    foreach (var metadata in new (DateTimeOffset? Time, string? Tag)[] { (null, "\"tag\""), (suiteTime, null), (suiteTime, "W/\"tag\"") })
+    {
+        var rejectedSuiteMetadata = false;
+        try { ApplicationPackage.SysinternalsRelease(metadata.Time, metadata.Tag); }
+        catch (InvalidDataException) { rejectedSuiteMetadata = true; }
+        Check(rejectedSuiteMetadata, "Sysinternals accepted missing or weak update metadata.");
+    }
+    Check(ApplicationPackage.InstallCommand(sysinternals, "SysinternalsSuite.zip") ==
+        "powershell.exe -NoProfile -NonInteractive -Command \"Expand-Archive -LiteralPath 'SysinternalsSuite.zip' -DestinationPath 'C:\\SysInternals' -Force -ErrorAction Stop\"",
+        "Sysinternals extraction command is incorrect.");
     Check(ApplicationPackage.ParseVersion("1.2") == ApplicationPackage.ParseVersion("1.2.0.0"), "Application versions were not normalized for comparison.");
     var installerFixture = Path.Combine(root, "bad.exe");
     File.WriteAllText(installerFixture, "<html>download failed</html>");
@@ -109,6 +309,44 @@ try
     var msiBytes = new byte[] { 0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1 };
     var msiHash = Convert.ToHexString(SHA256.HashData(msiBytes));
     var progressFixture = new Progress<string>(_ => { });
+    using (var http = new HttpClient(new FixtureDownloadHandler(msiBytes, lastModified: suiteTime.AddSeconds(1), etag: suite.ETag)))
+    {
+        var rejectedChangedSuite = false;
+        try { await ApplicationPackage.PrepareAsync(sysinternals, suite, root, progressFixture, CancellationToken.None, "pwsh.exe", http); }
+        catch (InvalidDataException) { rejectedChangedSuite = true; }
+        Check(rejectedChangedSuite, "Sysinternals accepted a download whose metadata changed after lookup.");
+    }
+    using (var maliciousSuiteStream = new MemoryStream())
+    {
+        using (var archive = new ZipArchive(maliciousSuiteStream, ZipArchiveMode.Create, true))
+        {
+            using (var entry = archive.CreateEntry("tool.exe").Open()) entry.Write(msiBytes);
+            using (var entry = archive.CreateEntry("script.ps1").Open()) entry.Write(msiBytes);
+        }
+        using var http = new HttpClient(new FixtureDownloadHandler(maliciousSuiteStream.ToArray(), lastModified: suiteTime, etag: suite.ETag));
+        var rejectedSuiteContent = false;
+        try { await ApplicationPackage.PrepareAsync(sysinternals, suite, root, progressFixture, CancellationToken.None, "pwsh.exe", http); }
+        catch (InvalidDataException) { rejectedSuiteContent = true; }
+        Check(rejectedSuiteContent, "Sysinternals accepted an unexpected script inside the archive.");
+    }
+    using (var unsignedSuiteStream = new MemoryStream())
+    {
+        using (var archive = new ZipArchive(unsignedSuiteStream, ZipArchiveMode.Create, true))
+        using (var entry = archive.CreateEntry("unsigned.exe").Open()) entry.Write(msiBytes);
+        using var http = new HttpClient(new FixtureDownloadHandler(unsignedSuiteStream.ToArray(), lastModified: suiteTime, etag: suite.ETag));
+        var rejectedUnsignedSuite = false;
+        try { await ApplicationPackage.PrepareAsync(sysinternals, suite, root, progressFixture, CancellationToken.None, "pwsh.exe", http); }
+        catch (InvalidDataException) { rejectedUnsignedSuite = true; }
+        Check(rejectedUnsignedSuite, "Sysinternals accepted an unsigned executable.");
+    }
+    using (var http = new HttpClient(new FixtureDownloadHandler(msiBytes,
+        "attachment; filename=\"SysinternalsSuite'payload.zip\"", suiteTime, suite.ETag)))
+    {
+        var rejectedSuiteFilename = false;
+        try { await ApplicationPackage.PrepareAsync(sysinternals, suite, root, progressFixture, CancellationToken.None, "pwsh.exe", http); }
+        catch (InvalidDataException) { rejectedSuiteFilename = true; }
+        Check(rejectedSuiteFilename, "Sysinternals accepted an unexpected filename in its extraction command.");
+    }
     var firefox = ApplicationPackage.Catalog.Single(app => app.Id == "firefox");
     using (var http = new HttpClient(new FixtureDownloadHandler(msiBytes)))
     {
@@ -120,6 +358,20 @@ try
             File.ReadAllBytes(Path.Combine(prepared.Folder, prepared.InstallerFile)).SequenceEqual(msiBytes),
             "Firefox filename or installation command did not preserve the downloaded MSI.");
     }
+    using (var http = new HttpClient(new FixtureDownloadHandler(msiBytes)))
+    {
+        var prepared = await ApplicationPackage.PrepareAsync(rdm, rdmRelease with { Sha256 = msiHash }, root, progressFixture, CancellationToken.None, "pwsh.exe", http);
+        Check(prepared.InstallerFile == "Setup.RemoteDesktopManager.win-x64.2026.10.1.0.msi" &&
+            prepared.InstallationCommand == $"msiexec.exe /i \"{prepared.InstallerFile}\" /qn /norestart",
+            "Remote Desktop Manager did not preserve its MSI filename or silent installation command.");
+    }
+    using (var http = new HttpClient(new FixtureDownloadHandler(msiBytes)))
+    {
+        var prepared = await ApplicationPackage.PrepareAsync(windirstat, windirstatRelease with { Sha256 = msiHash }, root, progressFixture, CancellationToken.None, "pwsh.exe", http);
+        Check(prepared.InstallerFile == "WinDirStat-x64.msi" &&
+            prepared.InstallationCommand == "msiexec.exe /i \"WinDirStat-x64.msi\" /qn /norestart",
+            "WinDirStat did not preserve its MSI filename or silent installation command.");
+    }
     using (var http = new HttpClient(new FixtureDownloadHandler(dos, "attachment; filename=\"VSCode Setup 1.2.3.exe\"")))
     {
         var app = ApplicationPackage.Catalog.Single(item => item.Id == "vscode");
@@ -129,6 +381,16 @@ try
         Check(prepared.InstallerFile == "VSCode Setup 1.2.3.exe" &&
             prepared.InstallationCommand == "\"VSCode Setup 1.2.3.exe\" /VERYSILENT /NORESTART /MERGETASKS=!runcode",
             "The response filename or EXE installation command was not preserved.");
+    }
+    using (var http = new HttpClient(new FixtureDownloadHandler(dos)))
+    {
+        var release = new ApplicationRelease("0.102.3290.0",
+            new Uri("https://github.com/microsoft/PowerToys/releases/download/v0.102.3290/PowerToysSetup-0.102.3290.0-x64.exe"),
+            Convert.ToHexString(SHA256.HashData(dos)));
+        var prepared = await ApplicationPackage.PrepareAsync(powerToys, release, root, progressFixture, CancellationToken.None, "pwsh.exe", http);
+        Check(prepared.InstallerFile == "PowerToysSetup-0.102.3290.0-x64.exe" &&
+            prepared.InstallationCommand == $"\"{prepared.InstallerFile}\" /quiet /norestart",
+            "PowerToys did not preserve the EXE filename or silent installation command.");
     }
     using var archiveStream = new MemoryStream();
     using (var archive = new ZipArchive(archiveStream, ZipArchiveMode.Create, true))
@@ -159,7 +421,7 @@ try
     }
     Console.WriteLine("PASS: original MSI, EXE, and extracted archive filenames, install commands, and unsafe filename rejection");
     Console.WriteLine("PASS: application release metadata, supported architectures, numeric comparisons, and installer validation");
-    var store = new SettingsStore(Path.Combine(root, "data"));
+    var store = new SettingsStore(Path.Combine(root, "data"), RegistryHive.CurrentUser, settingsKeyRoot + @"\main");
     var passcode = "fixture-native-passcode";
     var defaults = store.Load();
     Check(defaults.OfficePath == Path.Combine(store.DataRoot, "Office"), "Office staging folder must default under the data root.");
@@ -369,21 +631,21 @@ try
     defaults.Server = "https://example.test:7281";
     defaults.ModulePath = Path.Combine(root, "PSModules", "DeployR.Utility", "DeployR.Utility.psd1");
     store.Save(defaults, passcode);
-    Check(!File.ReadAllText(store.SettingsPath).Contains(passcode) && store.Load().ProtectedPasscode == "", "A non-opted-in passcode was persisted.");
+    Check(!store.ReadSettingsJson()!.Contains(passcode) && store.Load().ProtectedPasscode == "", "A non-opted-in passcode was persisted.");
     defaults.SavePasscode = true;
     defaults.AlwaysOverwrite = true;
     defaults.AutoConnect = true;
     store.Save(defaults, passcode);
     Check(store.RestorePasscode(store.Load()) == passcode && store.Load().AlwaysOverwrite && store.Load().AutoConnect,
         "Native settings round trip failed.");
-    Check(!File.ReadAllText(store.SettingsPath).Contains(passcode), "A saved passcode must not be plaintext.");
-    var beforeStifleRSave = File.ReadAllText(store.SettingsPath);
+    Check(!store.ReadSettingsJson()!.Contains(passcode), "A saved passcode must not be plaintext.");
+    var beforeStifleRSave = store.ReadSettingsJson();
     var stifleRConfig = """{"SettingsOptions":{"StiflerServers":"https://stifler.example.test:1414","LogEventLevel":"Information"}}""";
     Check(store.LoadStifleRConfig(defaults.Server) is null, "A new server inherited a saved StifleR config.");
     var stifleRConfigPath = store.SaveStifleRConfig(defaults.Server, stifleRConfig);
-    Check(new SettingsStore(store.DataRoot).LoadStifleRConfig("https://EXAMPLE.test:7281/") == stifleRConfig,
+    Check(new SettingsStore(store.DataRoot, RegistryHive.CurrentUser, settingsKeyRoot + @"\main").LoadStifleRConfig("https://EXAMPLE.test:7281/") == stifleRConfig,
         "Saved StifleR settings did not survive a fresh store or equivalent server URL.");
-    Check(File.ReadAllText(store.SettingsPath) == beforeStifleRSave,
+    Check(store.ReadSettingsJson() == beforeStifleRSave,
         "Saving StifleR settings persisted unrelated Settings drafts.");
     var otherStifleRServer = "https://other.example.test:7281";
     Check(store.LoadStifleRConfig(otherStifleRServer) is null && store.LoadStifleRConfig("https://example.test:7282") is null,
@@ -452,69 +714,72 @@ try
     store.SaveOffice(office);
     Check(store.Load().OfficeVariants[2].Channel == "MonthlyEnterprise" && store.Load().SelectedOfficeProfile == 0,
         "Saving Default lost variants or the selected profile.");
-    var profileFile = File.ReadAllText(store.SettingsPath);
+    var profileFile = store.ReadSettingsJson()!;
     foreach (var invalidIndex in new[] { -1, 4 })
     {
         var failed = false;
         try { store.SaveOffice(office, invalidIndex); }
         catch (ArgumentOutOfRangeException) { failed = true; }
-        Check(failed && File.ReadAllText(store.SettingsPath) == profileFile, "Invalid profile overwrote saved settings.");
+        Check(failed && store.ReadSettingsJson() == profileFile, "Invalid profile overwrote saved settings.");
     }
     var legacySettings = System.Text.Json.Nodes.JsonNode.Parse(profileFile)!.AsObject();
     legacySettings.Remove("officeVariants");
     legacySettings.Remove("selectedOfficeProfile");
-    File.WriteAllText(store.SettingsPath, legacySettings.ToJsonString());
+    store.WriteSettingsJson(legacySettings.ToJsonString());
     Check(store.Load().Office.Architecture == "32" && store.Load().OfficeVariants.Count == 3 &&
         store.Load().SelectedOfficeProfile == 0, "Legacy Office selections did not become Default.");
-    File.WriteAllText(store.SettingsPath, profileFile);
+    store.WriteSettingsJson(profileFile);
     Console.WriteLine("PASS: independent Office profiles, suffix defaults, selection persistence, and legacy compatibility");
-    var legacyApplicationSettings = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(store.SettingsPath))!.AsObject();
+    var legacyApplicationSettings = System.Text.Json.Nodes.JsonNode.Parse(store.ReadSettingsJson()!)!.AsObject();
     legacyApplicationSettings["applications"] = JsonSerializer.SerializeToNode(new
     {
         jiffshot = new ApplicationSettings { Selected = true, CreateNewVersion = true, ItemTags = "Old selection" }
     }, CompanionJson.Options);
-    File.WriteAllText(store.SettingsPath, legacyApplicationSettings.ToJsonString());
+    store.WriteSettingsJson(legacyApplicationSettings.ToJsonString());
     var taggedOffice = store.Load().Office;
     taggedOffice.ItemTags = "Office item";
     taggedOffice.VersionTags = "Office version";
     store.SaveOffice(taggedOffice);
-    Check(!File.ReadAllText(store.SettingsPath).Contains("\"applications\"") &&
+    Check(!store.ReadSettingsJson()!.Contains("\"applications\"") &&
         store.Load().Office.VersionTags == "Office version" &&
         store.Load().ProtectedPasscode == protectedBeforeOfficeSave &&
         JsonSerializer.Serialize(store.Load().OfficeVariants) == JsonSerializer.Serialize(profiles.OfficeVariants),
         "Legacy application state was retained or saving Office settings lost other saved preferences.");
     Console.WriteLine("PASS: legacy application selections are discarded while Office profiles and saved credentials are preserved");
 
+    // PowerShell's SecureString format is used to verify passcode interoperability with the worker.
+    var exportedSettings = Path.Combine(root, "exported-settings.json");
+    File.WriteAllText(exportedSettings, store.ReadSettingsJson());
     var legacyDecoded = await PowerShellAsync(
         "$s = Get-Content -LiteralPath $env:COMPANION_TEST_SETTINGS -Raw | ConvertFrom-Json; " +
         "$secure = ConvertTo-SecureString $s.protectedPasscode; [Net.NetworkCredential]::new('', $secure).Password",
-        store.SettingsPath);
+        exportedSettings);
     Check(legacyDecoded.Trim() == passcode, "PowerShell could not decrypt the native saved passcode.");
     var legacyCipher = await PowerShellAsync(
         "$value = [Console]::In.ReadLine(); ConvertTo-SecureString -String $value -AsPlainText -Force | ConvertFrom-SecureString",
-        store.SettingsPath, passcode);
+        exportedSettings, passcode);
     defaults.ProtectedPasscode = legacyCipher.Trim();
-    File.WriteAllText(store.SettingsPath, JsonSerializer.Serialize(defaults, CompanionJson.Options));
+    store.WriteSettingsJson(JsonSerializer.Serialize(defaults, CompanionJson.Options));
     Check(store.RestorePasscode(store.Load()) == passcode, "Native code could not decrypt the PowerShell saved passcode.");
     defaults.SavePasscode = false;
     store.Save(defaults, passcode);
     Check(store.Load().ProtectedPasscode == "", "Opt-out did not remove the encrypted passcode.");
-    var saved = File.ReadAllText(store.SettingsPath);
+    var saved = store.ReadSettingsJson();
     defaults.DownloadPath = "relative-path";
     var rejected = false;
     try { store.Save(defaults, passcode); }
     catch (InvalidDataException) { rejected = true; }
-    Check(rejected && File.ReadAllText(store.SettingsPath) == saved, "Invalid input overwrote valid settings.");
+    Check(rejected && store.ReadSettingsJson() == saved, "Invalid input overwrote valid settings.");
     defaults.DownloadPath = Path.Combine(root, "downloads");
     defaults.BackupPath = Path.Combine(root, "custom-backups");
     store.Save(defaults, passcode);
     Check(store.Load().BackupPath == defaults.BackupPath, "The selected backup folder did not persist.");
-    saved = File.ReadAllText(store.SettingsPath);
+    saved = store.ReadSettingsJson();
     defaults.BackupPath = "relative-backups";
     rejected = false;
     try { store.Save(defaults, passcode); }
     catch (InvalidDataException) { rejected = true; }
-    Check(rejected && File.ReadAllText(store.SettingsPath) == saved, "A relative backup folder overwrote saved settings.");
+    Check(rejected && store.ReadSettingsJson() == saved, "A relative backup folder overwrote saved settings.");
     defaults.BackupPath = Path.Combine(root, "custom-backups");
     defaults.SavePasscode = true;
     defaults.ProtectedPasscode = "invalid-cipher";
@@ -524,22 +789,31 @@ try
     Check(rejected, "Invalid ciphertext was silently accepted.");
     Console.WriteLine("PASS: default-off settings, DPAPI compatibility in both directions, opt-out removal, and invalid settings protection");
 
-    var profileStore = new SettingsStore(Path.Combine(root, "profile-data"));
-    var legacyProfileSettings = new CompanionSettings
-    {
-        Server = "https://first.example.test:7281", DashboardUrl = "https://first.example.test:9000",
-        DownloadPath = Path.Combine(root, "profile-downloads"), OfficePath = Path.Combine(root, "profile-office"),
-        SavePasscode = true, AutoConnect = true, ProtectedPasscode = legacyCipher.Trim()
-    };
-    File.WriteAllText(profileStore.SettingsPath, JsonSerializer.Serialize(legacyProfileSettings, CompanionJson.Options));
+    var profileData = Path.Combine(root, "profile-data");
+    var profileStore = new SettingsStore(profileData, RegistryHive.CurrentUser, settingsKeyRoot + @"\profiles");
+    var settingsFile = Path.Combine(profileData, "settings.json");
+    File.WriteAllText(settingsFile, "{ not json");
     var multiServer = profileStore.Load();
+    Check(profileStore.ReadSettingsJson() is null && multiServer.Server.Length == 0 && File.Exists(settingsFile),
+        "Settings outside the registry were read or modified.");
+    File.Delete(settingsFile);
+    multiServer.Server = "https://first.example.test:7281";
+    multiServer.DashboardUrl = "https://first.example.test:9000";
+    multiServer.DownloadPath = Path.Combine(root, "profile-downloads");
+    multiServer.OfficePath = Path.Combine(root, "profile-office");
+    multiServer.ModulePath = Path.Combine(root, "profile-modules");
+    multiServer.SavePasscode = true;
+    multiServer.AutoConnect = true;
+    profileStore.Save(multiServer, passcode);
+    multiServer = profileStore.Load();
+    Console.WriteLine("PASS: settings load only from the registry; unrecognized files in the data folder are ignored");
     var firstProfileId = multiServer.DefaultServerProfileId;
     multiServer.ServerProfiles[0].SourceRepo = Path.Combine(root, "server-one-repo");
-    Check(multiServer.ServerProfiles.Count == 1 && multiServer.ServerProfiles[0].ProtectedPasscode == legacyCipher.Trim(),
-        "Legacy connection settings were not migrated without changing the saved passcode.");
+    Check(multiServer.ServerProfiles.Count == 1 && multiServer.ServerProfiles[0].ProtectedPasscode.Length > 0,
+        "The first server profile did not save its protected passcode.");
     SettingsStore.SelectServerProfile(multiServer, firstProfileId);
     Check(profileStore.RestorePasscode(multiServer) == passcode && multiServer.AutoConnect,
-        "The migrated default profile lost its credentials or auto-connect preference.");
+        "The default profile lost its credentials or auto-connect preference.");
     var secondProfile = new ServerProfile
     {
         Name = "Lab", Server = "https://second.example.test:7281", DashboardUrl = "https://second.example.test:9000",
@@ -553,8 +827,8 @@ try
     profileStore.Save(multiServer, "second-fixture-passcode");
     multiServer.DefaultServerProfileId = secondProfile.Id;
     SettingsStore.SelectServerProfile(multiServer, firstProfileId);
-    Check(profileStore.RestorePasscode(multiServer) == passcode && multiServer.Server == legacyProfileSettings.Server &&
-        multiServer.DashboardUrl == legacyProfileSettings.DashboardUrl && multiServer.AutoConnect,
+    Check(profileStore.RestorePasscode(multiServer) == passcode && multiServer.Server == "https://first.example.test:7281" &&
+        multiServer.DashboardUrl == "https://first.example.test:9000" && multiServer.AutoConnect,
         "Switching back did not restore the first server's independent connection settings.");
     Check(profileStore.RestorePasscode(secondProfile) == "second-fixture-passcode" &&
         profileStore.RestorePasscode(multiServer) == passcode && multiServer.SelectedServerProfileId == firstProfileId,
@@ -576,7 +850,7 @@ try
     Check(multiServer.ServerProfiles.Single(profile => profile.Id == secondProfile.Id).ProtectedPasscode == "" &&
         multiServer.ServerProfiles.Single(profile => profile.Id == firstProfileId).ProtectedPasscode.Length > 0,
         "Opting out of saving one server's passcode altered the other server's passcode.");
-    var profileJson = File.ReadAllText(profileStore.SettingsPath);
+    var profileJson = profileStore.ReadSettingsJson()!;
     Check(!profileJson.Contains("second-fixture-passcode") && !profileJson.Contains(passcode),
         "Server profiles leaked a plaintext passcode.");
     var activeProfile = multiServer.ServerProfiles.Single(profile => profile.Id == multiServer.SelectedServerProfileId);
@@ -585,7 +859,7 @@ try
     rejected = false;
     try { profileStore.Save(multiServer, ""); }
     catch (InvalidDataException) { rejected = true; }
-    Check(rejected && File.ReadAllText(profileStore.SettingsPath) == profileJson,
+    Check(rejected && profileStore.ReadSettingsJson() == profileJson,
         "A relative SourceRepo overwrote saved settings.");
     activeProfile.SourceRepo = validSourceRepo;
     rejected = false;
@@ -593,7 +867,7 @@ try
     catch (InvalidDataException) { rejected = true; }
     Check(rejected && multiServer.SelectedServerProfileId == secondProfile.Id,
         "An invalid server selection changed the active profile.");
-    Console.WriteLine("PASS: legacy server migration, independent encrypted passcodes, default selection, opt-out isolation, and shared preferences");
+    Console.WriteLine("PASS: independent encrypted passcodes, default selection, opt-out isolation, and shared preferences");
 
     var savedProfiles = JsonSerializer.Serialize(profileStore.Load().ServerProfiles, CompanionJson.Options);
     var savedDefaultId = multiServer.DefaultServerProfileId;
@@ -603,7 +877,7 @@ try
     multiServer.SavePasscode = true;
     multiServer.DefaultServerProfileId = firstProfileId;
     profileStore.UpdateDraft(multiServer, "draft-fixture-passcode");
-    Check(File.ReadAllText(profileStore.SettingsPath) == profileJson &&
+    Check(profileStore.ReadSettingsJson() == profileJson &&
         profileStore.RestorePasscode(multiServer) == "draft-fixture-passcode",
         "Updating an in-memory profile draft wrote settings to disk or lost its passcode.");
     profileStore.SaveOffice(new OfficeSettings { Company = "Office-only update" }, 2);
@@ -617,9 +891,137 @@ try
     Check(explicitlySavedSettings.Server == multiServer.Server &&
         explicitlySavedSettings.DefaultServerProfileId == firstProfileId && explicitlySavedSettings.Theme == "Light" &&
         profileStore.RestorePasscode(explicitlySavedSettings) == "draft-fixture-passcode" &&
-        !File.ReadAllText(profileStore.SettingsPath).Contains("draft-fixture-passcode"),
+        !profileStore.ReadSettingsJson()!.Contains("draft-fixture-passcode"),
         "An explicit save did not persist the draft with an encrypted passcode.");
     Console.WriteLine("PASS: connection drafts remain in memory until explicit save, and Office auto-save does not commit them");
+
+    var originalTestKey = Environment.GetEnvironmentVariable(SettingsStore.TestKeyVariable);
+    try
+    {
+        foreach (var invalidKey in new[] { @"Software\Microsoft\Windows", SettingsStore.TestKeyPrefix })
+        {
+            Environment.SetEnvironmentVariable(SettingsStore.TestKeyVariable, invalidKey);
+            rejected = false;
+            try { SettingsStore.ForApplication(Path.Combine(root, "data")); }
+            catch (InvalidDataException) { rejected = true; }
+            Check(rejected, $"The test settings key override accepted {invalidKey}.");
+        }
+        Environment.SetEnvironmentVariable(SettingsStore.TestKeyVariable, settingsKeyRoot + @"\main");
+        Check(SettingsStore.ForApplication(Path.Combine(root, "data")).SettingsLocation == $@"HKCU\{settingsKeyRoot}\main",
+            "A valid test settings key was not used.");
+        Environment.SetEnvironmentVariable(SettingsStore.TestKeyVariable, null);
+        Check(SettingsStore.ForApplication(Path.Combine(root, "data")).SettingsLocation == $@"HKLM\{SettingsStore.MachineKeyPath}",
+            "The app does not default to the machine settings key.");
+    }
+    finally { Environment.SetEnvironmentVariable(SettingsStore.TestKeyVariable, originalTestKey); }
+    Console.WriteLine("PASS: settings default to HKLM and the test override is limited to its HKCU test key");
+
+    if (!DataRootProtection.IsElevated) Console.WriteLine("SKIP: data folder and HKLM settings lockdown tests need an elevated session");
+    else
+    {
+        var usersSid = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var administratorsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        const FileSystemRights writeRights = FileSystemRights.WriteData | FileSystemRights.AppendData | FileSystemRights.Delete |
+            FileSystemRights.WriteAttributes | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
+        bool UsersCanWrite(FileSystemSecurity security) => security.GetAccessRules(true, true, typeof(SecurityIdentifier))
+            .Cast<FileSystemAccessRule>().Any(rule => rule.IdentityReference == usersSid &&
+                rule.AccessControlType == AccessControlType.Allow && (rule.FileSystemRights & writeRights) != 0);
+        // Recreates the inherited Users write access that earlier versions got from C:\ProgramData.
+        DirectoryInfo LegacyFolder(string name)
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(root, name));
+            var security = folder.GetAccessControl();
+            security.AddAccessRule(new FileSystemAccessRule(usersSid, FileSystemRights.Modify,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            folder.SetAccessControl(security);
+            Directory.CreateDirectory(Path.Combine(folder.FullName, "Downloads"));
+            File.WriteAllText(Path.Combine(folder.FullName, "Downloads", "fixture.txt"), "fixture");
+            return folder;
+        }
+        void RequireRefused(DirectoryInfo folder, string expected, string message)
+        {
+            var refusal = "";
+            try { DataRootProtection.Secure(folder.FullName); }
+            catch (CompanionSecurityException exception) { refusal = exception.Message; }
+            Check(refusal.Contains(expected) && !new DirectoryInfo(folder.FullName).GetAccessControl().AreAccessRulesProtected &&
+                UsersCanWrite(new FileInfo(Path.Combine(folder.FullName, "Downloads", "fixture.txt")).GetAccessControl()), message);
+        }
+
+        var freshRoot = new DirectoryInfo(Path.Combine(root, "secure-new", "DeployRCompanion"));
+        DataRootProtection.Secure(freshRoot.FullName);
+        var freshSecurity = freshRoot.GetAccessControl();
+        Check(freshSecurity.AreAccessRulesProtected && freshSecurity.GetOwner(typeof(SecurityIdentifier)) == administratorsSid &&
+            !UsersCanWrite(freshSecurity) && freshSecurity.GetAccessRules(true, true, typeof(SecurityIdentifier))
+                .Cast<FileSystemAccessRule>().Any(rule => rule.IdentityReference == usersSid && rule.FileSystemRights.HasFlag(FileSystemRights.ReadAndExecute)),
+            "A new data folder was not created locked with read-only access for Users.");
+
+        var legacyRoot = LegacyFolder("secure-existing");
+        var legacyFile = new FileInfo(Path.Combine(legacyRoot.FullName, "Downloads", "fixture.txt"));
+        Check(UsersCanWrite(legacyFile.GetAccessControl()), "The legacy fixture did not grant Users write access.");
+        DataRootProtection.Secure(legacyRoot.FullName);
+        Check(new DirectoryInfo(legacyRoot.FullName).GetAccessControl().AreAccessRulesProtected &&
+            !UsersCanWrite(new FileInfo(legacyFile.FullName).GetAccessControl()) && File.ReadAllText(legacyFile.FullName) == "fixture",
+            "An existing data folder and its contents were not locked in place.");
+        DataRootProtection.Secure(legacyRoot.FullName);
+
+        var linkRoot = LegacyFolder("secure-link");
+        Directory.CreateSymbolicLink(Path.Combine(linkRoot.FullName, "Downloads", "elsewhere"), Path.Combine(root, "secure-new"));
+        RequireRefused(linkRoot, "is a link", "A data folder containing a link was locked or not reported.");
+
+        var hardRoot = LegacyFolder("secure-hard");
+        File.WriteAllText(Path.Combine(root, "outside.txt"), "outside");
+        await RunProcessAsync("cmd.exe", "/d", "/c", "mklink", "/H", Path.Combine(hardRoot.FullName, "linked.txt"), Path.Combine(root, "outside.txt"));
+        RequireRefused(hardRoot, "hard link", "A data folder containing a hard link was locked or not reported.");
+
+        var broadRoot = LegacyFolder("secure-broad");
+        var plantedFile = new FileInfo(Path.Combine(broadRoot.FullName, "Downloads", "planted.ps1"));
+        File.WriteAllText(plantedFile.FullName, "# fixture");
+        var plantedSecurity = plantedFile.GetAccessControl();
+        plantedSecurity.SetAccessRuleProtection(true, true);
+        plantedSecurity.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.WorldSid, null),
+            FileSystemRights.Modify, AccessControlType.Allow));
+        plantedFile.SetAccessControl(plantedSecurity);
+        RequireRefused(broadRoot, "lets ordinary users change it", "A file writable by Everyone was locked in place or not reported.");
+
+        var rootLink = Path.Combine(root, "secure-root-link");
+        Directory.CreateSymbolicLink(rootLink, legacyRoot.FullName);
+        rejected = false;
+        try { DataRootProtection.Secure(rootLink); }
+        catch (CompanionSecurityException) { rejected = true; }
+        Check(rejected, "A data folder that is itself a link was accepted.");
+        Console.WriteLine("PASS: data folder lockdown creates locked folders, migrates safe trees, and refuses links, hard links and user-writable files");
+
+        var machineKeyPath = $@"SOFTWARE\2Pint Community\DeployRCompanionTests\{Guid.NewGuid():N}";
+        try
+        {
+            var machineStore = new SettingsStore(Path.Combine(root, "data"), RegistryHive.LocalMachine, machineKeyPath);
+            machineStore.WriteSettingsJson(store.ReadSettingsJson()!);
+            using (var machineKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64).OpenSubKey(machineKeyPath,
+                RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.ReadKey | RegistryRights.ChangePermissions)!)
+            {
+                var keySecurity = machineKey.GetAccessControl();
+                var keyRules = keySecurity.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<RegistryAccessRule>().ToArray();
+                Check(keySecurity.AreAccessRulesProtected && keySecurity.GetOwner(typeof(SecurityIdentifier)) == administratorsSid &&
+                    keyRules.Length == 2 && keyRules.All(rule => rule.IdentityReference.Value is "S-1-5-18" or "S-1-5-32-544") &&
+                    machineStore.Load().Server == store.Load().Server,
+                    "Machine settings were not saved to a key that only SYSTEM and Administrators can access.");
+                keySecurity.AddAccessRule(new RegistryAccessRule(usersSid, RegistryRights.SetValue, AccessControlType.Allow));
+                machineKey.SetAccessControl(keySecurity);
+            }
+            rejected = false;
+            try { machineStore.Load(); }
+            catch (CompanionSecurityException) { rejected = true; }
+            Check(rejected, "Machine settings that Users can change were loaded.");
+        }
+        finally
+        {
+            using var machineHive = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            machineHive.DeleteSubKeyTree(machineKeyPath, throwOnMissingSubKey: false);
+            DeleteEmptyKey(machineHive, @"SOFTWARE\2Pint Community\DeployRCompanionTests");
+            DeleteEmptyKey(machineHive, @"SOFTWARE\2Pint Community");
+        }
+        Console.WriteLine("PASS: machine settings key is locked to SYSTEM and Administrators, and a user-writable key is refused");
+    }
 
     var moduleDirectory = Path.GetDirectoryName(defaults.ModulePath)!;
     Directory.CreateDirectory(moduleDirectory);
@@ -699,16 +1101,146 @@ try
     recovered = await worker.RunAsync("Connect", request, passcode, false, progress, CancellationToken.None);
     Check(recovered.Completion.Success, "An exited worker could not be replaced.");
     Console.WriteLine("PASS: cancellation during sign-in, explicit reconnect, worker-exit detection and recovery");
+
+    var traceLog = Path.Combine(root, "commands-test.log");
+    await File.WriteAllTextAsync(traceLog,
+        "{\"kind\":\"Command\",\"text\":\"Connect-DeployR -Url 'https://dr.test:7281' -Passcode (Read-Host 'DeployR passcode' -MaskInput)\",\"why\":\"Sign in\",\"time\":\"2026-12-16T10:00:00Z\"}\n" +
+        "{\"kind\":\"Command\",\"text\":\"Get-DeployRMetadata -Type Content\",\"why\":\"\",\"time\":\"2026-12-16T10:00:01Z\"}\n" +
+        "not json\n{\"kind\":\"Note\",\"text\":\"SQLite backup has no cmdlet\",\"why\":\"\",\"time\":\"2026-12-16T10:00:02Z\"}\n" +
+        "{\"kind\":\"Command\",\"text\":\"partial");
+    var traceReader = new CommandTraceReader(traceLog, "Test");
+    var firstRead = traceReader.ReadNew();
+    Check(firstRead.Count == 3 && firstRead[0].Why == "Sign in" && firstRead[2].Kind == "Note",
+        "The trace reader did not return the complete lines only, skipping malformed ones.");
+    await File.AppendAllTextAsync(traceLog, "\",\"why\":\"\",\"time\":\"2026-12-16T10:00:03Z\"}\n");
+    var secondRead = traceReader.ReadNew();
+    Check(secondRead.Count == 1 && secondRead[0].Text == "partial" && traceReader.ReadNew().Count == 0,
+        "The trace reader did not finish a partially written line exactly once.");
+    var generated = CommandTraceScript.Build([.. firstRead, .. secondRead,
+        new CommandTraceEntry(DateTimeOffset.Now, "Command", firstRead[0].Text, "", "Test"),
+        new CommandTraceEntry(DateTimeOffset.Now, "Result", "Completed.", "", "Test")], false, new DateTime(2026, 12, 16));
+    Check(generated.Contains(".SYNOPSIS") && generated.Contains("Created: 2026-12-16") &&
+        generated.Contains("-Passcode (Read-Host 'DeployR passcode' -MaskInput)") &&
+        generated.IndexOf("Connect-DeployR", StringComparison.Ordinal) == generated.LastIndexOf("Connect-DeployR", StringComparison.Ordinal) &&
+        generated.Contains("# Sign in") && generated.Contains("# SQLite backup has no cmdlet") && generated.Contains("# Result: Completed."),
+        "The generated console script was missing its help, passcode prompt, de-duplicated sign-in or comments.");
+    var commandsOnly = CommandTraceScript.Build(firstRead, true, new DateTime(2026, 12, 16));
+    Check(!commandsOnly.Contains("SQLite backup") && !commandsOnly.Contains("# Sign in") && !commandsOnly.Contains("# ---- Test") &&
+        commandsOnly.Contains(firstRead[0].Text) && commandsOnly.Contains("Get-DeployRMetadata -Type Content"),
+        "The commands-only script kept operation comments or dropped commands.");
+    Console.WriteLine("PASS: PowerShell console trace parsing, partial lines and script generation");
+
+    CommandTraceEntry HubEntry(int number) => new(DateTimeOffset.Now, "Command", $"Get-Item {number}", "", "Hub");
+    CommandTraceHub.Clear();
+    var hubStart = CommandTraceHub.ReadFrom(0);
+    CommandTraceHub.Publish([HubEntry(1), HubEntry(2)]);
+    var hubShown = CommandTraceHub.ReadFrom(hubStart.Next);
+    CommandTraceHub.Publish([HubEntry(3)]);
+    var hubAppended = CommandTraceHub.ReadFrom(hubShown.Next);
+    Check(hubShown.Entries.Count == 2 && hubAppended.First == hubShown.First && hubAppended.Entries.Count == 1 &&
+        hubAppended.Entries[0].Text == "Get-Item 3" && hubAppended.Next == hubShown.Next + 1,
+        "The console hub did not return only the entries published since the last read.");
+    CommandTraceHub.Publish(Enumerable.Range(4, 3000).Select(HubEntry));
+    var hubKept = CommandTraceHub.ReadFrom(0);
+    Check(hubKept.First > hubAppended.First && hubKept.Entries.Count <= 3000 && hubKept.Entries[^1].Text == "Get-Item 3003" &&
+        hubKept.Next - hubKept.First == hubKept.Entries.Count && CommandTraceHub.ReadFrom(hubAppended.Next).First == hubKept.First,
+        "Trimming did not keep the newest console entries or signal that older entries were removed.");
+    CommandTraceHub.Clear();
+    var hubCleared = CommandTraceHub.ReadFrom(hubKept.Next);
+    Check(hubCleared.First == hubKept.Next && hubCleared.Entries.Count == 0 && CommandTraceHub.Count == 0,
+        "Clearing the console hub did not signal that every shown entry was removed.");
+    Console.WriteLine("PASS: console hub returns only new entries and signals trims and clears");
+
+    static string ReleaseJson(string tag, string page, string? asset = null, string? assetUrl = null, bool draft = false, bool preview = false) =>
+        JsonSerializer.Serialize(new
+        {
+            tag_name = tag, html_url = page, draft, prerelease = preview,
+            assets = asset is null ? Array.Empty<object>() : new object[] { new { name = asset, browser_download_url = assetUrl } }
+        });
+    static bool RejectsRelease(string json)
+    {
+        try { CompanionUpdate.ReadRelease(json); return false; }
+        catch (InvalidDataException) { return true; }
+    }
+    static bool RejectsTag(string tag)
+    {
+        try { CompanionUpdate.ParseTag(tag); return false; }
+        catch (InvalidDataException) { return true; }
+    }
+    const string releasePage = "https://github.com/gwblok/DeployRCompanion/releases/tag/v1.0.2701.0810";
+    const string releaseAsset = "https://github.com/gwblok/DeployRCompanion/releases/download/v1.0.2701.0810/DeployRCompanion-1.0.2701.0810-win-x64.zip";
+    var latestRelease = CompanionUpdate.ReadRelease(ReleaseJson("v1.0.2701.0810", releasePage, "DeployRCompanion-1.0.2701.0810-win-x64.zip", releaseAsset));
+    Check(latestRelease.Version == new Version(1, 0, 2701, 810) && latestRelease.DisplayVersion == "1.0.2701.0810" &&
+        latestRelease.ReleasePage.AbsoluteUri == releasePage && latestRelease.Download?.AbsoluteUri == releaseAsset,
+        "A valid GitHub release was not read with its version, page and ZIP link.");
+    Check(CompanionUpdate.IsNewer(latestRelease, new Version(1, 0, 2612, 1709)) && !CompanionUpdate.IsNewer(latestRelease, new Version(1, 0, 2701, 810)) &&
+        !CompanionUpdate.IsNewer(latestRelease, new Version(1, 0, 2701, 811)), "Release versions did not compare by build date and hour.");
+    Check(CompanionUpdate.ReadRelease(ReleaseJson("1.0.2701.0810", releasePage, "Other.zip", releaseAsset)).Download is null &&
+        CompanionUpdate.ReadRelease(ReleaseJson("v1.0.2701.0810", releasePage)).Download is null,
+        "A release without the expected portable ZIP still offered a download link.");
+    Check(RejectsRelease(ReleaseJson("v1.0.2701.0810", releasePage, draft: true)) &&
+        RejectsRelease(ReleaseJson("v1.0.2701.0810", releasePage, preview: true)),
+        "A draft or preview release was offered as an update.");
+    Check(RejectsRelease(ReleaseJson("v1.0.2701.0810", "https://example.com/gwblok/DeployRCompanion/releases/tag/x")) &&
+        RejectsRelease(ReleaseJson("v1.0.2701.0810", "https://github.com/someone/DeployRCompanion/releases/tag/x")) &&
+        RejectsRelease(ReleaseJson("v1.0.2701.0810", "http://github.com/gwblok/DeployRCompanion/releases/tag/x")) &&
+        RejectsRelease(ReleaseJson("v1.0.2701.0810", "https://user@github.com/gwblok/DeployRCompanion/releases/tag/x")) &&
+        RejectsRelease(ReleaseJson("v1.0.2701.0810", releasePage, "DeployRCompanion-1.0.2701.0810-win-x64.zip",
+            "https://github.com/gwblok/DeployRCompanion/archive/main.zip")) &&
+        RejectsRelease("{\"tag_name\":\"v1.0.2701.0810\"}") && RejectsRelease("not json"),
+        "A release link outside this repository's GitHub release pages, or malformed release data, was accepted.");
+    Check(CompanionUpdate.ParseTag("V1.2") == new Version(1, 2, 0, 0) && RejectsTag("latest") && RejectsTag("v1") &&
+        RejectsTag("v1.0.2701.0810-beta") && RejectsTag("v1.0.2701.0810.1") && RejectsTag("v99999999999.0"),
+        "Release tags that are not plain version numbers were accepted.");
+    Check(CompanionUpdate.BuildTime(new Version(1, 0, 2701, 810)) == new DateTime(2027, 1, 8, 10, 0, 0) &&
+        CompanionUpdate.BuildTime(new Version(1, 0, 0, 0)) is null && CompanionUpdate.BuildTime(new Version(1, 0, 2613, 101)) is null &&
+        CompanionUpdate.BuildTime(new Version(1, 0, 2602, 3001)) is null && CompanionUpdate.BuildTime(new Version(1, 0, 2612, 1724)) is null,
+        "The 1.0.YYMM.DDHH build stamp was not decoded, or an invalid stamp was accepted.");
+    Version bundledRunner = new(1, 0, 2701, 810);
+    Check(CompanionUpdate.RunnerWarning(new Version(1, 0, 2612, 1709), null) is null &&
+        CompanionUpdate.RunnerWarning(null, new Version(1, 0, 0, 0)) is null &&
+        CompanionUpdate.RunnerWarning(bundledRunner, bundledRunner) is null &&
+        CompanionUpdate.RunnerWarning(new Version(1, 0, 2702, 100), bundledRunner) is null,
+        "A runner warning was shown without a newer bundled runner.");
+    Check(CompanionUpdate.RunnerWarning(null, bundledRunner)?.Contains("missing", StringComparison.Ordinal) == true &&
+        CompanionUpdate.RunnerWarning(new Version(1, 0, 2612, 1709), bundledRunner)?.Contains("1.0.2612.1709", StringComparison.Ordinal) == true,
+        "A missing or older installed runner was not reported.");
+    var versionProbe = Path.Combine(root, "not-a-runner.exe");
+    Check(CompanionUpdate.ReadFileVersion(versionProbe) is null && CompanionUpdate.ReadFileVersion("relative\\runner.exe") is null &&
+        CompanionUpdate.ReadFileVersion(Environment.ProcessPath!) is not null,
+        "Runner file versions were not read, or a missing or relative path returned a version.");
+    Console.WriteLine("PASS: Companion release parsing, link validation, version comparison and runner warnings");
 }
 finally
 {
     Environment.SetEnvironmentVariable("COMPANION_NATIVE_TEST_LOG", oldLog);
     Directory.Delete(root, recursive: true);
+    Registry.CurrentUser.DeleteSubKeyTree(settingsKeyRoot, throwOnMissingSubKey: false);
+    DeleteEmptyKey(Registry.CurrentUser, @"Software\2Pint Community\DeployRCompanionTests");
+    DeleteEmptyKey(Registry.CurrentUser, @"Software\2Pint Community");
 }
 
 static void Check(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);
+}
+
+static void DeleteEmptyKey(RegistryKey hive, string path)
+{
+    using (var key = hive.OpenSubKey(path))
+        if (key is null || key.SubKeyCount > 0 || key.ValueCount > 0) return;
+    hive.DeleteSubKey(path, throwOnMissingSubKey: false);
+}
+
+static async Task RunProcessAsync(string fileName, params string[] arguments)
+{
+    var info = new ProcessStartInfo(fileName) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+    foreach (var argument in arguments) info.ArgumentList.Add(argument);
+    using var process = Process.Start(info) ?? throw new IOException($"Could not start {fileName}.");
+    var error = process.StandardError.ReadToEndAsync();
+    await process.StandardOutput.ReadToEndAsync();
+    await process.WaitForExitAsync();
+    if (process.ExitCode != 0) throw new IOException($"{fileName} failed: {await error}");
 }
 
 static async Task<string> PowerShellAsync(string script, string settingsPath, string input = "")
@@ -730,7 +1262,8 @@ static async Task<string> PowerShellAsync(string script, string settingsPath, st
     return await output;
 }
 
-sealed class FixtureDownloadHandler(byte[] bytes, string? contentDisposition = null) : HttpMessageHandler
+sealed class FixtureDownloadHandler(byte[] bytes, string? contentDisposition = null,
+    DateTimeOffset? lastModified = null, string? etag = null) : HttpMessageHandler
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -741,6 +1274,13 @@ sealed class FixtureDownloadHandler(byte[] bytes, string? contentDisposition = n
         };
         if (contentDisposition is not null)
             response.Content.Headers.TryAddWithoutValidation("Content-Disposition", contentDisposition);
+        if (lastModified is not null) response.Content.Headers.LastModified = lastModified;
+        if (etag is not null)
+        {
+            if (request.Headers.IfMatch.SingleOrDefault()?.ToString() != etag)
+                throw new InvalidDataException("Conditional download omitted the expected ETag.");
+            response.Headers.ETag = System.Net.Http.Headers.EntityTagHeaderValue.Parse(etag);
+        }
         return Task.FromResult(response);
     }
 }

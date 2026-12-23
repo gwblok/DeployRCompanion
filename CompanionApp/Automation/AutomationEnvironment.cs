@@ -1,5 +1,7 @@
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
 
 namespace DeployRCompanion;
 
@@ -12,9 +14,8 @@ public static class AutomationEnvironment
     ];
     public static string DataRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
         "DeployRCompanion", "Automation");
-    public static string LegacyDataRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-        "DeployRCompanionAutomation");
     public static string InstallRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "DeployRCompanionAutomation");
+    public const string RunnerFileName = "DeployRCompanion.Runner.exe";
     public static string ModulePath => new CompanionSettings().ModulePath;
     public static string PowerShellPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"PowerShell\7\pwsh.exe");
     public static bool IsAdministrator => new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
@@ -75,8 +76,6 @@ public static class AutomationEnvironment
 
     public static void RequireSecureData()
     {
-        if (Directory.Exists(LegacyDataRoot))
-            throw new InvalidOperationException($"Legacy automation data exists at {LegacyDataRoot}. An administrator must migrate it to {DataRoot}; this version does not perform legacy migration.");
         if (!Directory.Exists(DataRoot)) return;
         RequireSafeDataParent(Path.GetDirectoryName(DataRoot)!);
         AutomationStore.EnsureNoLinks(DataRoot);
@@ -120,4 +119,119 @@ public static class AutomationEnvironment
                     FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership)) != 0)
                 throw new UnauthorizedAccessException($"The Companion data root allows non-administrators to replace protected automation data: {path}");
     }
+
+    /// <summary>
+    /// Appends runner diagnostics only while the data folder itself is administrator-controlled, so SYSTEM never
+    /// writes through a user-controlled path. Unlike <see cref="RequireSecureData"/>, legacy data or a bad job file
+    /// does not suppress the log.
+    /// </summary>
+    public static void AppendRunnerError(string text)
+    {
+        if (!Directory.Exists(DataRoot)) return;
+        RequireSafeDataParent(Path.GetDirectoryName(DataRoot)!);
+        AutomationStore.EnsureNoLinks(DataRoot);
+        RequireRestrictedAccess(new DirectoryInfo(DataRoot));
+        var path = Path.Combine(DataRoot, "runner-errors.log");
+        if (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException($"The runner error log cannot be a link: {path}");
+        File.AppendAllText(path, text);
+    }
+
+    /// <summary>
+    /// Opens an exclusive lease on a lock file that only SYSTEM and Administrators can open. Throws an
+    /// <see cref="IOException"/> with a sharing-violation HResult when another process holds the lease.
+    /// </summary>
+    public static FileStream OpenLockFile(string path) =>
+        PrepareLockFile(path, FileShare.None) ?? new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+    /// <summary>
+    /// Creates or repairs a lock file used by another process (for example the product-update worker) so a
+    /// standard user cannot hold it open and block the operation.
+    /// </summary>
+    public static void SecureLockFile(string path) => PrepareLockFile(path, FileShare.ReadWrite | FileShare.Delete)?.Dispose();
+
+    private static FileStream? PrepareLockFile(string path, FileShare share)
+    {
+        path = Path.GetFullPath(path);
+        AutomationStore.EnsureNoLinks(Path.GetDirectoryName(path)!);
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var identity = ReadFileIdentity(path);
+            if (identity is null)
+            {
+                try
+                {
+                    return new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.ReadData | FileSystemRights.WriteData,
+                        share, 1, FileOptions.None, LockPermissions(setOwner: true));
+                }
+                catch (IOException) when (File.Exists(path)) { continue; }
+            }
+            var (attributes, links) = identity.Value;
+            if ((attributes & FileAttributes.ReparsePoint) != 0 || (attributes & FileAttributes.Directory) != 0)
+                throw new IOException($"Lock files cannot be links or folders: {path}");
+            var file = new FileInfo(path);
+            var acl = file.GetAccessControl();
+            var owner = acl.GetOwner(typeof(SecurityIdentifier));
+            // Never rewrite the ACL of a hard-linked or user-owned file; replace this name instead.
+            if (links == 1 && owner is not null && TrustedSids.Contains(owner.Value))
+            {
+                if (HasLockPermissions(acl)) return null;
+                try
+                {
+                    file.SetAccessControl(LockPermissions(setOwner: false));
+                    return null;
+                }
+                catch (UnauthorizedAccessException) { }
+            }
+            file.Delete();
+        }
+        throw new IOException($"Could not create a protected lock file: {path}");
+    }
+
+    private static bool HasLockPermissions(FileSecurity acl)
+    {
+        var rules = acl.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().ToArray();
+        return acl.AreAccessRulesProtected && rules.Length > 0 && rules.All(rule =>
+            rule.AccessControlType == AccessControlType.Deny || TrustedSids.Contains(rule.IdentityReference.Value));
+    }
+
+    private static FileSecurity LockPermissions(bool setOwner)
+    {
+        var security = new FileSecurity();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        foreach (var sid in new[] { WellKnownSidType.LocalSystemSid, WellKnownSidType.BuiltinAdministratorsSid })
+            security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid, null), FileSystemRights.FullControl, AccessControlType.Allow));
+        if (setOwner && IsAdministrator) security.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
+        return security;
+    }
+
+    private static (FileAttributes Attributes, uint Links)? ReadFileIdentity(string path)
+    {
+        // FILE_READ_ATTRIBUTES is not subject to sharing modes, so this works while another process holds the lease.
+        using var handle = CreateFileW(path, 0x80, FileShare.ReadWrite | FileShare.Delete, 0, FileMode.Open, 0x02200000, 0);
+        if (handle.IsInvalid)
+        {
+            var error = Marshal.GetLastWin32Error();
+            if (error is 2 or 3) return null;
+            throw new IOException($"Could not inspect lock file {path}.", Marshal.GetHRForLastWin32Error());
+        }
+        if (!GetFileInformationByHandle(handle, out var information))
+            throw new IOException($"Could not inspect lock file {path}.", Marshal.GetHRForLastWin32Error());
+        return ((FileAttributes)information.Attributes, information.Links);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileInformation
+    {
+        public uint Attributes, CreationLow, CreationHigh, AccessLow, AccessHigh, WriteLow, WriteHigh;
+        public uint VolumeSerialNumber, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string name, uint access, FileShare share, nint security,
+        FileMode disposition, uint flags, nint template);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInformation information);
 }

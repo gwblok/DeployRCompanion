@@ -1,0 +1,6 @@
+{
+  "id": "5a807605-aa94-4f08-92c9-703b95065c01",
+  "description": "Changes the settings of a power plan in place (no new plan is created), such as the lid close action and screen and sleep timeouts. Runs in the full OS.",
+  "contributor": "Dr Alphaeus",
+  "testedWithDeployR": "1.4.2651.3300"
+}

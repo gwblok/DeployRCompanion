@@ -1,1 +1,107 @@
-{"id":"7e40b89c-7e46-45f1-b9ae-c539b40ea937","name":"Customize - Configure Theme Settings","description":"This will set the background and system mode (Dark/Light)","typeName":"Windows Customization","versions":[{"id":"a0e2365b-d489-4374-8ba4-c5b7a1a674e2","stepDefinitionId":"7e40b89c-7e46-45f1-b9ae-c539b40ea937","versionNo":1,"status":"Active","description":"Sets a background image from a content item, wallpaper style, and light or dark system mode.","options":[{"name":"StepDefsCI","displayName":"StepDefsCI","description":"StepDefsCI","required":true,"defaultValue":"d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab:1","type":"Content","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"BrandingBackgroundImageFileName","displayName":"Filename of Background Image","description":"Make sure it's in .png format","required":true,"defaultValue":"Background.png","type":"Text","contentItemPurpose":"Other","hidden":false,"validations":[{"regexRule":"\\.png$","errorMessage":"Ensure the image you specify is in .png format"}],"dropdownOptions":[]},{"name":"BrandingBackgroundImageCI","displayName":"Content Item with Images","description":"Please choose the Content Item which contains your Background image in .png format","required":true,"defaultValue":"","type":"Content","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"scriptName","displayName":"scriptName","description":"Script that does the Stuff","required":true,"defaultValue":"Set-BackgroundImage.ps1","type":"Script","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"BrandingBackgroundImageSystemMode","displayName":"Enable Dark Mode","description":"Enable Dark Mode in Theme","required":true,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"BrandingBackgroundImageWallpaperStyle","displayName":"Wallpaper Style","description":"This will determine how the Wallpaper image is configured","required":false,"defaultValue":"10","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"Fill","value":"10"},{"displayName":"Fit","value":"6"},{"displayName":"Center","value":"0"},{"displayName":"Stretch","value":"2"}]}],"validators":null,"createdDate":1785965240,"lastModifiedDate":1785965240}],"versionsCount":0,"createdDate":1785965240,"lastModifiedDate":1785965240,"readOnly":false,"tags":null}
+{
+  "id": "7e40b89c-7e46-45f1-b9ae-c539b40ea937",
+  "name": "Customize - Configure Theme Settings",
+  "description": "This will set the background and system mode (Dark/Light)",
+  "typeName": "Windows Customization",
+  "versions": [
+    {
+      "id": "a0e2365b-d489-4374-8ba4-c5b7a1a674e2",
+      "stepDefinitionId": "7e40b89c-7e46-45f1-b9ae-c539b40ea937",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Sets a background image from a content item, wallpaper style, and light or dark system mode.",
+      "options": [
+        {
+          "name": "BrandingBackgroundImageFileName",
+          "displayName": "Filename of Background Image",
+          "description": "Make sure it's in .png format",
+          "required": true,
+          "defaultValue": "Background.png",
+          "type": "Text",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [
+            {
+              "regexRule": "\\.png$",
+              "errorMessage": "Ensure the image you specify is in .png format"
+            }
+          ],
+          "dropdownOptions": []
+        },
+        {
+          "name": "BrandingBackgroundImageCI",
+          "displayName": "Content Item with Images",
+          "description": "Please choose the Content Item which contains your Background image in .png format",
+          "required": true,
+          "defaultValue": "553796b6-d721-4c6f-b96b-abd3dd55e576:1",
+          "type": "Content",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "scriptName",
+          "displayName": "scriptName",
+          "description": "Script that does the Stuff",
+          "required": true,
+          "defaultValue": "<# Set Background\r\n\r\nReplaces Default Windows Background with your own\r\n\r\nDeployR\r\n#>\r\nif ($env:SystemDrive -eq \"X:\"){\r\n    Write-Host \"Running in WinPE\"\r\n    $IsWinPE = $true\r\n}\r\nelse {\r\n    $IsWinPE = $false\r\n    Write-Host \"Not Running in WinPE\"\r\n}\r\nImport-Module DeployR.Utility\r\n\r\n# Get the provided variables\r\n[String]$URL = ${TSEnv:BrandingBackgroundImageURL}\r\n[String]$ImageFileName = ${TSEnv:BrandingBackgroundImageFileName}\r\n[String]$ImageFileContentItem = ${TSEnv:_CONTENT-BrandingBackgroundImageCI}\r\n[String]$BrandingBackgroundImageSystemMode = ${TSEnv:BrandingBackgroundImageSystemMode}\r\n[String]$BrandingBackgroundImageWallpaperStyle = ${TSEnv:BrandingBackgroundImageWallpaperStyle}\r\n\r\n#Report Variables:\r\nif ($URL -ne \"\"){\r\n    Write-Output \"Background Image URL: $URL\"\r\n}\r\nif ($ImageFileName -ne \"\"){\r\n    Write-Output \"Background Image File Name: $ImageFileName\"\r\n}\r\nif ($ImageFileContentItem -ne \"\"){\r\n    Write-Output \"Background Image Content Item: $ImageFileContentItem\"\r\n}\r\nif ($BrandingBackgroundImageSystemMode -eq \"True\"){\r\n    \r\n    $SystemMode = \"Dark\"\r\n}\r\nelse {\r\n    $SystemMode = \"Light\"\r\n}\r\nif ($BrandingBackgroundImageWallpaperStyle -ne \"\"){\r\n    Write-Output \"Background Image Wallpaper Style: $BrandingBackgroundImageWallpaperStyle\"\r\n}\r\nelse{\r\n    $BrandingBackgroundImageWallpaperStyle = \"10\"\r\n    Write-Output \"No Wallpaper Style provided, defaulting to Fill (10)\"\r\n}\r\nWrite-Output \"Background Image System Mode: $SystemMode\"\r\nWrite-Output \"Background Image Wallpaper Style: $BrandingBackgroundImageWallpaperStyle\"\r\n\r\nFunction Set-BackgroundImage {\r\n    <#\r\n    .SYNOPSIS\r\n    Sets the Background Image to a custom image.\r\n    .DESCRIPTION\r\n    This function sets the Background image to a custom image, typically downloaded from a URL.\r\n    .PARAMETER exitcode\r\n    The exit code to return after execution.\r\n    .EXAMPLE\r\n    Set-BackgroundImage \r\n    #>\r\n    [CmdletBinding()]\r\n    param(\r\n    [String]$ImageURL,\r\n    [String]$ImageFileName, \r\n    [String]$ImageFileContentItem,\r\n    [String]$SystemMode = \"Dark\", # Default to Dark Mode\r\n    [String]$WallpaperStyle = \"10\" # 10 is Fill, 0 is Center, 6 is Fit, 2 is Stretch, 22 is Span\r\n    \r\n    )\r\n    \r\n    $ThemeFile = @\"\r\n    \r\n; Copyright  Microsoft Corp.\r\n    \r\n[Theme]\r\nDisplayName=DeployR OSD Theme\r\nSetLogonBackground=0\r\n    \r\n; Computer - SHIDI_SERVER\r\n[CLSID\\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\DefaultIcon]\r\nDefaultValue=%SystemRoot%\\System32\\imageres.dll,-109\r\n    \r\n; UsersFiles - SHIDI_USERFILES\r\n[CLSID\\{59031A47-3F72-44A7-89C5-5595FE6B30EE}\\DefaultIcon]\r\nDefaultValue=%SystemRoot%\\System32\\imageres.dll,-123\r\n    \r\n; Network - SHIDI_MYNETWORK\r\n[CLSID\\{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}\\DefaultIcon]\r\nDefaultValue=%SystemRoot%\\System32\\imageres.dll,-25\r\n    \r\n; Recycle Bin - SHIDI_RECYCLERFULL SHIDI_RECYCLER\r\n[CLSID\\{645FF040-5081-101B-9F08-00AA002F954E}\\DefaultIcon]\r\nFull=%SystemRoot%\\System32\\imageres.dll,-54\r\nEmpty=%SystemRoot%\\System32\\imageres.dll,-55\r\n    \r\n[Control Panel\\Cursors]\r\nAppStarting=%SystemRoot%\\cursors\\aero_working.ani\r\nArrow=%SystemRoot%\\cursors\\aero_arrow.cur\r\nCrosshair=\r\nHand=%SystemRoot%\\cursors\\aero_link.cur\r\nHelp=%SystemRoot%\\cursors\\aero_helpsel.cur\r\nIBeam=\r\nNo=%SystemRoot%\\cursors\\aero_unavail.cur\r\nNWPen=%SystemRoot%\\cursors\\aero_pen.cur\r\nSizeAll=%SystemRoot%\\cursors\\aero_move.cur\r\nSizeNESW=%SystemRoot%\\cursors\\aero_nesw.cur\r\nSizeNS=%SystemRoot%\\cursors\\aero_ns.cur\r\nSizeNWSE=%SystemRoot%\\cursors\\aero_nwse.cur\r\nSizeWE=%SystemRoot%\\cursors\\aero_ew.cur\r\nUpArrow=%SystemRoot%\\cursors\\aero_up.cur\r\nWait=%SystemRoot%\\cursors\\aero_busy.ani\r\nDefaultValue=Windows Default\r\nDefaultValue.MUI=@main.cpl,-1020\r\n    \r\n[Control Panel\\Desktop]\r\nWallpaper=%SystemRoot%\\web\\wallpaper\\DeployROSD\\DeployROSD.jpg\r\nTileWallpaper=0\r\nWallpaperStyle=$WallpaperStyle\r\nPattern=\r\n    \r\n[VisualStyles]\r\nPath=%ResourceDir%\\Themes\\Aero\\Aero.msstyles\r\nColorStyle=NormalColor\r\nSize=NormalSize\r\nAutoColorization=0\r\nColorizationColor=0XC40078D7\r\nSystemMode=$SystemMode\r\nAppMode=$SystemMode\r\n    \r\n[boot]\r\nSCRNSAVE.EXE=\r\n    \r\n[MasterThemeSelector]\r\nMTSM=RJSPBS\r\n    \r\n[Sounds]\r\n; IDS_SCHEME_DEFAULT\r\nSchemeName=@%SystemRoot%\\System32\\mmres.dll,-800\r\n    \r\n\"@\r\n    \r\n    $StoragePath = \"$env:SystemDrive\\_2P\\content\"\r\n    \r\n    if ($ImageFileName){\r\n        $ImageFilePath = \"$ImageFileContentItem\\$ImageFileName\"\r\n        if (Test-Path $ImageFilePath){\r\n            Write-Output \"Found $ImageFileName in content item, copying to temp folder for use as background.\"\r\n            Copy-item -Path $ImageFilePath -Destination \"$StoragePath\\Background.jpg\" -Force -Verbose\r\n        }\r\n        else{\r\n            Write-Output \"Did not find $ImageFileName in current directory - Please confirm ImageFileName is correct.\"\r\n        }\r\n    }\r\n    else{\r\n        if ($ImageURL){\r\n            $BackgroundURL = $ImageURL\r\n        }\r\n        else{\r\n            $BackgroundURL = \"https://raw.githubusercontent.com/gwblok/2PintLabs/refs/heads/main/DeployR/2PintImages/2pint-desktop-stripes-dark-1920x1080.png\"\r\n        }\r\n        Write-Output \"Downloading Background Image from $BackgroundURL\"\r\n        #Download the image from the URL\r\n        Invoke-WebRequest -UseBasicParsing -Uri $BackgroundURL -OutFile \"$StoragePath\\Background.jpg\"\r\n    }\r\n    \r\n    if ($IsWinPE -eq $true){$TargetPath = \"S:\"}\r\n    else {$TargetPath = \"C:\"}\r\n    # STEP 2: Configure background\r\n    if (Test-Path -Path \"$StoragePath\\Background.jpg\"){\r\n        Write-Host \"Setting up OSD theme\"\r\n        Write-Host \"Confirmed Background.jpg exists, proceeding to set as background via Theme.\"\r\n        New-Item -Path \"$TargetPath\\Windows\\Resources\\OEM Themes\" -ItemType Directory -Force | Out-Null\r\n        Write-Host \"Creating DeployROSD.theme file in $TargetPath\\Windows\\Resources\\OEM Themes\"\r\n        $ThemeFile | Out-File -FilePath \"$TargetPath\\Windows\\Resources\\OEM Themes\\DeployROSD.theme\" -Force -Encoding UTF8\r\n        New-Item -Path  \"$TargetPath\\Windows\\web\\wallpaper\\DeployROSD\" -ItemType Directory -Force | Out-Null\r\n        Write-Host \"Copying Background.jpg to $TargetPath\\Windows\\web\\wallpaper\\DeployROSD\\DeployROSD.jpg\"\r\n        Copy-Item \"$StoragePath\\Background.jpg\" \"$TargetPath\\Windows\\web\\wallpaper\\DeployROSD\\DeployROSD.jpg\" -Force\r\n        if (Test-Path -Path \"$TargetPath\\Windows\\Web\\Wallpaper\\DeployROSD\\DeployROSD.jpg\"){\r\n            Write-Host \"Background Image successfully copied to Wallpaper folder.\"\r\n        }\r\n        else{\r\n            Write-Output \"Failed to copy Background Image to Wallpaper folder.\"\r\n        }\r\n        Write-Host \"Setting DeployROSD theme as the new user default\"\r\n        \r\n        [GC]::Collect()\r\n        start-sleep -Milliseconds 500\r\n        Write-Host \" Mounting Default User Registry Hive (REG LOAD HKLM\\Default $TargetPath\\Users\\Default\\NTUSER.DAT)\"\r\n        REG LOAD HKLM\\Default \"$TargetPath\\Users\\Default\\NTUSER.DAT\"\r\n        $reg = New-ItemProperty -Path \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\" -Name \"InstallTheme\" -Value \"%SystemRoot%\\resources\\OEM Themes\\DeployROSD.theme\" -PropertyType String -Force | Out-Null\r\n        $reg = New-ItemProperty -Path \"HKLM:\\Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\" -Name \"CurrentTheme\" -Value \"%SystemRoot%\\resources\\OEM Themes\\DeployROSD.theme\" -PropertyType String -Force | Out-Null\r\n        \r\n        #& reg.exe add \"HKLM\\TempUser\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\" /v InstallTheme /t REG_EXPAND_SZ /d \"%SystemRoot%\\resources\\OEM Themes\\DeployROSD.theme\" /f /reg:64 2>&1 | Out-Null\r\n        #& reg.exe add \"HKLM\\TempUser\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\" /v CurrentTheme /t REG_EXPAND_SZ /d \"%SystemRoot%\\resources\\OEM Themes\\DeployROSD.theme\" /f /reg:64 2>&1 | Out-Null\r\n        \r\n        [GC]::Collect()\r\n        start-sleep -Milliseconds 500\r\n        Write-Host \" Unmounting Default User Registry Hive (REG UNLOAD HKLM\\Default)\"\r\n        REG UNLOAD HKLM\\Default\r\n        \r\n    }\r\n    else{\r\n        Write-Output \"Did not find Background.jpg in temp folder - Please confirm URL or ImageFileName is correct.\"\r\n    }\r\n}\r\n\r\nfunction Set-Wallpaper {\r\n    param(\r\n    [string]$Path,\r\n    [int]$Style = 6          # 6 = Fit (what you asked for)\r\n    )\r\n    \r\n    # Write the settings to registry (makes it stick)\r\n    Set-ItemProperty -Path \"HKCU:\\Control Panel\\Desktop\" -Name \"Wallpaper\"       -Value $Path -Force\r\n    Set-ItemProperty -Path \"HKCU:\\Control Panel\\Desktop\" -Name \"WallpaperStyle\" -Value $Style.ToString() -Force\r\n    Set-ItemProperty -Path \"HKCU:\\Control Panel\\Desktop\" -Name \"TileWallpaper\"  -Value \"0\" -Force\r\n    \r\n    # Apply immediately via Windows API\r\n    Add-Type -TypeDefinition @\"\r\n    using System;\r\n    using System.Runtime.InteropServices;\r\n    public class Wallpaper {\r\n        [DllImport(\"user32.dll\", CharSet=CharSet.Auto)]\r\n        public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);\r\n    }\r\n\"@ -ErrorAction SilentlyContinue\r\n    \r\n    $SPI_SETDESKWALLPAPER = 0x0014\r\n    $SPIF_UPDATEINIFILE   = 0x0001\r\n    $SPIF_SENDCHANGE      = 0x0002\r\n    \r\n    [Wallpaper]::SystemParametersInfo($SPI_SETDESKWALLPAPER, 0, $Path, $SPIF_UPDATEINIFILE -bor $SPIF_SENDCHANGE)\r\n}\r\n\r\nif ($URL -ne \"\"){\r\n    Write-Output \"Background Image URL is set to $URL\"\r\n    Set-BackgroundImage -ImageURL $URL -SystemMode $SystemMode\r\n}\r\nif ($ImageFileName -ne \"\"){\r\n    Write-Output \"Background Image File Name is set to $ImageFileName\"\r\n    \r\n}\r\nif ($ImageFileContentItem -ne \"\"){\r\n    Write-Output \"Background Image Content Item is set to $ImageFileContentItem\"\r\n    Write-Output \"Running command: Set-BackgroundImage -ImageFileName $ImageFileName -ImageFileContentItem $ImageFileContentItem -SystemMode $SystemMode\"\r\n    Set-BackgroundImage -ImageFileName $ImageFileName -ImageFileContentItem $ImageFileContentItem -SystemMode $SystemMode\r\n}\r\n\r\nif ($IsWinPE -eq $false){\r\n    #if Running Not as System:\r\n    if ($env:USERNAME -ne \"SYSTEM\"){\r\n        Write-Host \"Running as user: $env:USERNAME, proceeding to set wallpaper for current user context.\"\r\n        # =============================================\r\n        # Force-apply wallpaper + style\r\n        # =============================================\r\n        \r\n        $WallpaperPath = \"$env:SystemRoot\\web\\wallpaper\\DeployROSD\\DeployROSD.jpg\"\r\n        \r\n        # Safety check\r\n        if (-not (Test-Path $WallpaperPath)) {\r\n            Write-Warning \"Wallpaper file NOT found at: $WallpaperPath\"\r\n            Write-Host \"Make sure the DeployROSD.jpg file exists in that folder.\"\r\n            return\r\n        }\r\n        \r\n        # Apply it\r\n        Set-Wallpaper -Path $WallpaperPath -Style $BrandingBackgroundImageWallpaperStyle\r\n        \r\n        # Final desktop refresh\r\n        rundll32.exe user32.dll,UpdatePerUserSystemParameters\r\n        \r\n        Write-Host \"Wallpaper set to 'Fit' using DeployROSD.jpg\" -ForegroundColor Green\r\n    }\r\n}",
+          "type": "Script",
+          "contentItemPurpose": "Other",
+          "hidden": true,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "BrandingBackgroundImageSystemMode",
+          "displayName": "Enable Dark Mode",
+          "description": "Enable Dark Mode in Theme",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "BrandingBackgroundImageWallpaperStyle",
+          "displayName": "Wallpaper Style",
+          "description": "This will determine how the Wallpaper image is configured",
+          "required": false,
+          "defaultValue": "10",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "Fill",
+              "value": "10"
+            },
+            {
+              "displayName": "Fit",
+              "value": "6"
+            },
+            {
+              "displayName": "Center",
+              "value": "0"
+            },
+            {
+              "displayName": "Stretch",
+              "value": "2"
+            }
+          ]
+        }
+      ],
+      "validators": null,
+      "createdDate": 1785965240,
+      "lastModifiedDate": 1785965240
+    }
+  ],
+  "versionsCount": 0,
+  "createdDate": 1785965240,
+  "lastModifiedDate": 1785965240,
+  "readOnly": false,
+  "tags": null
+}

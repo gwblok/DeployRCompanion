@@ -12,6 +12,18 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-22 - Verify contribution ZIPs contain source folders with separate scripts and no content items.
+    2026-12-20 - Verify contribution ZIP layout, catalog generation, shared dependencies, publication checks, and payload conflicts.
+    2026-12-19 - Verify the StifleR endpoint offers an authenticated retry only for HTTPS authorization failures.
+    2026-12-19 - Verify troubleshooting page scopes run only their check groups and reject unknown scopes.
+    2026-12-19 - Verify exact iPXE SQL database selection and no fallback from invalid advanced settings.
+    2026-12-19 - Verify local-only troubleshooting and diagnostic boot assignment results.
+    2026-12-19 - Verify editable inventory carries content purposes.
+    2026-12-17 - Verify selected content details preserve all item and version metadata.
+    2026-12-17 - Test confirmed boot-image regeneration, stale selections and server failures.
+    2026-12-17 - Check a timestamp-like tag in an edit request is saved exactly as typed.
+    2026-12-17 - Return GitHub folder listings as one array like Invoke-RestMethod, with two files per version; check precompressed updates send only the WIM and case-only tag adds are not duplicated.
+    2026-12-16 - Verify inventory reads, editable-content reads, and step-definition downloads appear in commands.log.
     2026-12-16 - Test confirmed content deletion, stale versions, and rejected deletion.
     2026-12-16 - Verify boot-image generation status uses DeployR's lastGeneratedStatus field.
     2026-12-10 - Initial worker integration tests.
@@ -52,9 +64,10 @@ function global:Invoke-WebRequest {
         'fixture WIM' | Set-Content -LiteralPath $OutFile
         return
     }
-    $prefix = 'https://raw.githubusercontent.com/gwblok/DeployRCompanion/main/StepDefinitions/'
-    if (-not ([string]$Uri).StartsWith($prefix, [StringComparison]::Ordinal)) { throw "Unexpected URL: $Uri" }
-    $relative = [uri]::UnescapeDataString(([string]$Uri).Substring($prefix.Length)).Replace('/', '\')
+    $match = [regex]::Match([string]$Uri, '^https://raw\.githubusercontent\.com/gwblok/DeployRCompanion/(?<ref>main|[0-9a-f]{40})/StepDefinitions/(?<path>.+)$')
+    if (-not $match.Success) { throw "Unexpected URL: $Uri" }
+    Add-Content -LiteralPath "$env:COMPANION_TEST_LOG.refs" -Value $match.Groups['ref'].Value
+    $relative = [uri]::UnescapeDataString($match.Groups['path'].Value).Replace('/', '\')
     Copy-Item -LiteralPath (Join-Path $global:CompanionTestFixtures $relative) -Destination $OutFile
 }
 
@@ -66,12 +79,23 @@ function global:Expand-WindowsImage {
 function global:Invoke-RestMethod {
     param($Uri, $Headers, $TimeoutSec)
     $path = [uri]::UnescapeDataString(([uri]$Uri).AbsolutePath)
-    $prefix = '/repos/gwblok/DeployRCompanion/contents/StepDefinitions/StepDefRefContent/Shared'
-    if ($path -eq "$prefix/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab") {
-        return [pscustomobject]@{ type = 'dir'; path = 'StepDefinitions/StepDefRefContent/Shared/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab/1' }
+    if ($path -eq '/repos/gwblok/DeployRCompanion/commits/main') {
+        if (-not (Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.commit")) { throw 'Fixture commit lookup unavailable.' }
+        return (Get-Content -LiteralPath "$env:COMPANION_TEST_LOG.commit" -Raw).Trim()
     }
-    if ($path -eq "$prefix/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab/1") {
-        return [pscustomobject]@{ type = 'file'; path = 'StepDefinitions/StepDefRefContent/Shared/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab/1/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab.wim' }
+    if ($path -match '^/gwblok/DeployRCompanion/(main|[0-9a-f]{40})/StepDefinitions/StepDefinitions\.json$') {
+        Add-Content -LiteralPath "$env:COMPANION_TEST_LOG.refs" -Value $Matches[1]
+        return (Get-Content -LiteralPath (Join-Path $global:CompanionTestFixtures 'contribution-catalog.json') -Raw | ConvertFrom-Json)
+    }
+    $prefix = '/repos/gwblok/DeployRCompanion/contents/StepDefinitions/StepDefRefContent/'
+    if ($path.StartsWith($prefix, [StringComparison]::Ordinal)) {
+        Add-Content -LiteralPath "$env:COMPANION_TEST_LOG.refs" -Value ([uri]$Uri).Query.TrimStart('?')
+        $relative = $path.Substring('/repos/gwblok/DeployRCompanion/contents/StepDefinitions/'.Length)
+        $folder = Join-Path $global:CompanionTestFixtures $relative.Replace('/', '\')
+        # The real cmdlet emits a JSON array as one object; the unary comma reproduces that.
+        return , @(Get-ChildItem -LiteralPath $folder | ForEach-Object {
+            [pscustomobject]@{ type = if ($_.PSIsContainer) { 'dir' } else { 'file' }; path = "StepDefinitions/$relative/$($_.Name)" }
+        })
     }
     throw "Unexpected API path: $path"
 }
@@ -103,6 +127,7 @@ try {
     }
     $contentMetadata | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $global:CompanionTestFixtures "StepDefRefContent\Shared\$contentId.json")
     'fixture content' | Set-Content (Join-Path $global:CompanionTestFixtures "StepDefRefContent\Shared\$contentId\1\$contentId.wim")
+    'fixture notes' | Set-Content (Join-Path $global:CompanionTestFixtures "StepDefRefContent\Shared\$contentId\1\notes.txt")
     $module = Join-Path $root 'MockDeployR.psm1'
     @'
 $script:authenticated = $false
@@ -113,8 +138,11 @@ function Connect-DeployR {
     $script:authenticated = $true
 }
 function Get-DeployRMetadata {
-    [CmdletBinding()] param([string]$Type, [string]$Id, [int]$Version)
+    [CmdletBinding()] param([string]$Type, [string]$Id, [int]$Version, [switch]$Export)
     if (-not $script:authenticated) { throw 'Authentication state was lost.' }
+    if ($Export) {
+        return (Get-Content -LiteralPath "$env:COMPANION_TEST_LOG.export-$Id.json" -Raw)
+    }
     if ((Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.editor-item") -and $Type -in @('ContentItem', 'ContentItemVersion')) {
         if ($Type -eq 'ContentItemVersion') {
             return (Get-Content -LiteralPath "$env:COMPANION_TEST_LOG.editor-v$Version" -Raw | ConvertFrom-Json)
@@ -151,6 +179,22 @@ function Get-DeployRMetadata {
     Add-Content $env:COMPANION_TEST_LOG 'read'
     if (Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.steps") {
         return (Get-Content -LiteralPath "$env:COMPANION_TEST_LOG.steps" -Raw | ConvertFrom-Json)
+    }
+}
+function Export-DeployRStepDefinition {
+    [CmdletBinding()] param([string]$Id, [string]$DestinationFolder)
+    Get-DeployRMetadata -Type StepDefinition -Id $Id -Export | Set-Content -LiteralPath (Join-Path $DestinationFolder "$Id.json")
+}
+function Export-DeployRContentItem {
+    [CmdletBinding()] param([string]$Id, [string]$DestinationFolder, [switch]$Compressed)
+    if (-not $Compressed) { throw 'Contribution content must remain compressed.' }
+    Add-Content -LiteralPath $env:COMPANION_TEST_LOG -Value "export:$Id"
+    $json = Get-DeployRMetadata -Type ContentItem -Id $Id -Export
+    $json | Set-Content -LiteralPath (Join-Path $DestinationFolder "$Id.json")
+    foreach ($version in ($json | ConvertFrom-Json).versions) {
+        $folder = Join-Path $DestinationFolder $Id ([string]$version.versionNo)
+        New-Item -Path $folder -ItemType Directory -Force | Out-Null
+        "fixture content $($version.versionNo)" | Set-Content -LiteralPath (Join-Path $folder "$Id.wim")
     }
 }
 function Remove-DeployRMetadata {
@@ -193,6 +237,12 @@ function Set-DeployRMetadata {
 }
 function Invoke-DeployRRestMethod {
     [CmdletBinding()] param([string]$RelativeUri, [string]$Method, [hashtable]$Form)
+    if ($script:authenticated -and $Method -eq 'POST' -and
+        $RelativeUri -eq '/v1/BootImage/00000003-0000-0000-0000-000000000001/Generate?regenerate=true') {
+        if (Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.boot-denied") { throw 'Fixture regeneration forbidden.' }
+        Add-Content $env:COMPANION_TEST_LOG "regenerate:$RelativeUri"
+        return
+    }
     if (-not $script:authenticated -or $Method -ne 'POST' -or
         $RelativeUri -ne '/v1/ContentItem/d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab/Versions/1/Upload?precompressed=true' -or
         $Form.files.Count -ne 1 -or $Form.files[0].Name -ne 'd819ff51-72a1-4e3c-bdf3-fcb69cf1bbab.wim') {
@@ -214,24 +264,16 @@ function Invoke-DeployRRestMethod {
         throw 'Content should be imported once, before both step definitions.'
     }
     $result = Get-Content (Join-Path $run 'result.json') -Raw | ConvertFrom-Json
-    if (-not (Test-Path -LiteralPath (Join-Path $result.downloadRoot "$contentFolder\1\$contentId.wim"))) {
-        throw 'Referenced content was not downloaded.'
+    if (-not (Test-Path -LiteralPath (Join-Path $result.downloadRoot "$contentFolder\1\$contentId.wim")) -or
+        -not (Test-Path -LiteralPath (Join-Path $result.downloadRoot "$contentFolder\1\notes.txt"))) {
+        throw 'Every file in a multi-file content folder must be downloaded.'
     }
-    Write-Host 'PASS: shared content download and import ordering'
+    Write-Host 'PASS: shared content download (multi-entry GitHub folders) and import ordering'
 
-    foreach ($scenario in @('Matching', 'ChangedHash', 'ChangedConfiguration', 'MissingHash')) {
+    foreach ($scenario in @('Matching', 'ChangedHash')) {
         $existing = $contentMetadata | ConvertTo-Json -Depth 10 | ConvertFrom-Json
         $existing.name = 'Local friendly name'
-        $existing.description = 'Local source'
-        $existing.tags = $null
-        $existing.versions[0].description = 'Local version notes'
-        $existing.versions[0].createdDate = 10
-        $existing.versions[0].lastModifiedDate = 20
-        switch ($scenario) {
-            'ChangedHash' { $existing.versions[0].hash = 'different-hash' }
-            'ChangedConfiguration' { $existing.versions[0].installationCommandLine = 'different-command' }
-            'MissingHash' { $existing.versions[0].hash = $null }
-        }
+        if ($scenario -eq 'ChangedHash') { $existing.versions[0].hash = 'different-hash' }
         $existing | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$env:COMPANION_TEST_LOG.existing"
         $comparisonRun = Join-Path $root "content-$scenario"
         New-Item -ItemType Directory -Path $comparisonRun | Out-Null
@@ -241,14 +283,13 @@ function Invoke-DeployRRestMethod {
         $callsBeforeComparison = @(Get-Content -LiteralPath $env:COMPANION_TEST_LOG).Count
         & $worker -Action Import -WorkDirectory $comparisonRun -Session @{} -ConnectionPasscode 'test-passcode'
         $calls = @(Get-Content -LiteralPath $env:COMPANION_TEST_LOG | Select-Object -Skip $callsBeforeComparison)
-        $expectedCalls = if ($scenario -eq 'Matching') { 'connect,read,step,step' } else { 'connect,read,content-update,upload,step,step' }
-        if (($calls -join ',') -ne $expectedCalls) { throw "Incorrect dependency behavior for $scenario`: $($calls -join ',')" }
-        if ($scenario -eq 'Matching' -and (Get-Content (Join-Path $comparisonRun 'activity.log') -Raw) -notlike '*Reusing unchanged content item*') {
-            throw 'Dependency reuse was not reported.'
+        if (($calls -join ',') -ne 'connect,read,step,step') { throw "Existing content was changed for $scenario`: $($calls -join ',')" }
+        if ((Get-Content (Join-Path $comparisonRun 'activity.log') -Raw) -notlike '*Keeping existing content item*never overwritten*') {
+            throw 'Keeping existing content was not reported.'
         }
         Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.existing"
     }
-    Write-Host 'PASS: matching content is reused despite local notes; changed hashes/configuration and unknown hashes are not skipped'
+    Write-Host 'PASS: content items already on the server are kept unchanged, even when the catalog copy differs, even with always-overwrite'
 
     function Invoke-FixtureOperation {
         param([string]$Name, [string]$Action, [hashtable]$Request, [hashtable]$Session)
@@ -262,10 +303,116 @@ function Invoke-DeployRRestMethod {
     function Assert-NoFixtureWrites {
         param([int]$Since)
         if (@(Get-Content $env:COMPANION_TEST_LOG | Select-Object -Skip $Since |
-            Where-Object { $_ -in @('content', 'step', 'content-update', 'step-update', 'upload') -or $_ -like 'edit:*' -or $_ -like 'delete:*' }).Count -gt 0) {
+            Where-Object { $_ -in @('content', 'step', 'content-update', 'step-update', 'upload') -or $_ -like 'edit:*' -or $_ -like 'delete:*' -or $_ -like 'regenerate:*' }).Count -gt 0) {
             throw 'The worker wrote to the server before all approvals and checks were complete.'
         }
     }
+
+    # The PowerShell window shows each run's commands.log; reads and downloads must appear there too.
+    function Assert-TracedCommand {
+        param([string]$Name, [string]$Pattern)
+        $commands = @(Get-Content -LiteralPath (Join-Path $root $Name 'commands.log') -ErrorAction SilentlyContinue |
+            ForEach-Object { $_ | ConvertFrom-Json } | Where-Object kind -eq 'Command' | ForEach-Object text)
+        if (-not ($commands | Where-Object { $_ -like $Pattern })) { throw "The $Name run did not trace '$Pattern'. Traced: $($commands -join ' | ')" }
+    }
+
+    $catalogFixture = Join-Path $global:CompanionTestFixtures 'contribution-catalog.json'
+    $publishedId = 'c06a1e4a-c352-4570-8c15-3cbd759373c9'
+    $contributionCatalog = @{
+        stepDefinitions = @(@{ id = $publishedId; name = 'Fixture publication' })
+        referencedContentItems = @()
+    }
+    $contributionCatalog | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $catalogFixture
+    function Get-ContributionScript([string]$Id, [int]$Version) {
+        # The first step uses identical code in both versions, so it must produce one script file.
+        if ($Id -eq $stepIds[0]) { "Write-Host 'shared'`nexit 0" } else { "Write-Host 'v$Version'`nexit 0" }
+    }
+    function Save-ContributionExport([string]$Id, [scriptblock]$Script) {
+        @{
+            id = $Id; name = "Fixture step $Id"; description = 'Fixture server description'
+            versions = @(1, 2 | ForEach-Object {
+                @{ id = [guid]::NewGuid().ToString(); stepDefinitionId = $Id; versionNo = $_
+                    options = @(
+                        @{ name = 'StepDefsCI'; type = 'Content'; hidden = $true; defaultValue = "${contentId}:$_" }
+                        @{ name = 'UserContent'; type = 'Content'; hidden = $false; defaultValue = "${contentId}:1" }
+                        @{ name = 'Script'; type = 'Script'; hidden = $true; defaultValue = (& $Script $Id $_) }
+                    ) }
+            })
+        } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$env:COMPANION_TEST_LOG.export-$Id.json"
+    }
+    foreach ($id in $stepIds) { Save-ContributionExport $id ${function:Get-ContributionScript} }
+    $contributionSession = @{}
+    $share = @{ server = $request.server; modulePath = $module; ids = $stepIds }
+    $share.contributor = 'Fixture contributor'
+    $share.testedWithDeployR = 'Fixture DeployR version'
+    $share.definitions = @($stepIds | ForEach-Object { @{ id = $_; description = "Contribution description $_" } })
+    $beforeContribution = @(Get-Content $env:COMPANION_TEST_LOG).Count
+    $review = Invoke-FixtureOperation -Name 'contribution-review' -Action ContributionReview -Request $share -Session $contributionSession
+    if ($review.definitions.Count -ne 2 -or $review.definitions[0].notes[0] -ne "Script file(s): Fixture step $($stepIds[0]).ps1" -or
+        -not ($review.definitions[0].notes -like '*hidden content option*StepDefsCI*removed*') -or
+        -not ($review.definitions[0].notes -like '*UserContent*cleared*')) {
+        throw "Contribution review did not describe the script files and content changes: $($review.definitions[0].notes -join ' | ')"
+    }
+    $share.fingerprint = $review.fingerprint
+    $result = Invoke-FixtureOperation -Name 'contribution-zip' -Action ContributionExport -Request $share -Session $contributionSession
+    if ($result.scripts -ne 3) { throw "Expected three scripts (one shared, two versioned); got $($result.scripts)." }
+    $archive = [IO.Compression.ZipFile]::OpenRead($result.zipPath)
+    try {
+        $entries = @($archive.Entries.FullName)
+        foreach ($id in $stepIds) {
+            if ("StepDefinitions/StepDefSources/Fixture step $id-$id/StepDefinition.json" -cnotin $entries -or
+                "StepDefinitions/DefinitionMetadata/$id.json" -cnotin $entries) { throw "The ZIP is missing the source folder or metadata for $id." }
+        }
+        if (@($entries | Where-Object { $_ -like '*StepDefRefContent*' -or $_ -like '*StepDefinitions.json' -or $_ -like '*StepDefJSONs*' }).Count -ne 0) {
+            throw 'The contribution ZIP must contain only source folders and metadata.'
+        }
+        $entry = $archive.GetEntry("StepDefinitions/DefinitionMetadata/$($stepIds[0]).json")
+        $reader = [IO.StreamReader]::new($entry.Open())
+        try {
+            $sidecar = $reader.ReadToEnd() | ConvertFrom-Json
+            if ($sidecar.description -ne $share.definitions[0].description -or $sidecar.contributor -ne $share.contributor -or
+                $sidecar.testedWithDeployR -ne $share.testedWithDeployR) { throw 'The ZIP did not preserve the reviewed metadata.' }
+        } finally { $reader.Dispose() }
+    } finally { $archive.Dispose() }
+
+    $catalogRoot = Join-Path $root 'contribution-catalog'
+    [IO.Compression.ZipFile]::ExtractToDirectory($result.zipPath, $catalogRoot)
+    $builder = Join-Path (Split-Path (Split-Path $PSScriptRoot)) '.github\scripts\Build-StepDefinitionCatalog.ps1'
+    & $builder -RepositoryRoot $catalogRoot -Mode Generate
+    $generated = Get-Content (Join-Path $catalogRoot 'StepDefinitions\StepDefinitions.json') -Raw | ConvertFrom-Json
+    if ($generated.stepDefinitions.Count -ne $stepIds.Count) { throw 'The generated catalog did not include both contributed steps.' }
+    foreach ($entry in $generated.stepDefinitions) {
+        $expected = $share.definitions | Where-Object id -eq $entry.id
+        if (-not $expected -or $entry.description -cne $expected.description -or $null -ne $entry.addedAt) {
+            throw "The generated catalog did not preserve the contributed description for '$($entry.id)'."
+        }
+        $built = Get-Content (Join-Path $catalogRoot "StepDefinitions\$($entry.jsonFile)") -Raw | ConvertFrom-Json
+        foreach ($version in $built.versions) {
+            $script = $version.options | Where-Object name -eq 'Script'
+            $content = $version.options | Where-Object name -eq 'UserContent'
+            if (($version.options | Where-Object name -eq 'StepDefsCI') -or $content.defaultValue -ne '' -or
+                $script.defaultValue -cne ((Get-ContributionScript $entry.id $version.versionNo) -replace '\n', "`r`n")) {
+                throw "The built definition for '$($entry.id)' version $($version.versionNo) did not embed its script or clear content."
+            }
+        }
+    }
+
+    Save-ContributionExport $stepIds[0] { 'Install-Something.ps1' }
+    $failure = try {
+        $null = Invoke-FixtureOperation -Name 'file-name-script' -Action ContributionReview -Request $share -Session $contributionSession
+        'No failure'
+    } catch { $_.Exception.Message }
+    if ($failure -notlike '*names the script file*') { throw "A script stored in a content item was not blocked: $failure" }
+    Save-ContributionExport $stepIds[0] ${function:Get-ContributionScript}
+    $contributionCatalog.stepDefinitions[0].id = $stepIds[0]
+    $contributionCatalog | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $catalogFixture
+    $failure = try {
+        $null = Invoke-FixtureOperation -Name 'already-published' -Action ContributionExport -Request $share -Session $contributionSession
+        'No failure'
+    } catch { $_.Exception.Message }
+    if ($failure -notlike '*is already in the GitHub catalog*') { throw "Newly published GUID was not blocked: $failure" }
+    Assert-NoFixtureWrites -Since $beforeContribution
+    Write-Host 'PASS: contribution ZIP writes source folders with separate scripts, builds the catalog, clears content, and blocks file-name scripts'
 
     # Inventory must reuse authentication, exclude built-ins, and never write metadata.
     $inventorySession = @{}
@@ -291,9 +438,18 @@ function Invoke-DeployRRestMethod {
     $inventoryRequest.section = 'content'
     $inventory = Invoke-FixtureOperation -Name 'inventory-content' -Action Inventory -Request $inventoryRequest -Session $inventorySession
     if ($inventory.items.Count -ne 1 -or $inventory.items[0].id -ne $contentId) { throw 'Content inventory was not returned.' }
+    if (@($inventory.items[0].metadata.PSObject.Properties).Count -ne 0 -or
+        @($inventory.items[0].versions | Where-Object { @($_.metadata.PSObject.Properties).Count -ne 0 }).Count -ne 0) {
+        throw 'List-only content inventory included full metadata.'
+    }
+    Assert-TracedCommand 'inventory-content' '$contentItems = Get-DeployRMetadata -Type ContentItem'
     $taggedContent = $contentMetadata | ConvertTo-Json -Depth 10 | ConvertFrom-Json
     $taggedContent.tags = @('item-tag', 'shared')
+    $taggedContent | Add-Member -NotePropertyName createdDate -NotePropertyValue 1720555744 -Force
+    $taggedContent | Add-Member -NotePropertyName futureProperty -NotePropertyValue @{ nested = @('one', 'two') } -Force
     $taggedContent.versions[0] | Add-Member -NotePropertyName tags -NotePropertyValue @('version-tag', 'stable')
+    $taggedContent.versions[0] | Add-Member -NotePropertyName installationCommandLine -NotePropertyValue 'install /quiet' -Force
+    $taggedContent.versions[0] | Add-Member -NotePropertyName futureVersionField -NotePropertyValue @{ enabled = $true } -Force
     $taggedContent.versions += [pscustomobject]@{ versionNo = 2; status = 'Draft'; tags = @() }
     $taggedContent | ConvertTo-Json -Depth 10 | Set-Content "$env:COMPANION_TEST_LOG.existing"
     'summary only' | Set-Content "$env:COMPANION_TEST_LOG.summary"
@@ -305,6 +461,14 @@ function Invoke-DeployRRestMethod {
     if ($detail -notlike '*Content item tags: item-tag, shared*' -or
         $firstVersion.status -ne 'Active' -or ($firstVersion.tags -join ',') -ne 'version-tag,stable' -or
         $secondVersion.status -ne 'Draft' -or $secondVersion.tags.Count -ne 0) { throw 'Full content-item tags and individual version tags were not shown.' }
+    if ($inventory.items[0].metadata.createdDate -ne 1720555744 -or
+        ($inventory.items[0].metadata.futureProperty.nested -join ',') -ne 'one,two' -or
+        $inventory.items[0].metadata.PSObject.Properties['versions'] -or
+        $firstVersion.metadata.installationCommandLine -ne 'install /quiet' -or
+        $firstVersion.metadata.futureVersionField.enabled -ne $true) {
+        throw 'Selected content metadata did not preserve all item and version fields.'
+    }
+    Assert-TracedCommand 'inventory-content-tags' "`$item = Get-DeployRMetadata -Type ContentItem -Id '$contentId'"
     $taggedContent.tags = $null
     $taggedContent | ConvertTo-Json -Depth 10 | Set-Content "$env:COMPANION_TEST_LOG.existing"
     $inventory = Invoke-FixtureOperation -Name 'inventory-content-no-tags' -Action Inventory -Request $inventoryRequest -Session $inventorySession
@@ -383,6 +547,8 @@ function Invoke-DeployRRestMethod {
     $inventoryRequest.section = 'boot'
     $inventory = Invoke-FixtureOperation -Name 'inventory-boot' -Action Inventory -Request $inventoryRequest -Session $inventorySession
     if ($inventory.items.Count -ne 1 -or $inventory.items[0].references.Count -ne 5) { throw 'Boot inventory did not return one Windows x64 image and its five reference slots.' }
+    Assert-TracedCommand 'inventory-boot' '$bootImages = Get-DeployRMetadata -Type BootImage | Where-Object *'
+    Assert-TracedCommand 'inventory-boot' '$contentItems = Get-DeployRMetadata -Type ContentItem'
     if ($inventory.items[0].details -notlike '*Status: Pending*' -or
         $inventory.items[0].details -notlike '*Last generation status: Generating...*') {
         throw 'Boot inventory did not report both the image state and the current generation status.'
@@ -397,6 +563,336 @@ function Invoke-DeployRRestMethod {
     $inventoryCalls = @(Get-Content $env:COMPANION_TEST_LOG | Select-Object -Skip $beforeInventory)
     if (@($inventoryCalls | Where-Object { $_ -eq 'connect' }).Count -ne 1) { throw 'Inventory did not reuse the authenticated session.' }
     Assert-NoFixtureWrites -Since $beforeInventory
+    $remoteRejected = $false
+    try {
+        $null = Invoke-FixtureOperation -Name 'diagnostics-remote' -Action Troubleshooting -Request @{ server = 'https://diagnostics-remote.invalid:7281' } -Session @{}
+    }
+    catch {
+        if ($_.Exception.Message -notlike '*available only on the selected DeployR server itself*') { throw }
+        $remoteRejected = $true
+    }
+    if (-not $remoteRejected) { throw 'Troubleshooting did not reject a remote profile.' }
+    $scopeRejected = $false
+    try {
+        $null = Invoke-FixtureOperation -Name 'diagnostics-scope' -Action Troubleshooting -Request @{ server = 'https://diagnostics-remote.invalid:7281'; scope = 'Everything' } -Session @{}
+    }
+    catch {
+        if ($_.Exception.Message -notlike '*Invalid troubleshooting scope*') { throw }
+        $scopeRejected = $true
+    }
+    if (-not $scopeRejected) { throw 'Troubleshooting accepted an unknown scope.' }
+    & {
+        . (Join-Path (Split-Path $PSScriptRoot) 'CompanionTroubleshooting.ps1')
+        function Invoke-WebRequest { @{ StatusCode = $code } }
+        foreach ($code in 401, 403) {
+            $check = Invoke-DiagnosticCheck Network 'StifleR API endpoint' {
+                Test-DiagnosticEndpoint 'https://stifler.invalid:9000' $true -OfferStifleRAuth
+            }
+            if ($check.status -ne 'Warning' -or $check.authTestUri -cne 'https://stifler.invalid:9000/api/license/') {
+                throw "HTTPS StifleR HTTP $code did not offer the expected API retry."
+            }
+        }
+        $http = Test-DiagnosticEndpoint 'http://stifler.invalid:9000' $true -OfferStifleRAuth
+        if ($http.authTestUri -or $http.detail -notlike '*Configure an HTTPS*') { throw 'Plain HTTP offered a credential retry or omitted HTTPS guidance.' }
+        if ((Test-DiagnosticEndpoint 'https://deployr.invalid').authTestUri) { throw 'An unrelated endpoint offered a StifleR credential retry.' }
+        $code = 200
+        if ((Test-DiagnosticEndpoint 'https://stifler.invalid:9000' $true -OfferStifleRAuth).authTestUri) { throw 'A successful reachability check offered a credential retry.' }
+    }
+    & {
+        . (Join-Path (Split-Path $PSScriptRoot) 'CompanionTroubleshooting.ps1')
+        function Get-ItemProperty { [pscustomobject]@{} }
+        function Test-Path { $false }
+        function Get-Service { @() }
+        function Get-DiagnosticPrerequisiteHealth { 'Prerequisites' }
+        function Get-DiagnosticDatabaseHealth { 'Databases' }
+        function Get-DiagnosticContentHealth { 'Boot' }
+        function Get-DiagnosticPlatformRHealth { 'PlatformR' }
+        function Get-DiagnosticEventHealth { param($Services, $Days) "Events$Days" }
+        foreach ($scope in 'Prerequisites', 'Databases', 'Boot', 'PlatformR') {
+            $groups = @(Get-DiagnosticHealth -Scope $scope)
+            if ($groups.Count -ne 1 -or $groups[0] -ne $scope) { throw "Diagnostics scope $scope ran groups: $($groups -join ', ')." }
+        }
+        if ((@(Get-DiagnosticHealth -Scope Events -EventDays 7) -join ',') -ne 'Events7') { throw 'The Events scope did not pass its time window.' }
+        if ((@(Get-DiagnosticHealth) -join ',') -ne 'Prerequisites,Databases,Boot,PlatformR,Events3') { throw 'The full diagnostics report did not run every group.' }
+    }
+    $windowRejected = $false
+    try {
+        $null = Invoke-FixtureOperation -Name 'diagnostics-window' -Action Troubleshooting -Request @{ server = 'https://diagnostics-remote.invalid:7281'; scope = 'Events'; eventDays = 2 } -Session @{}
+    }
+    catch {
+        if ($_.Exception.Message -notlike '*Invalid event log window*') { throw }
+        $windowRejected = $true
+    }
+    if (-not $windowRejected) { throw 'Troubleshooting accepted an unsupported event log window.' }
+    & {
+        . (Join-Path (Split-Path $PSScriptRoot) 'CompanionTroubleshooting.ps1')
+        $now = [datetime]'2026-12-19T12:00:00'
+        $display = '2Pint Software DeployR Service'
+        function New-FixtureEvent($Id, $Level, $Hours, $Message, $Provider = 'DeployR', $Value) {
+            [pscustomobject]@{ Id = $Id; Level = $Level; TimeCreated = $now.AddHours(-$Hours); ProviderName = $Provider; Message = $Message
+                Properties = @([pscustomobject]@{ Value = $Value }) }
+        }
+        function Get-DiagnosticEventLogList {
+            [pscustomobject]@{ LogName = 'TwoPintSoftware-DeployR-Main/Operational'; IsEnabled = $true }
+            [pscustomobject]@{ LogName = 'TwoPintSoftware-DeployR-Logger/Operational'; IsEnabled = $false }
+            [pscustomobject]@{ LogName = 'TwoPintSoftware-StifleR.Service-WebApi/Operational'; IsEnabled = $true }
+        }
+        function Get-DiagnosticWinEvent {
+            param([hashtable]$Filter, $MaxEvents)
+            switch ($Filter.LogName) {
+                'TwoPintSoftware-DeployR-Main/Operational' {
+                    New-FixtureEvent 100 2 5 'SqlException: Execution Timeout Expired.'
+                    New-FixtureEvent 100 2 1 'SqlException: Execution Timeout Expired.'
+                    New-FixtureEvent 200 3 2 'System.Threading.Tasks.TaskCanceledException: A task was canceled.'
+                    New-FixtureEvent 300 2 10 'Unexpected startup error.'
+                }
+                'Application' {
+                    New-FixtureEvent 1026 2 3 'Application: Other.exe Description: The process was terminated.' '.NET Runtime'
+                    New-FixtureEvent 1000 2 4 'Faulting application name: TwoPint.DeployR.WebServer.exe, version: 1.0' 'Application Error'
+                }
+                'System' {
+                    if ($Filter.Id -contains 7036) { New-FixtureEvent 7036 4 10.02 'Stopped' 'Service Control Manager' $display }
+                }
+            }
+        }
+        $services = @([pscustomobject]@{ Name = 'DeployRService'; DisplayName = $display })
+        $checks = @{}
+        Get-DiagnosticEventHealth $services 3 -Now $now | ForEach-Object { $checks["$($_.category)|$($_.name)"] = $_ }
+        $expected = [ordered]@{
+            'DeployR events|Main event 100' = 'Fail'; 'DeployR events|Main event 200' = 'Info'; 'DeployR events|Main event 300' = 'Info'
+            'DeployR events|Logger log' = 'Warning'; 'DeployR events|Service state changes' = 'Info'
+            'iPXE Web Service events|Event logs' = 'Skipped'; '2PXE events|Event logs' = 'Skipped'; 'StifleR events|Recent warnings and errors' = 'Pass'
+            'Windows events|.NET Runtime 1026 - Other.exe' = 'Warning'; 'Windows events|Application Error 1000 - TwoPint.DeployR.WebServer.exe' = 'Fail'
+        }
+        foreach ($key in $expected.Keys) {
+            if ($checks[$key].status -ne $expected[$key]) { throw "Event check '$key' was '$($checks[$key].status)', expected '$($expected[$key])'." }
+        }
+        if ($checks.Count -ne $expected.Count) { throw "Event checks returned unexpected rows: $($checks.Keys -join ', ')." }
+        $sql = $checks['DeployR events|Main event 100'].detail
+        if ($sql -notlike '2 times between *' -or $sql -notlike '*SQL Server connection*') { throw "The SQL event group detail was unexpected: $sql" }
+        if ($checks['DeployR events|Main event 300'].detail -notlike '*within 2 minutes of a service stop*') { throw 'The restart-correlated event was not explained.' }
+    }
+    & {
+        . (Join-Path (Split-Path $PSScriptRoot) 'CompanionTroubleshooting.ps1')
+        $now = [DateTimeOffset]'2026-12-19T12:00:00Z'
+        $ipProperties = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+        $hostName = "$($ipProperties.HostName).$($ipProperties.DomainName)".TrimEnd('.')
+        function Invoke-DiagnosticPlatformRApi {
+            param($Api, $Path)
+            switch ($Path) {
+                '/license/' {
+                    @{ name = 'Product'; licenseType = 1; type = 'Purchased'; nodes = 100; expirationDate = '2026-12-31T00:00:00Z' }
+                    @{ name = 'Web'; licenseType = 2; expirationDate = '2026-12-01T00:00:00Z' }
+                }
+                '/serverstats/connected-clients' { @{ numberOfClients = 120 } }
+                '/online-service/last-heartbeat' { @{ date = $null; error = $null } }
+                '/infrastructureService' {
+                    @{ type = 8; hostname = 'other'; status = 10; online = $true; heartbeatDate = '2026-12-19T11:59:00Z' }
+                    @{ type = 9; hostname = 'pxe'; status = 50; online = $false; heartbeatDate = '2026-12-19T11:59:00Z' }
+                    @{ type = 11; hostname = $hostName; status = 50; online = $true; heartbeatDate = '2026-12-19T10:00:00Z' }
+                }
+            }
+        }
+        $settings = @{ StifleRServerApiUrl = 'https://stifler.invalid:9000' }
+        $services = @([pscustomobject]@{ Name = 'DeployRService' }, [pscustomobject]@{ Name = 'iPXEWS' })
+        $checks = @{}
+        Get-DiagnosticPlatformRHealth $settings $services -Now $now | ForEach-Object { $checks[$_.name] = $_.status }
+        $expected = [ordered]@{
+            'Product license: Product' = 'Warning'; 'License Web Service certificate' = 'Fail'; 'Licensed nodes' = 'Fail'
+            'Online services heartbeat' = 'Warning'; 'DeployR registration for this server' = 'Pass'
+            'iPXE Anywhere Server registration for this server' = 'Fail'; 'iPXE Anywhere Server (other)' = 'Fail'
+            'iPXE 2PXE (pxe)' = 'Fail'; 'DeployR (this server)' = 'Warning'
+        }
+        foreach ($name in $expected.Keys) {
+            if ($checks[$name] -ne $expected[$name]) { throw "PlatformR check '$name' was '$($checks[$name])', expected '$($expected[$name])'." }
+        }
+        if ($checks.Count -ne $expected.Count) { throw "PlatformR returned unexpected checks: $($checks.Keys -join ', ')." }
+        function Test-Path { $false }
+        if ((@(Get-DiagnosticPlatformRHealth @{} @() -Now $now)).status -ne 'Skipped') { throw 'PlatformR checks ran without an API URL.' }
+    }
+    & {
+        . (Join-Path (Split-Path $PSScriptRoot) 'CompanionTroubleshooting.ps1')
+        function Get-BackupContentLocation { Join-Path $root 'diagnostic-content' }
+        function Write-CommandTrace {}
+        function Get-CompanionBootReferenceFields {
+            [ordered]@{ certificateContentItem = 'Certificate'; driversContentItem = 'Drivers'; winREContentItem = 'Recovery'; extraFilesContentItem = 'Extra files' }
+        }
+        function Get-DeployRMetadata {
+            param($Type, $Id, $ErrorAction)
+            if ($Type -eq 'BootImage') {
+                @{ name = 'Fixture'; platform = 'Windows'; architecture = 'x64'; status = 'Pending'; lastGeneratedStatus = 'Generating...'
+                    relativePath = '..\outside.wim'; driversContentItem = "${contentId}:1"; extraFilesContentItem = "${contentId}:3" }
+                @{ name = 'ARM'; platform = 'Windows'; architecture = 'arm64' }
+            }
+            elseif ($Type -eq 'ContentItem' -and $Id -eq $contentId) {
+                [pscustomobject]@{ id = $Id; name = 'Fixture drivers'; versions = @(@{ versionNo = 1 }) }
+            }
+            else { throw 'Unexpected metadata request.' }
+        }
+        $rows = @(Get-DiagnosticBootHealth)
+        $expected = @{ generation = 'Warning'; 'local image file' = 'Warning'; Certificate = 'Warning'; Drivers = 'Pass'; Recovery = 'Skipped'; 'Extra files' = 'Fail' }
+        if ($rows.Count -ne $expected.Count) { throw 'Diagnostics returned the wrong number of x64 boot-image checks.' }
+        foreach ($entry in $expected.GetEnumerator()) {
+            $check = $rows | Where-Object { $_.name -eq "Fixture: $($entry.Key)" }
+            if ($check.status -ne $entry.Value -or $check.category -ne 'x64 boot images' -or -not $check.detail) {
+                throw "Unexpected boot diagnostic for $($entry.Key): $($check | ConvertTo-Json -Compress)."
+            }
+        }
+        $check = Invoke-DiagnosticCheck Database 'Error fixture' { throw 'sensitive probe data' }
+        if ($check.status -ne 'Warning' -or $check.detail -like '*sensitive probe data*') {
+            throw 'A failed probe was not classified safely.'
+        }
+        $sql = New-DiagnosticIntegratedSqlBuilder '.\Fixture' 'DeployR'
+        if ($sql['Data Source'] -ne '.\Fixture' -or $sql['Initial Catalog'] -ne 'DeployR' -or -not $sql['Integrated Security']) {
+            throw 'The instance-based database probe produced an invalid integrated connection.'
+        }
+        $invalidSql = Test-DiagnosticSql 'Server=ignored;UnsupportedSetting=fixture-secret'
+        if ($invalidSql.status -ne 'Warning' -or $invalidSql.detail -like '*fixture-secret*') {
+            throw 'The SQL probe exposed an invalid connection string.'
+        }
+        & {
+            function Test-DiagnosticSql {
+                param([string]$ConnectionString, [switch]$ShowDatabase)
+                if (-not $ShowDatabase) { throw 'iPXE SQL diagnostics did not request the database name.' }
+                $builder = [System.Data.SqlClient.SqlConnectionStringBuilder]::new($ConnectionString)
+                "$($builder['Data Source'])/$($builder['Initial Catalog'])"
+            }
+            $legacy = @{ ConnectionString = 'Server=Legacy;Database=OldDB' }
+            if ((Test-DiagnosticIpxeDatabase @{ ConnectionInstance = '.\Fixture' } $legacy) -ne '.\Fixture/iPXEAnywhere' -or
+                (Test-DiagnosticIpxeDatabase @{ SqlConnectionBy = 0; ConnectionInstance = '.\Fixture'; ConnectionDB = 'CustomDB' } $legacy) -ne '.\Fixture/CustomDB' -or
+                (Test-DiagnosticIpxeDatabase @{ SqlConnectionBy = 1; AdvancedConnectionString = 'Server=Advanced;Database=ExactDB' } $legacy) -ne 'Advanced/ExactDB' -or
+                (Test-DiagnosticIpxeDatabase @{ SqlConnectionBy = 'Advanced'; ConnectionInstance = '.\Fixture' } $legacy).status -ne 'Warning') {
+                throw 'iPXE SQL diagnostics did not honor the configured database or product default.'
+            }
+        }
+    }
+    Write-Host 'PASS: local-only diagnostics, x64 filtering, path boundaries, assigned versions and safe probe errors'
+    & {
+        . (Join-Path (Split-Path $PSScriptRoot) 'CompanionTaskSequenceRefresh.ps1')
+        function Write-CommandTrace {}
+        function New-CommandTraceRaw {}
+        function Write-Activity {}
+        $stepId = 'a1b2c3d4-0000-4000-8000-000000000001'
+        $definitionText = @{
+            id = $stepId; name = 'Fixture step'
+            versions = @(@{ versionNo = 1; options = @(
+                @{ name = 'Script'; type = 'Script'; hidden = $true; defaultValue = 'Write-Host new' }
+                @{ name = 'Mode'; type = 'String'; hidden = $false; defaultValue = 'Fast' }
+                @{ name = 'Label'; type = 'String'; hidden = $false; defaultValue = 'Default label' }
+                @{ name = 'Files'; type = 'Content'; hidden = $false; defaultValue = '' }
+            ) })
+        } | ConvertTo-Json -Depth 10
+        $taskSequences = @{
+            'ts-1' = @{ id = 'ts-1'; name = 'Win11'; readOnly = $false; versions = @(@{ versionNo = 2; lastModifiedDate = 1; steps = @(
+                @{ name = 'Group'; isGroup = $true; groupMembers = @(
+                    @{ name = 'Nested'; typeId = $stepId.ToUpperInvariant(); stepDefinitionVersionNo = 1
+                        settings = @{ Script = 'Write-Host old'; Label = 'User label' } }
+                ) }
+                @{ name = 'Other'; typeId = 'ffffffff-0000-4000-8000-000000000001'; stepDefinitionVersionNo = 1; settings = @{ Script = 'x' } }
+            ) }) }
+            'ts-2' = @{ id = 'ts-2'; name = 'Locked'; readOnly = $true; versions = @(@{ versionNo = 1; steps = @(
+                @{ name = 'Locked step'; typeId = $stepId; stepDefinitionVersionNo = 1; settings = @{ Script = 'Write-Host old' } }
+            ) }) }
+            'ts-3' = @{ id = 'ts-3'; name = 'Current'; versions = @(@{ versionNo = 1; steps = @(
+                @{ name = 'Current step'; typeId = $stepId; stepDefinitionVersionNo = 1; settings = @{ Script = 'Write-Host new'; Mode = 'Slow' } }
+            ) }) }
+        }
+        $script:puts = [Collections.Generic.List[string]]::new()
+        $script:corrupt = $false
+        function Get-DeployRMetadata {
+            param($Type, $Id, [switch]$Export, $ErrorAction)
+            if ($Type -eq 'StepDefinition' -and -not $Id) { return @([pscustomobject]@{ id = $stepId.ToUpperInvariant() }, [pscustomobject]@{ id = 'not-in-catalog' }) }
+            if ($Type -eq 'StepDefinition') { return $definitionText }
+            if (-not $Id) { return @($taskSequences.Keys | Sort-Object | ForEach-Object { [pscustomobject]@{ id = $_ } }) }
+            return ($taskSequences[$Id] | ConvertTo-Json -Depth 20)
+        }
+        function Invoke-DeployRRestMethod {
+            param($RelativeUri, $Method, $Body, $ErrorAction)
+            $script:puts.Add("$Method $RelativeUri")
+            $saved = $Body | ConvertFrom-Json -AsHashtable
+            if ($script:corrupt) { $saved.steps[0].groupMembers[0].settings.Script = 'truncated'; $script:corrupt = $false }
+            $saved.lastModifiedDate = 99
+            $id = ($RelativeUri -split '/')[3]
+            $taskSequences[$id].versions = @($saved)
+        }
+        $plan = Get-TaskSequenceRefreshPlan @($stepId)
+        $summary = ConvertTo-TaskSequenceRefreshResult $plan
+        if ($summary.definitions -ne 1 -or @($summary.taskSequences).Count -ne 3 -or $script:puts.Count -ne 0) { throw 'The refresh scan found the wrong task sequences or wrote to the server.' }
+        $changes = ($summary.taskSequences | Where-Object id -eq 'ts-1').versions[0].changes -join ';'
+        if ($changes -notlike "*'Nested'*script 'Script' updated*'Mode' added*" -or $changes -like '*Label*' -or $changes -like '*Files*') {
+            throw "The refresh scan proposed the wrong changes: $changes"
+        }
+        if ((($summary.taskSequences | Where-Object id -eq 'ts-3').versions[0].changes -join ';') -notlike '*Label*' -or
+            (($summary.taskSequences | Where-Object id -eq 'ts-3').versions[0].changes -join ';') -like '*Script*') {
+            throw 'An up-to-date script or a user value was changed.'
+        }
+        $backups = Join-Path $root 'ts-refresh-backups'
+        try { Invoke-TaskSequenceRefresh $plan 'stale' $backups | Out-Null; throw 'unreachable' }
+        catch { if ($_.Exception.Message -notlike '*changed since the scan*') { throw } }
+        $result = Invoke-TaskSequenceRefresh $plan $plan.fingerprint $backups
+        $saved = $taskSequences['ts-1'].versions[0].steps[0].groupMembers[0].settings
+        if ($result.updated -ne 2 -or $result.skipped -ne 1 -or $result.failed -ne 0 -or $saved.Script -ne 'Write-Host new' -or
+            $saved.Label -ne 'User label' -or $saved.Mode -ne 'Fast' -or $script:puts -contains 'PUT /v1/TaskSequence/ts-2/Versions/1') {
+            throw "The refresh did not save the expected task sequences: $($result | ConvertTo-Json -Depth 5 -Compress)"
+        }
+        if (@(Get-ChildItem -LiteralPath $result.backupFolder -Filter '*.json').Count -ne 2) { throw 'Each changed task sequence needs a backup.' }
+        $taskSequences['ts-1'].versions[0].steps[0].groupMembers[0].settings = @{ Script = 'Write-Host old' }
+        $script:corrupt = $true
+        Start-Sleep -Seconds 1
+        $plan = Get-TaskSequenceRefreshPlan @($stepId)
+        $result = Invoke-TaskSequenceRefresh $plan $plan.fingerprint $backups
+        $restored = $taskSequences['ts-1'].versions[0].steps[0].groupMembers[0].settings.Script
+        if ($result.failed -ne 1 -or ($result.results | Where-Object id -eq 'ts-1').message -notlike '*original version was restored*' -or $restored -ne 'Write-Host old') {
+            throw 'A version that did not save as sent was not restored.'
+        }
+    }
+    Write-Host 'PASS: task-sequence refresh scan is read-only, keeps user values, skips read-only sequences, backs up, verifies and restores'
+    $regenerateRequest = @{
+        server = $request.server; modulePath = $module; imageId = $inventory.items[0].id
+        name = $inventory.items[0].name; references = @($inventory.items[0].references); confirmed = $false
+    }
+    foreach ($case in @('unconfirmed', 'invalid-id', 'changed-name', 'changed-assignment', 'missing-assignment')) {
+        $candidate = $regenerateRequest.Clone()
+        $candidate.confirmed = $true
+        switch ($case) {
+            'unconfirmed' { $candidate.confirmed = $false }
+            'invalid-id' { $candidate.imageId = '../invalid' }
+            'changed-name' { $candidate.name = 'Changed name' }
+            'changed-assignment' {
+                $candidate.references = @($regenerateRequest.references | ForEach-Object { $_ | Select-Object * })
+                ($candidate.references | Where-Object label -eq 'Drivers').version = '9'
+            }
+            'missing-assignment' { $candidate.references = @($candidate.references | Select-Object -Skip 1) }
+        }
+        $failed = $false
+        try { $null = Invoke-FixtureOperation -Name "regenerate-$case" -Action RegenerateBootImage -Request $candidate -Session $inventorySession }
+        catch {
+            if ($_.Exception.Message -notlike '*Confirm boot-image regeneration*' -and
+                $_.Exception.Message -notlike '*valid boot-image ID*' -and
+                $_.Exception.Message -notlike '*selected boot image changed*' -and
+                $_.Exception.Message -notlike '*assignments changed*' -and
+                $_.Exception.Message -notlike '*reviewed boot-image assignments*') { throw }
+            $failed = $true
+        }
+        if (-not $failed) { throw "Regeneration should reject $case requests." }
+    }
+    Assert-NoFixtureWrites -Since $beforeInventory
+    $regenerateRequest.confirmed = $true
+    'denied' | Set-Content "$env:COMPANION_TEST_LOG.boot-denied"
+    $failed = $false
+    try { $null = Invoke-FixtureOperation -Name 'regenerate-denied' -Action RegenerateBootImage -Request $regenerateRequest -Session $inventorySession }
+    catch { if ($_.Exception.Message -notlike '*Fixture regeneration forbidden*') { throw }; $failed = $true }
+    if (-not $failed) { throw 'A rejected regeneration was reported as successful.' }
+    Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.boot-denied"
+    Assert-NoFixtureWrites -Since $beforeInventory
+    $regenerated = Invoke-FixtureOperation -Name 'regenerate-confirmed' -Action RegenerateBootImage -Request $regenerateRequest -Session $inventorySession
+    if ($regenerated.id -ne $regenerateRequest.imageId -or
+        @(Get-Content $env:COMPANION_TEST_LOG | Where-Object { $_ -like 'regenerate:*' }).Count -ne 1) {
+        throw 'Confirmed regeneration did not target exactly the selected boot image.'
+    }
+    Assert-TracedCommand 'regenerate-confirmed' "Invoke-DeployRRestMethod -RelativeUri '/v1/BootImage/$($regenerateRequest.imageId)/Generate?regenerate=true' -Method POST"
+    $beforeInventory = @(Get-Content $env:COMPANION_TEST_LOG).Count
+    Write-Host 'PASS: confirmed boot-image regeneration, stale and invalid requests, and server failures'
     '[]' | Set-Content "$env:COMPANION_TEST_LOG.boot"
     $inventory = Invoke-FixtureOperation -Name 'inventory-no-boot' -Action Inventory -Request $inventoryRequest -Session $inventorySession
     if ($inventory.items.Count -ne 0) { throw 'Missing x64 images did not return an empty list.' }
@@ -441,7 +937,7 @@ function Invoke-DeployRRestMethod {
     Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.existing", "$env:COMPANION_TEST_LOG.boot"
     Write-Host 'PASS: read-only custom steps/content/boot inventory, named versioned references, empty images, and session reuse'
 
-    $editorItem = @{ id = $contentId; name = 'Shared'; tags = @('keep'); description = 'Preserve item notes' }
+    $editorItem = @{ id = $contentId; name = 'Shared'; contentItemPurpose = 2; tags = @('keep'); description = 'Preserve item notes' }
     $editorItem | ConvertTo-Json | Set-Content "$env:COMPANION_TEST_LOG.editor-item"
     foreach ($number in 1, 2) {
         @{
@@ -454,12 +950,15 @@ function Invoke-DeployRRestMethod {
     $beforeEdits = @(Get-Content $env:COMPANION_TEST_LOG).Count
     $editable = Invoke-FixtureOperation -Name 'editable-inventory' -Action EditInventory -Request $editBase -Session $editSession
     if ($editable.targets.Count -ne 3) { throw 'The editor must expose item tags and both explicit version rows.' }
+    if (($editable.targets | Where-Object { $null -eq $_.versionNo }).purpose -ne '2') { throw 'The editor did not return the item content purpose.' }
+    Assert-TracedCommand 'editable-inventory' '$contentItems = Get-DeployRMetadata -Type ContentItem'
+    Assert-TracedCommand 'editable-inventory' "`$item = Get-DeployRMetadata -Type ContentItem -Id '$contentId'"
     Assert-NoFixtureWrites -Since $beforeEdits
     $editRequest = $editBase.Clone()
     $editRequest.confirmed = $true
     $editRequest.status = 'Active'
     $editRequest.tagMode = 'Add'
-    $editRequest.tags = @('new')
+    $editRequest.tags = @('new', 'KEEP')
     $editRequest.targets = @($editable.targets | Where-Object { $null -eq $_.versionNo -or $_.versionNo -eq 1 })
     $edited = Invoke-FixtureOperation -Name 'edit-item-and-v1' -Action EditContent -Request $editRequest -Session $editSession
     $savedItem = Get-Content "$env:COMPANION_TEST_LOG.editor-item" -Raw | ConvertFrom-Json
@@ -499,6 +998,20 @@ function Invoke-DeployRRestMethod {
         $expectedTags = switch ($mode) { 'Remove' { 'keep' } 'Replace' { 'new' } 'Clear' { '' } }
         if (($savedV1.tags -join ',') -ne $expectedTags -or $savedV1.status -ne 'Active') { throw "Incorrect $mode tag edit." }
     }
+    # A tag that looks like a timestamp is saved exactly as typed, not as a reformatted date.
+    if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) {
+        $editable = Invoke-FixtureOperation -Name 'editable-timestamp-tag' -Action EditInventory -Request $editBase -Session $editSession
+        $editRequest.targets = @($editable.targets | Where-Object { $_.versionNo -eq 1 })
+        $editRequest.tagMode = 'Add'
+        $editRequest.tags = @('2026-12-17T08:30:00Z')
+        $edited = Invoke-FixtureOperation -Name 'edit-timestamp-tag' -Action EditContent -Request $editRequest -Session $editSession
+        $savedV1 = Get-Content "$env:COMPANION_TEST_LOG.editor-v1" -Raw | ConvertFrom-Json -DateKind String
+        if ($edited.updated -ne 1 -or ($savedV1.tags -join ',') -ne '2026-12-17T08:30:00Z') {
+            throw "A timestamp-like tag was not saved as typed: $($savedV1.tags -join ',')"
+        }
+        Write-Host 'PASS: timestamp-like request values such as tags are kept as typed'
+    }
+    else { Write-Host 'SKIP: keeping timestamp-like request values as text requires PowerShell 7.5 or later.' }
     $editable = Invoke-FixtureOperation -Name 'editable-partial' -Action EditInventory -Request $editBase -Session $editSession
     $editRequest.targets = @($editable.targets | Where-Object { $null -ne $_.versionNo })
     $editRequest.tagMode = 'Add'
@@ -528,6 +1041,7 @@ function Invoke-DeployRRestMethod {
     $before = @(Get-Content $env:COMPANION_TEST_LOG).Count
     $scan = Invoke-FixtureOperation -Name 'scan-guid' -Action Preflight -Request $request -Session $policySession
     Assert-NoFixtureWrites -Since $before
+    Assert-TracedCommand 'scan-guid' 'Invoke-WebRequest -Uri ''https://*/StepDefJSONs/*'' -OutFile *'
     if (@($scan.items | Where-Object { $_.id -eq $stepIds[0] -and $_.action -eq 'Update' }).Count -ne 1) {
         throw 'The scan did not identify an existing step GUID.'
     }
@@ -620,6 +1134,84 @@ function Invoke-DeployRRestMethod {
     Assert-NoFixtureWrites -Since $before
     Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.scan-error"
     Write-Host 'PASS: name-only collisions require independent approval, IDs are not remapped, and stale/failed scans make no writes'
+
+    # Catalog downloads use the commit the catalog was read from, falling back to main when it cannot be resolved.
+    $commit = '0123456789abcdef0123456789abcdef01234567'
+    $commit | Set-Content "$env:COMPANION_TEST_LOG.commit"
+    $refreshed = Invoke-FixtureOperation -Name 'refresh-pinned' -Action Refresh -Request @{} -Session @{}
+    if ($refreshed.sourceCommit -ne $commit -or (Get-Content "$env:COMPANION_TEST_LOG.refs" -Tail 1) -ne $commit) { throw 'The catalog was not read from the latest commit.' }
+    Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.commit"
+    $unpinned = Invoke-FixtureOperation -Name 'refresh-unpinned' -Action Refresh -Request @{} -Session @{}
+    if ($unpinned.PSObject.Properties['sourceCommit'] -or (Get-Content "$env:COMPANION_TEST_LOG.refs" -Tail 1) -ne 'main' -or
+        (Get-Content (Join-Path $root 'refresh-unpinned\activity.log') -Raw) -notlike '*Using the main branch*') {
+        throw 'An unavailable commit lookup did not fall back to main with a warning.'
+    }
+    $pinnedManifest = Join-Path $root 'pinned-manifest.json'
+    @{ sourceCommit = $commit; stepDefinitions = $definitions } | ConvertTo-Json -Depth 10 | Set-Content $pinnedManifest
+    Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.refs"
+    $pinnedRequest = $oneStepRequest.Clone()
+    $pinnedRequest.manifestPath = $pinnedManifest
+    $null = Invoke-FixtureOperation -Name 'scan-pinned' -Action Preflight -Request $pinnedRequest -Session $policySession
+    $refs = @(Get-Content "$env:COMPANION_TEST_LOG.refs" | Sort-Object -Unique)
+    if (($refs -join ',') -ne "$commit,ref=$commit") { throw "Scan downloads were not pinned to the catalog commit: $($refs -join ',')" }
+    Write-Host 'PASS: catalog and scan downloads are pinned to one commit; an unavailable lookup falls back to main'
+
+    # A step whose default content is neither on the server nor in the catalog stops the scan.
+    $firstJson = Join-Path $global:CompanionTestFixtures 'StepDefJSONs\first.json'
+    $missingId = '0e4c1b8e-55a8-4f0a-9d0e-0123456789ab'
+    foreach ($default in @($missingId, $contentId)) {
+        @{ id = $stepIds[0]; name = 'First'; versions = @(@{ versionNo = 1; options = @(@{ name = 'Branding'; type = 'Content'; defaultValue = "$default`:1" }) }) } |
+            ConvertTo-Json -Depth 10 | Set-Content $firstJson
+        $before = @(Get-Content $env:COMPANION_TEST_LOG).Count
+        $caught = $false
+        try { $null = Invoke-FixtureOperation -Name "scan-default-$default" -Action Preflight -Request $oneStepRequest -Session $policySession }
+        catch {
+            if ($_.Exception.Message -notlike "*Import stopped before any server changes*'First' option 'Branding' needs content item $missingId*Refresh catalog*") { throw }
+            $caught = $true
+        }
+        Assert-NoFixtureWrites -Since $before
+        if ($caught -ne ($default -eq $missingId)) { throw "The missing-default check gave the wrong result for $default." }
+    }
+    @{ id = $stepIds[0]; name = 'First' } | ConvertTo-Json | Set-Content $firstJson
+    Write-Host 'PASS: scans stop before writes when a step defaults to content missing from the server and the catalog'
+
+    # On the server, sample content gets a stable SourceRepo folder; existing files are never replaced.
+    $sampleFolder = Join-Path $global:CompanionTestFixtures "StepDefRefContent\Shared\$contentId\1"
+    Move-Item -LiteralPath (Join-Path $sampleFolder "$contentId.wim") -Destination (Join-Path $root 'fixture.wim')
+    'catalog extra' | Set-Content (Join-Path $sampleFolder 'extra.txt')
+    $sourceRoot = Join-Path $root 'SourceRepo\Companion Content'
+    $sharedSource = Join-Path $sourceRoot 'Shared'
+    New-Item -ItemType Directory -Path $sharedSource -Force | Out-Null
+    'my notes' | Set-Content (Join-Path $sharedSource 'notes.txt')
+    $sourceRequest = $oneStepRequest.Clone()
+    $sourceRequest.contentSourceRoot = $sourceRoot
+    $sourceRequest.alwaysOverwrite = $true
+    $before = @(Get-Content $env:COMPANION_TEST_LOG).Count
+    $imported = Invoke-FixtureOperation -Name 'import-sourcerepo' -Action Import -Request $sourceRequest -Session $policySession
+    $calls = @(Get-Content $env:COMPANION_TEST_LOG | Select-Object -Skip $before)
+    $updatedCopies = @(Get-ChildItem -LiteralPath (Join-Path $sourceRoot '_Updated samples\Shared') -Recurse -Filter notes.txt)
+    $staged = Join-Path $imported.downloadRoot "$contentFolder\1"
+    $stagedMetadata = Get-Content (Join-Path $imported.downloadRoot $metadataFile) -Raw | ConvertFrom-Json
+    if ('content' -notin $calls -or
+        (Get-Content (Join-Path $sharedSource 'notes.txt') -Raw).Trim() -ne 'my notes' -or
+        (Get-Content (Join-Path $sharedSource 'extra.txt') -Raw).Trim() -ne 'catalog extra' -or
+        $updatedCopies.Count -ne 1 -or (Get-Content $updatedCopies[0].FullName -Raw).Trim() -ne 'fixture notes' -or
+        @($imported.sourceNotes).Count -ne 1 -or @($imported.sourceFolders)[0] -ne $sharedSource -or
+        (Get-Content (Join-Path $staged 'notes.txt') -Raw).Trim() -ne 'my notes' -or
+        $stagedMetadata.versions[0].description -ne $sharedSource) {
+        throw 'New content was not built from SourceRepo with missing samples added, existing files kept and differences noted.'
+    }
+    $contentMetadata | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$env:COMPANION_TEST_LOG.existing"
+    $before = @(Get-Content $env:COMPANION_TEST_LOG).Count
+    Remove-Item -LiteralPath (Join-Path $sharedSource 'extra.txt')
+    $kept = Invoke-FixtureOperation -Name 'import-sourcerepo-existing' -Action Import -Request $sourceRequest -Session $policySession
+    if ('content' -in @(Get-Content $env:COMPANION_TEST_LOG | Select-Object -Skip $before) -or
+        -not (Test-Path -LiteralPath (Join-Path $sharedSource 'extra.txt')) -or $kept.counts.Reuse -ne 1) {
+        throw 'Existing content must stay unchanged on the server while missing SourceRepo samples are restored.'
+    }
+    Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.existing", (Join-Path $sampleFolder 'extra.txt')
+    Move-Item -LiteralPath (Join-Path $root 'fixture.wim') -Destination (Join-Path $sampleFolder "$contentId.wim")
+    Write-Host 'PASS: SourceRepo sample folders add missing files, keep user files, save differing samples separately and feed new uploads'
 
     $connectionRun = Join-Path $root 'connection'
     New-Item -ItemType Directory -Path $connectionRun | Out-Null

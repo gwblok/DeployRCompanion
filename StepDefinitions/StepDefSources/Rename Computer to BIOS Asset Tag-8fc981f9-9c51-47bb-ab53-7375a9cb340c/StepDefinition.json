@@ -1,0 +1,37 @@
+{
+  "id": "8fc981f9-9c51-47bb-ab53-7375a9cb340c",
+  "name": "Rename Computer to BIOS Asset Tag",
+  "description": "Renames the computer using the enclosure asset tag, falling back to the BIOS serial number.",
+  "typeName": "Windows Customization",
+  "versions": [
+    {
+      "id": "6e6730d4-a5af-4d6b-9642-477a87d9db98",
+      "stepDefinitionId": "8fc981f9-9c51-47bb-ab53-7375a9cb340c",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Renames the computer using the enclosure asset tag, or the BIOS serial number if the tag is empty or the OEM placeholder; truncates to 15 characters.",
+      "options": [
+        {
+          "name": "script",
+          "displayName": "Rename to Asset Tag Script",
+          "description": "This will Rename computer to the Asset Tag",
+          "required": false,
+          "defaultValue": "Rename-ComputerToAssetTag.ps1",
+          "type": "Script",
+          "contentItemPurpose": "Other",
+          "hidden": true,
+          "validations": [],
+          "dropdownOptions": []
+        }
+      ],
+      "validators": null,
+      "createdDate": 1785965241,
+      "lastModifiedDate": 1785965241
+    }
+  ],
+  "versionsCount": 0,
+  "createdDate": 1785965241,
+  "lastModifiedDate": 1785965241,
+  "readOnly": false,
+  "tags": null
+}

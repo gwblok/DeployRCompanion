@@ -1,1 +1,808 @@
-{"id":"a9004f4f-6106-4778-aad1-60325a2b8fe6","name":"Dell - Configure DCU","description":"Configures Dell Command Update schedules, deferrals and update filters on Dell systems.","typeName":"OEM Updater","versions":[{"id":"0bad37b3-a1f2-4aa9-af71-3ee8b61cd631","stepDefinitionId":"a9004f4f-6106-4778-aad1-60325a2b8fe6","versionNo":1,"status":"Active","description":"Configures Dell Command Update schedules, deferrals and update filters on Dell systems.","options":[{"name":"ScriptName","displayName":"ScriptName","description":"DellCommandUpdateSettings.ps1","required":true,"defaultValue":"DellCommandUpdateSettings.ps1","type":"Script","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"Content","displayName":"Content","description":"Content","required":false,"defaultValue":"d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab:1","type":"Content","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"scheduleAction","displayName":"Schedule Action","description":"Pick what the automatic updater will do... many of the options below will require DownloadInstallAndNotify","required":true,"defaultValue":"DownloadInstallAndNotify","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"Download Install And Notify","value":"DownloadInstallAndNotify"},{"displayName":"Download And Notify","value":"DownloadAndNotify"},{"displayName":"Notify Available Updates","value":"NotifyAvailableUpdates"}]},{"name":"schedule","displayName":"Auto Updates Schedule Options:","description":"Schedule when the Dell Command Update updater runs updates automatically.","required":false,"defaultValue":"scheduleAuto","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"Auto (every 3 days)","value":"scheduleAuto"},{"displayName":"Manual (never auto runs)","value":"scheduleManual"},{"displayName":"Daily (set time below)","value":"scheduleDaily"},{"displayName":"Weekly (set day &  time below)","value":"scheduleWeekly"},{"displayName":"Monthly (set week, day and time below)","value":"scheduleMonthly"}]},{"name":"delayDays","displayName":"Days to delay updates from being available when released from Dell","description":"select the amount of days to wait until an update from dell is available for the system to install.","required":true,"defaultValue":"7","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"No Delay","value":"0"},{"displayName":"1","value":"1"},{"displayName":"2","value":"2"},{"displayName":"3","value":"3"},{"displayName":"4","value":"4"},{"displayName":"5","value":"5"},{"displayName":"6","value":"6"},{"displayName":"7","value":"7"},{"displayName":"8","value":"8"},{"displayName":"9","value":"9"},{"displayName":"10","value":"10"},{"displayName":"11","value":"11"},{"displayName":"12","value":"12"},{"displayName":"13","value":"13"},{"displayName":"14","value":"14"},{"displayName":"21","value":"21"},{"displayName":"28","value":"28"},{"displayName":"35","value":"35"},{"displayName":"42","value":"42"}]},{"name":"scheduleDaily","displayName":"Time of day:  [00:00(24 hour  format, 15 minutes  increment)]:","description":"choose the time of day to invoke the updates","required":true,"defaultValue":"18:45","type":"Text","contentItemPurpose":"Other","hidden":false,"validations":[{"regexRule":"^([01][0-9]|2[0-3]):(00|15|30|45)$","errorMessage":"Format: 00:00(24 hour  format, 15 minutes  increment)"}],"dropdownOptions":[]},{"name":"scheduleWeekly","displayName":"Day of week to run:","description":"choose the day of the week invoke the updates","required":false,"defaultValue":"Wed","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"Sunday","value":"Sun"},{"displayName":"Monday","value":"Mon"},{"displayName":"Tuesday","value":"Tue"},{"displayName":"Wednesday","value":"Wed"},{"displayName":"Thursday","value":"Thu"},{"displayName":"Friday","value":"Fri"},{"displayName":"Saturday","value":"Sat"}]},{"name":"scheduleMonthly","displayName":"Week of Month: ","description":"choose the week of the month invoke the updates","required":false,"defaultValue":"first","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"First Week","value":"first"},{"displayName":"Second Week","value":"second"},{"displayName":"Third Week","value":"third"},{"displayName":"Fourth Week","value":"fourth"},{"displayName":"Last Week","value":"last"}]},{"name":"installationDeferral","displayName":"Installation Deferral","description":"enable or disable deferral install options","required":true,"defaultValue":"Enable","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"Enable","value":"Enable"},{"displayName":"Disable","value":"Disable"}]},{"name":"deferralInstallInterval","displayName":"Deferral Install Interval (1-9 hours)","description":"set the hours that the deferal will last until re-prompted to install updates","required":true,"defaultValue":"4","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"1 hour","value":"1"},{"displayName":"2 hours","value":"2"},{"displayName":"3 hours","value":"3"},{"displayName":"4 hours","value":"4"},{"displayName":"5 hours","value":"5"},{"displayName":"6 hours","value":"6"},{"displayName":"7 hours","value":"7"},{"displayName":"8 hours","value":"8"},{"displayName":"9 hours","value":"9"}]},{"name":"deferralInstallCount","displayName":"Deferral Install Count","description":"how many times the user can defer the updates","required":true,"defaultValue":"3","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"1","value":"1"},{"displayName":"2","value":"2"},{"displayName":"3","value":"3"},{"displayName":"4","value":"4"},{"displayName":"5","value":"5"},{"displayName":"6","value":"6"},{"displayName":"7","value":"7"},{"displayName":"8","value":"8"},{"displayName":"9","value":"9"}]},{"name":"systemRestartDeferral","displayName":"Restart Deferral","description":"Enable or Disable the abilty to defer the restart","required":true,"defaultValue":"Enable","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"Enable","value":"Enable"},{"displayName":"Disable","value":"Disable"}]},{"name":"deferralRestartCount","displayName":"Deferral Restart Count","description":"Number of times user can defer the restart when Restart Deferrals are Enabled","required":true,"defaultValue":"6","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"1","value":"1"},{"displayName":"2","value":"2"},{"displayName":"3","value":"3"},{"displayName":"4","value":"4"},{"displayName":"5","value":"5"},{"displayName":"6","value":"6"},{"displayName":"7","value":"7"},{"displayName":"8","value":"8"},{"displayName":"9","value":"9"}]},{"name":"deferralRestartInterval","displayName":"Deferral Restart Interval","description":"Set the hours for each time the Restart is Defered when Restart Deferrals are Enabled","required":true,"defaultValue":"4","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"1 hour","value":"1"},{"displayName":"2 hours","value":"2"},{"displayName":"3 hours","value":"3"},{"displayName":"4 hours","value":"4"},{"displayName":"5 hours","value":"5"},{"displayName":"6 hours","value":"6"},{"displayName":"7 hours","value":"7"},{"displayName":"8 hours","value":"8"},{"displayName":"9 hours","value":"9"},{"displayName":"10 hours","value":"10"},{"displayName":"11 hours","value":"11"},{"displayName":"12 hours","value":"12"},{"displayName":"24 hours","value":"24"},{"displayName":"36 hours","value":"36"},{"displayName":"48 hours","value":"48"},{"displayName":"72 hours","value":"72"}]},{"name":"updateDeviceCategoryFilter","displayName":"Filter Updates by Device Category [Disable = No filtering, aka get all categories of updates]","description":"Enables the ability to filter based on Category, must select options below when enabled.","required":true,"defaultValue":"Disable","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"Enable","value":"Enable"},{"displayName":"Disable","value":"Disable"}]},{"name":"updateDeviceCategoryAudio","displayName":"Filter: Add Device Category Audio","description":"Include Audio drivers for auto updates.","required":false,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"updateDeviceCategoryVideo","displayName":" Filter: Add Device Category Video","description":"Include Videodrivers for auto updates.","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"updateDeviceCategoryNetwork","displayName":"Filter: Add Device Category Network","description":"Include Networkdrivers for auto updates.","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"updateDeviceCategoryStorage","displayName":"Filter: Add Device Category Storage","description":"Include Storage drivers for auto updates.","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"updateDeviceCategoryInput","displayName":"Filter: Add Device Category Input","description":"Include Input drivers for auto updates.","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"updateDeviceCategoryChipset","displayName":"Filter: Add Device Category Chipset","description":"Include Chipset drivers for auto updates.","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"updateDeviceCategoryOthers","displayName":"Filter: Add Device Category Others","description":"Include Other drivers for auto updates.","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"updateSeverityFilter","displayName":"Filter Updates by Severity [Disable = No filtering, aka get all Severities of updates]","description":"Enables the ability to filter based on Severity, must select options below when enabled.","required":true,"defaultValue":"Disable","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"Enable","value":"Enable"},{"displayName":"Disable","value":"Disable"}]},{"name":"updateSeveritySecurity","displayName":"Filter: Add Device Severity Security","description":"Include Severity Security for auto updates.","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"updateSeverityCritical","displayName":"Filter: Add Device Severity Critical","description":"Include Severity Critical drivers for auto updates.","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"updateSeverityRecommended","displayName":"Filter: Add Device Severity Recommended","description":"Include Severity Recommended drivers for auto updates.","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"updateSeverityOptional","displayName":"Filter: Add Device Severity Optional","description":"Include Severity Optional drivers for auto updates.","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"updateTypeFilter","displayName":"Filter Updates by Type [Disable = No filtering, aka get all types of updates]","description":"Enables the ability to filter based on Type, must select options below when enabled.","required":true,"defaultValue":"Disable","type":"DropDownList","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[{"displayName":"Enable","value":"Enable"},{"displayName":"Disable","value":"Disable"}]},{"name":"updateTypeBIOS","displayName":"Filter: Add Type BIOS","description":"Include Type BIOS for auto updates.\n","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"updateTypeFirmware","displayName":"Filter: Add Type Firmware","description":"Include Type Firmware for auto updates.","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"updateTypeDriver","displayName":"Filter: Add Type Driver","description":"Include Type Driver for auto updates.","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"updateTypeApplication","displayName":"Filter: Add Type Application","description":"Include Type Application for auto updates.","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"updateTypeUtility","displayName":"Filter: Add Type Utility Applications","description":"Include Type Utility Applications for auto updates.","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"updateTypeOthers","displayName":"Filter: Add Type Others","description":"Include Type Others for auto updates.","required":true,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]}],"validators":null,"createdDate":1785965240,"lastModifiedDate":1785965240}],"versionsCount":0,"createdDate":1785965240,"lastModifiedDate":1785965240,"readOnly":false,"tags":null}
+{
+  "id": "a9004f4f-6106-4778-aad1-60325a2b8fe6",
+  "name": "Dell - Configure DCU",
+  "description": "Configures Dell Command Update schedules, deferrals and update filters on Dell systems.",
+  "typeName": "OEM Updater",
+  "versions": [
+    {
+      "id": "0bad37b3-a1f2-4aa9-af71-3ee8b61cd631",
+      "stepDefinitionId": "a9004f4f-6106-4778-aad1-60325a2b8fe6",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Configures Dell Command Update schedules, deferrals and update filters on Dell systems.",
+      "options": [
+        {
+          "name": "ScriptName",
+          "displayName": "ScriptName",
+          "description": "DellCommandUpdateSettings.ps1",
+          "required": true,
+          "defaultValue": "\r\n\r\n#https://dl.dell.com/content/manual17524146-dell-command-update-version-5-x-reference-guide.pdf?language=en-us\r\n\r\n\r\n#>\r\nif ($env:SystemDrive -eq \"X:\"){\r\n    Write-Host \"Running in WinPE, this step requires a full Windows environment to run properly.\"\r\n    exit 0\r\n}\r\n\r\n#Pull Vars from TS:\r\ntry {\r\n    Import-Module DeployR.Utility\r\n}\r\ncatch {}\r\nif (Get-Module -name \"DeployR.Utility\"){\r\n    $inTS = $true\r\n    # Get the provided variables\r\n    [string]$installationDeferral = ${TSEnv:installationDeferral} #Enable or Disable\r\n    [int]$deferralInstallInterval = ${TSEnv:deferralInstallInterval} #1-9\r\n    [int]$deferralInstallCount = ${TSEnv:deferralInstallCount}  #1-9\r\n    [string]$systemRestartDeferral = ${TSEnv:systemRestartDeferral} #Enable or Disable\r\n    [int]$deferralRestartInterval = ${TSEnv:deferralRestartInterval} #1-99\r\n    [int]$deferralRestartCount = ${TSEnv:deferralRestartCount} #1-9\r\n    [int]$delayDays = ${TSEnv:delayDays} #0-45\r\n    [string]$scheduleAction = ${TSEnv:scheduleAction}\r\n    [string]$schedule = ${TSEnv:schedule}\r\n    [string]$scheduleDaily = ${TSEnv:scheduleDaily}\r\n    [string]$scheduleWeekly = ${TSEnv:scheduleWeekly}\r\n    [string]$scheduleMonthly = ${TSEnv:scheduleMonthly}\r\n    \r\n    #Device Categories\r\n    [string]$updateDeviceCategoryFilter = ${TSEnv:updateDeviceCategoryFilter} #Enable or Disable\r\n    [string]$updateDeviceCategoryAudio = ${TSEnv:updateDeviceCategoryAudio}\r\n    [string]$updateDeviceCategoryVideo = ${TSEnv:updateDeviceCategoryVideo}\r\n    [string]$updateDeviceCategoryNetwork = ${TSEnv:updateDeviceCategoryNetwork}\r\n    [string]$updateDeviceCategoryStorage = ${TSEnv:updateDeviceCategoryStorage}\r\n    [string]$updateDeviceCategoryInput = ${TSEnv:updateDeviceCategoryInput}\r\n    [string]$updateDeviceCategoryChipset = ${TSEnv:updateDeviceCategoryChipset}\r\n    [string]$updateDeviceCategoryOthers = ${TSEnv:updateDeviceCategoryOthers}\r\n    \r\n    #Update Severities\r\n    [string]$updateSeverityFilter = ${TSEnv:updateSeverityFilter} #Enable or Disable\r\n    [String]$updateSeveritySecurity = ${TSEnv:updateSeveritySecurity}\r\n    [String]$updateSeverityCritical = ${TSEnv:updateSeverityCritical}\r\n    [String]$updateSeverityRecommended = ${TSEnv:updateSeverityRecommended}\r\n    [String]$updateSeverityOptional = ${TSEnv:updateSeverityOptional}\r\n    \r\n    #Update Types\r\n    [string]$updateTypeFilter = ${TSEnv:updateTypeFilter} #Enable or Disable\r\n    [String]$updateTypeBIOS = ${TSEnv:updateTypeBIOS}\r\n    [String]$updateTypeFirmware = ${TSEnv:updateTypeFirmware}\r\n    [String]$updateTypeDriver = ${TSEnv:updateTypeDriver}\r\n    [String]$updateTypeApplication = ${TSEnv:updateTypeApplication}\r\n    [String]$updateTypeOthers = ${TSEnv:updateTypeOthers}\r\n    [String]$updateTypeUtility = ${TSEnv:updateTypeUtility}\r\n\r\n}\r\nelse {\r\n    #Testing outside of DeployR\r\n    [string]$installationDeferral = \"Enable\"\r\n    [int]$deferralInstallInterval = 3\r\n    [int]$deferralInstallCount = $5\r\n    [string]$systemRestartDeferral = \"Enable\"\r\n    [int]$deferralRestartInterval = 4\r\n    [int]$deferralRestartCount = 6\r\n    [int]$delayDays = 14\r\n    [string]$scheduleAction = 'DownloadInstallAndNotify'\r\n    [string]$schedule = 'scheduleDaily'\r\n    [string]$scheduleDaily = '12:30'\r\n    [string]$scheduleWeekly = 'Wed'\r\n    [string]$scheduleMonthly = 'third'\r\n    \r\n    #Device Categories\r\n    [string]$updateDeviceCategoryFilter = \"Disable\"\r\n    [string]$updateDeviceCategoryAudio = \"True\"\r\n    [string]$updateDeviceCategoryVideo = \"True\"\r\n    [string]$updateDeviceCategoryNetwork = \"True\"\r\n    [string]$updateDeviceCategoryStorage = \"False\"\r\n    [string]$updateDeviceCategoryInput = \"False\"\r\n    [string]$updateDeviceCategoryChipset = \"True\"\r\n    [string]$updateDeviceCategoryOthers = \"False\"\r\n    #Update Severities\r\n    [string]$updateSeverityFilter = \"Disable\"\r\n    [String]$updateSeveritySecurity = \"True\"\r\n    [String]$updateSeverityCritical = \"True\"\r\n    [String]$updateSeverityRecommended = \"False\"\r\n    [String]$updateSeverityOptional = \"False\"\r\n    #Update Types\r\n    [string]$updateTypeFilter = \"Disable\"\r\n    [String]$updateTypeBIOS = \"True\"\r\n    [String]$updateTypeFirmware = \"True\"\r\n    [String]$updateTypeDriver = \"True\"\r\n    [String]$updateTypeApplication = \"False\"\r\n    [String]$updateTypeOthers = \"False\"\r\n    [String]$updateTypeUtility = \"False\"\r\n\r\n}\r\n\r\n\r\n\r\n$Manufacturer = Get-CimInstance -ClassName Win32_ComputerSystem | Select-Object -ExpandProperty Manufacturer\r\n[String]$MakeAlias = ${TSEnv:MakeAlias}\r\nif ($MakeAlias -eq \"Dell\" -or $Manufacturer -match \"Dell\"){\r\n    #Confirmed the device is a Dell\r\n}\r\nelse {\r\n    Write-Host \"This script is designed to run on Dell systems only. Exiting.\"\r\n    exit 0\r\n}\r\n\r\n\r\n#Write Info to Log\r\nWrite-Host \"==============================================================================\"\r\nWrite-Host \"Current DCU Settings selected from Task Sequence\" \r\nWrite-Host \"Schedule Action: $scheduleAction\"\r\nWrite-Host \"Schedule: $schedule\"\r\nWrite-Host \"DelayDays: $delayDays\"\r\nWrite-Host \"Installation Deferral: $installationDeferral\"\r\nWrite-Host \"Deferral Install Interval: $deferralInstallInterval\"\r\nWrite-Host \"Deferral Install Count: $deferralInstallCount\"\r\nWrite-Host \"System Restart Deferral: $systemRestartDeferral\"\r\nWrite-Host \"Deferral Restart Interval: $deferralRestartInterval\"\r\nWrite-Host \"Deferral Restart Count: $deferralRestartCount\"\r\n\r\n\r\n\r\n#Report Device Category Filters\r\nWrite-Host \"-----------------------------------------------------\"\r\nWrite-Host \"Device Category Filters: $updateDeviceCategoryFilter\"\r\nif ($updateDeviceCategoryFilter -eq \"Enable\"){\r\n    Write-Host \"  Audio: $updateDeviceCategoryAudio\"\r\n    Write-Host \"  Video: $updateDeviceCategoryVideo\"\r\n    Write-Host \"  Network: $updateDeviceCategoryNetwork\"\r\n    Write-Host \"  Storage: $updateDeviceCategoryStorage\"\r\n    Write-Host \"  Input: $updateDeviceCategoryInput\"\r\n    Write-Host \"  Chipset: $updateDeviceCategoryChipset\"\r\n    Write-Host \"  Others: $updateDeviceCategoryOthers\"\r\n}\r\n#Report Severity Filters\r\nWrite-Host \"-----------------------------------------------------\"\r\nWrite-Host \"Severity Filters: $updateSeverityFilter\"\r\nif ($updateSeverityFilter -eq \"Enable\"){\r\n    Write-Host \"  Security: $updateSeveritySecurity\"\r\n    Write-Host \"  Critical: $updateSeverityCritical\"\r\n    Write-Host \"  Recommended: $updateSeverityRecommended\"\r\n    Write-Host \"  Optional: $updateSeverityOptional\"\r\n}\r\n#Report Update Type Filters\r\nWrite-Host \"-----------------------------------------------------\"\r\nWrite-Host \"Update Type Filters: $updateTypeFilter\"\r\nif ($updateTypeFilter -eq \"Enable\"){\r\n    Write-Host \"  BIOS: $updateTypeBIOS\"\r\n    Write-Host \"  Firmware: $updateTypeFirmware\"\r\n    Write-Host \"  Driver: $updateTypeDriver\"\r\n    Write-Host \"  Application: $updateTypeApplication\"\r\n    Write-Host \"  Others: $updateTypeOthers\"\r\n    Write-Host \"  Utility: $updateTypeUtility\"\r\n}\r\n\r\n\r\n\r\nWrite-Host \"==============================================================================\"\r\n\r\n\r\n#region functions\r\n\r\nfunction Get-DellSupportedModels {\r\n    [CmdletBinding()]\r\n    \r\n    $CabPathIndex = \"$env:ProgramData\\EMPS\\DellCabDownloads\\CatalogIndexPC.cab\"\r\n    $DellCabExtractPath = \"$env:ProgramData\\EMPS\\DellCabDownloads\\DellCabExtract\"\r\n    \r\n    # Pull down Dell XML CAB used in Dell Command Update ,extract and Load\r\n    if (!(Test-Path $DellCabExtractPath)){$null = New-Item -Path $DellCabExtractPath -ItemType Directory -Force}\r\n    Write-Host \"Downloading Dell Cab\"\r\n    Invoke-WebRequest -Uri \"https://downloads.dell.com/catalog/CatalogIndexPC.cab\" -OutFile $CabPathIndex -UseBasicParsing -Proxy $ProxyServer\r\n    If(Test-Path \"$DellCabExtractPath\\DellSDPCatalogPC.xml\"){Remove-Item -Path \"$DellCabExtractPath\\DellSDPCatalogPC.xml\" -Force}\r\n    Start-Sleep -Seconds 1\r\n    if (test-path $DellCabExtractPath){Remove-Item -Path $DellCabExtractPath -Force -Recurse}\r\n    $null = New-Item -Path $DellCabExtractPath -ItemType Directory\r\n    Write-Host \"Expanding the Cab File...\" \r\n    $null = expand $CabPathIndex $DellCabExtractPath\\CatalogIndexPC.xml\r\n    \r\n    Write-Host \"Loading Dell Catalog XML.... can take awhile\"\r\n    [xml]$XMLIndex = Get-Content \"$DellCabExtractPath\\CatalogIndexPC.xml\"\r\n    \r\n    \r\n    $SupportedModels = $XMLIndex.ManifestIndex.GroupManifest\r\n    $SupportedModelsObject = @()\r\n    foreach ($SupportedModel in $SupportedModels){\r\n        $SPInventory = New-Object -TypeName PSObject\r\n        $SPInventory | Add-Member -MemberType NoteProperty -Name \"SystemID\" -Value \"$($SupportedModel.SupportedSystems.Brand.Model.systemID)\" -Force\r\n        $SPInventory | Add-Member -MemberType NoteProperty -Name \"Model\" -Value \"$($SupportedModel.SupportedSystems.Brand.Model.Display.'#cdata-section')\"  -Force\r\n        $SPInventory | Add-Member -MemberType NoteProperty -Name \"URL\" -Value \"$($SupportedModel.ManifestInformation.path)\" -Force\r\n        $SPInventory | Add-Member -MemberType NoteProperty -Name \"Date\" -Value \"$($SupportedModel.ManifestInformation.version)\" -Force\t\t\r\n        $SupportedModelsObject += $SPInventory \r\n    }\r\n    return $SupportedModelsObject\r\n}\r\nFunction Get-DCUVersion {\r\n    $DCU=(Get-ItemProperty \"HKLM:\\SOFTWARE\\Dell\\UpdateService\\Clients\\CommandUpdate\\Preferences\\Settings\" -ErrorVariable err -ErrorAction SilentlyContinue)\r\n    if ($err.Count -eq 0) {\r\n        $DCU = $DCU.ProductVersion\r\n    }else{\r\n        $DCU = $false\r\n    }\r\n    return $DCU\r\n}\r\nFunction Get-DCUInstallDetails {\r\n    #Declare Variables for Universal app if RegKey AppCode is Universal or if Regkey AppCode is Classic and declares their variables otherwise reports not installed\r\n    If((Get-ItemPropertyValue HKLM:\\SOFTWARE\\DELL\\UpdateService\\Clients\\CommandUpdate\\Preferences\\Settings -Name AppCode -ErrorAction SilentlyContinue) -eq \"Universal\"){\r\n        $Version = Get-ItemPropertyValue HKLM:\\SOFTWARE\\DELL\\UpdateService\\Clients\\CommandUpdate\\Preferences\\Settings -Name ProductVersion -ErrorAction SilentlyContinue\r\n        $AppType = Get-ItemPropertyValue HKLM:\\SOFTWARE\\DELL\\UpdateService\\Clients\\CommandUpdate\\Preferences\\Settings -Name AppCode -ErrorAction SilentlyContinue\r\n        #Add DCU-CLI.exe as Environment Variable for Universal app type\r\n        $DCUPath = 'C:\\Program Files\\Dell\\CommandUpdate\\'\r\n    }\r\n    ElseIf((Get-ItemPropertyValue HKLM:\\SOFTWARE\\DELL\\UpdateService\\Clients\\CommandUpdate\\Preferences\\Settings -Name AppCode -ErrorAction SilentlyContinue) -eq \"Classic\"){\r\n        \r\n        $Version = Get-ItemPropertyValue HKLM:\\SOFTWARE\\DELL\\UpdateService\\Clients\\CommandUpdate\\Preferences\\Settings -Name ProductVersion\r\n        $AppType = Get-ItemPropertyValue HKLM:\\SOFTWARE\\DELL\\UpdateService\\Clients\\CommandUpdate\\Preferences\\Settings -Name AppCode\r\n        #Add DCU-CLI.exe as Environment Variable for Classic app type\r\n        $DCUPath = 'C:\\Program Files (x86)\\Dell\\CommandUpdate\\'\r\n    }\r\n    Else{\r\n        $DCU =  \"DCU is not installed\"\r\n    }\r\n    if ($Version){\r\n        $DCU = [PSCustomObject]@{\r\n            Version = $Version\r\n            AppType = $AppType\r\n            DCUPath = $DCUPath\r\n        }\r\n    }\r\n    return $DCU\r\n}\r\n#https://www.dell.com/support/manuals/en-us/command-update/dellcommandupdate_rg/command-line-interface-error-codes?guid=guid-fbb96b06-4603-423a-baec-cbf5963d8948&lang=en-us\r\nFunction Get-DCUExitInfo {\r\n    [CmdletBinding()]\r\n    param(\r\n    [ValidateRange(0,4000)]\r\n    [int]$DCUExit\r\n    )\r\n    $DCUExitInfo = @(\r\n    @{ExitCode = 2; Description = \"None\"; Resolution = \"None\"}\r\n    # Generic application return codes\r\n    @{ExitCode = 0; Description = \"Success\"; Resolution = \"The operation completed successfully.\"}\r\n    @{ExitCode = 1; Description = \"A reboot was required from the execution of an operation.\"; Resolution = \"Reboot the system to complete the operation.\"}\r\n    @{ExitCode = 2; Description = \"An unknown application error has occurred.\"; Resolution = \"None\"}\r\n    @{ExitCode = 3; Description = \"The current system manufacturer is not Dell.\"; Resolution = \"Dell Command | Update can only be run on Dell systems.\"}\r\n    @{ExitCode = 4; Description = \"The CLI was not launched with administrative privilege\"; Resolution = \"Invoke the Dell Command | Update CLI with administrative privileges\"}\r\n    @{ExitCode = 5; Description = \"A reboot was pending from a previous operation.\"; Resolution = \"Reboot the system to complete the operation.\"}\r\n    @{ExitCode = 6; Description = \"Another instance of the same application (UI or CLI) is already running.\"; Resolution = \"Close any running instance of Dell Command | Update UI or CLI and retry the operation.\"}\r\n    @{ExitCode = 7; Description = \"The application does not support the current system model.\"; Resolution = \"Contact your administrator if the current system model in not supported by the catalog.\"}\r\n    @{ExitCode = 8; Description = \"No update filters have been applied or configured.\"; Resolution = \"Supply at least one update filter.\"}\r\n    # Return codes while evaluating various input validations\r\n    @{ExitCode = 100; Description = \"While evaluating the command line parameters, no parameters were detected.\"; Resolution = \"A command must be specified on the command line.\"}\r\n    @{ExitCode = 101; Description = \"While evaluating the command line parameters, no commands were detected.\"; Resolution = \"Provide a valid command and options.\"}\r\n    @{ExitCode = 102; Description = \"While evaluating the command line parameters, invalid commands were detected.\"; Resolution = \"Provide a command along with the supported options for that command\"}\r\n    @{ExitCode = 103; Description = \"While evaluating the command line parameters, duplicate commands were detected.\"; Resolution = \"Remove any duplicate commands and rerun the command.\"}\r\n    @{ExitCode = 104; Description = \"While evaluating the command line parameters, the command syntax was incorrect.\"; Resolution = \"Ensure that you follow the command syntax: /<command name>. \"}\r\n    @{ExitCode = 105; Description = \"While evaluating the command line parameters, the option syntax was incorrect.\"; Resolution = \"Ensure that you follow the option syntax: -<option name>.\"}\r\n    @{ExitCode = 106; Description = \"While evaluating the command line parameters, invalid options were detected.\"; Resolution = \"Ensure to provide all required or only supported options.\"}\r\n    @{ExitCode = 107; Description = \"While evaluating the command line parameters, one or more values provided to the specific option was invalid.\"; Resolution = \"Provide an acceptable value.\"}\r\n    @{ExitCode = 108; Description = \"While evaluating the command line parameters, all mandatory options were not detected.\"; Resolution = \"If a command requires mandatory options to run, provide them.\"}\r\n    @{ExitCode = 109; Description = \"While evaluating the command line parameters, invalid combination of options were detected.\"; Resolution = \"Remove any mutually exclusive options and rerun the command.\"}\r\n    @{ExitCode = 110; Description = \"While evaluating the command line parameters, multiple commands were detected.\"; Resolution = \"Except for /help and /version, only one command can be specified in the command line.\"}\r\n    @{ExitCode = 111; Description = \"While evaluating the command line parameters, duplicate options were detected.\"; Resolution = \"Remove any duplicate options and rerun the command\"}\r\n    @{ExitCode = 112; Description = \"An invalid catalog was detected.\"; Resolution = \"Ensure that the file path provided exists, has a valid extension type, is a valid SMB, UNC, or URL, does not have invalid characters, does not exceed 255 characters and has required permissions. \"}\r\n    @{ExitCode = 113; Description = \"While evaluating the command line parameters, one or more values provided exceeds the length limit.\"; Resolution = \"Ensure to provide the values of the options within the length limit.\"}\r\n    # Return codes while running the /scan command\r\n    @{ExitCode = 500; Description = \"No updates were found for the system when a scan operation was performed.\"; Resolution = \"The system is up to date or no updates were found for the provided filters. Modify the filters and rerun the commands.\"}\r\n    @{ExitCode = 501; Description = \"An error occurred while determining the available updates for the system, when a scan operation was performed.\"; Resolution = \"Retry the operation.\"}\r\n    @{ExitCode = 502; Description = \"The cancellation was initiated, Hence, the scan operation is canceled.\"; Resolution = \"Retry the operation.\"}\r\n    @{ExitCode = 503; Description = \"An error occurred while downloading a file during the scan operation.\"; Resolution = \"Check your network connection, ensure there is Internet connectivity and Retry the command.\"}\r\n    # Return codes while running the /applyUpdates command\r\n    @{ExitCode = 1000; Description = \"An error occurred when retrieving the result of the apply updates operation.\"; Resolution = \"Retry the operation.\"}\r\n    @{ExitCode = 1001; Description = \"The cancellation was initiated, Hence, the apply updates operation is canceled.\"; Resolution = \"Retry the operation.\"}\r\n    @{ExitCode = 1002; Description = \"An error occurred while downloading a file during the apply updates operation.\"; Resolution = \"Check your network connection, ensure there is Internet connectivity, and retry the command.\"}\r\n    # Return codes while running the /configure command\r\n    @{ExitCode = 1505; Description = \"An error occurred while exporting the application settings.\"; Resolution = \"Verify that the folder exists or have permissions to write to the folder.\"}\r\n    @{ExitCode = 1506; Description = \"An error occurred while importing the application settings.\"; Resolution = \"Verify that the imported file is valid.\"}\r\n    # Return codes while running the /driverInstall command\r\n    @{ExitCode = 2000; Description = \"An error occurred when retrieving the result of the Advanced Driver Restore operation.\"; Resolution = \"Retry the operation.\"}\r\n    @{ExitCode = 2001; Description = \"The Advanced Driver Restore process failed.\"; Resolution = \"Retry the operation.\"}\r\n    @{ExitCode = 2002; Description = \"Multiple driver CABs were provided for the Advanced Driver Restore operation.\"; Resolution = \"Ensure that you provide only one driver CAB file.\"}\r\n    @{ExitCode = 2003; Description = \"An invalid path for the driver CAB was provided as in input for the driver install command.\"; Resolution = \"Ensure that the file path provided exists, has a valid extension type, is a valid SMB, UNC, or URL, does not have invalid characters, does not exceed 255 characters and has required permissions\"}\r\n    @{ExitCode = 2004; Description = \"The cancellation was initiated, Hence, the driver install operation is canceled.\"; Resolution = \"Retry the operation.\"}\r\n    @{ExitCode = 2005; Description = \"An error occurred while downloading a file during the driver install operation.\"; Resolution = \"Check your network connection, ensure there is Internet connectivity, and retry the command.\"}\r\n    @{ExitCode = 2006; Description = \"Indicates that the Advanced Driver Restore feature is disabled.\"; Resolution = \"Enable the feature using /configure -advancedDriverRestore=enable\"}\r\n    @{ExitCode = 2007; Description = \"Indicates that the Advanced Diver Restore feature is not supported.\"; Resolution = \"Disable FIPS mode on the system.\"}\r\n    # Return codes while evaluating the inputs for password encryption\r\n    @{ExitCode = 2500; Description = \"An error occurred while encrypting the password during the generate encrypted password operation.\"; Resolution = \"Retry the operation.\"}\r\n    @{ExitCode = 2501; Description = \"An error occurred while encrypting the password with the encryption key provided.\"; Resolution = \"Provide a valid encryption key and Retry the operation. \"}\r\n    @{ExitCode = 2502; Description = \"The encrypted password provided does not match the current encryption method.\"; Resolution = \"The provided encrypted password used an older encryption method. Reencrypt the password.\"}\r\n    # Return codes if there are issues with the Dell Client Management Service\r\n    @{ExitCode = 3000; Description = \"The Dell Client Management Service is not running.\"; Resolution = \"Start the Dell Client Management Service in the Windows services if stopped.\"}\r\n    @{ExitCode = 3001; Description = \"The Dell Client Management Service is not installed.\"; Resolution = \"Download and install the Dell Client Management Service from the Dell support site.\"}\r\n    @{ExitCode = 3002; Description = \"The Dell Client Management Service is disabled.\"; Resolution = \"Enable the Dell Client Management Service from Windows services if disabled.\"}\r\n    @{ExitCode = 3003; Description = \"The Dell Client Management Service is busy.\"; Resolution = \"Wait until the service is available to process new requests.\"}\r\n    @{ExitCode = 3004; Description = \"The Dell Client Management Service has initiated a self-update install of the application.\"; Resolution = \"Wait until the service is available to process new requests.\"}\r\n    @{ExitCode = 3005; Description = \"The Dell Client Management Service is installing pending updates.\"; Resolution = \"Wait until the service is available to process new requests.\"}\r\n    @{ExitCode = 3006; Description = \"Currently the system is in Windows Out of Box Experience (OOBE) State\"; Resolution = \"Please try again after sometime\"}\r\n    )\r\n    $DCUExitInfo | Where-Object {$_.ExitCode -eq $DCUExit}\r\n}\r\n#https://www.dell.com/support/kbdoc/en-us/000148745/dup-bios-updates\r\nFunction Get-DUPExitInfo {\r\n    [CmdletBinding()]\r\n    param(\r\n    [ValidateRange(0,4000)]\r\n    [int]$DUPExit\r\n    )\r\n    $DUPExitInfo = @(\r\n    # Generic application return codes\r\n    @{ExitCode = -1; DisplayName = \"Unsuccessful\"; Description = \"DCU terminating the BIOS execution due to timeout.\"}\r\n    @{ExitCode = 0; DisplayName = \"Success\"; Description = \"The operation completed successfully.\"}\r\n    @{ExitCode = 1; DisplayName = \"Unsuccessful\"; Description = \"An error occurred during the update process; the update was not successful.\"}\r\n    @{ExitCode = 2; DisplayName = \"Reboot required\"; Description = \"Reboot the system to complete the operation.\"}\r\n    @{ExitCode = 3; DisplayName = \"Soft dependency error\"; Description = \"You attempted to update to the same version of the software or You tried to downgrade to a previous version of the software.\"}\r\n    @{ExitCode = 4; DisplayName = \"Hard dependency error\"; Description = \"The required prerequisite software was not found on your computer.\"}\r\n    @{ExitCode = 5; DisplayName = \"Qualification error\"; Description = \"A QUAL_HARD_ERROR cannot be suppressed by using the /f switch.\"}\r\n    @{ExitCode = 6; DisplayName = \"Rebooting computer\"; Description = \"The computer is being rebooted.\"}\r\n    @{ExitCode = 7; DisplayName = \"Password validation error\"; Description = \"Password not provided or incorrect password provided for BIOS execution\"}\r\n    @{ExitCode = 8; DisplayName = \"Requested Downgrade is not allowed.\"; Description = \"Downgrading the BIOS to the version run is not allowed.\"}\r\n    @{ExitCode = 8; DisplayName = \"RPM verification has failed\"; Description = \"The Linux DUP framework uses RPM verification to ensure the security of all DUP-dependent Linux utilities. If security is compromised, the framework displays a message and an RPM Verify Legend, and then exits with exit code 9.\"}\r\n    @{ExitCode = 8; DisplayName = \"Some other error\"; Description = \"This exit code is for all errors that have not been specified in BIOS exit codes 0-9. That is, battery error, EC error, HW failure, so forth.\"}\r\n    )\r\n    $DUPExitInfo | Where-Object {$_.ExitCode -eq $DUPExit}\r\n}\r\nFunction Get-DCUAppUpdates {\r\n    [CmdletBinding()]\r\n    param (\r\n    [Parameter(Mandatory=$False)]\r\n    [ValidateLength(4,4)]    \r\n    [string]$SystemSKUNumber,\r\n    [switch]$Latest,\r\n    [switch]$Install,\r\n    [switch]$UseWebRequest\r\n    )\r\n    \r\n    $Manufacturer = (Get-CimInstance -ClassName Win32_ComputerSystem).Manufacturer\r\n    if (!($SystemSKUNumber)) {\r\n        if ($Manufacturer -notmatch \"Dell\"){return \"This Function is only for Dell Systems\"}\r\n        $SystemSKUNumber = (Get-CimInstance -ClassName Win32_ComputerSystem).SystemSKUNumber\r\n    }\r\n    $temproot = \"$env:windir\\temp\"\r\n    $DellCabExtractPath = \"$temproot\\DellCabDownloads\\DellCabExtract\"\r\n    \r\n    $Apps = Get-DCUUpdateList -SystemSKUNumber $SystemSKUNumber -updateType application | Select-Object -Property PackageID, Name, ReleaseDate, DellVersion, VendorVersion, Path\r\n    $CommandUpdateApps = $Apps | Where-Object {$_.Name -like \"*Command | Update*\"} | Sort-Object -Property VendorVersion\r\n    $CommandUpdateAppsLatest = $CommandUpdateApps | Select-Object -Last 1\r\n    if ($CommandUpdateAppsLatest){\r\n        if ($Install){\r\n            [Version]$DCUVersion = $CommandUpdateAppsLatest.vendorVersion\r\n            Write-Output \"Found DCU Version $DCUVersion\"\r\n            $DCUVersionInstalled = Get-DCUVersion\r\n            If ($DCUVersionInstalled -ne $false){[Version]$CurrentVersion = $DCUVersionInstalled}\r\n            Else {[Version]$CurrentVersion = 0.0.0.0}\r\n            if ($DCUVersion -gt $CurrentVersion){\r\n                $temproot = \"$env:windir\\temp\"\r\n                $DellCabDownloadsPath = \"$temproot\\DellCabDownloads\"\r\n                if (!(Test-Path $DellCabExtractPath)){$null = New-Item -Path $DellCabExtractPath -ItemType Directory -Force}\r\n                $LogFilePath = \"$env:ProgramData\\EMPS\\Logs\"\r\n                $TargetFileName = ($CommandUpdateAppsLatest.path).Split(\"/\") | Select-Object -Last 1\r\n                $TargetLink = $CommandUpdateAppsLatest.path\r\n                $TargetFilePathName = \"$($DellCabDownloadsPath)\\$($TargetFileName)\"\r\n                if ($UseWebRequest){\r\n                    Write-Output \"Using WebRequest to download the file\"\r\n                    Invoke-WebRequest -Uri $TargetLink -OutFile $TargetFilePathName -UseBasicParsing -Verbose\r\n                }\r\n                else{\r\n                    Write-Output \"Using BITS to download the file\"\r\n                    Start-BitsTransfer -Source $TargetLink -Destination $TargetFilePathName -DisplayName $TargetFileName -Description \"Downloading Dell Command Update\" -ErrorAction SilentlyContinue\r\n                }\r\n                \r\n                if (!(Test-Path $TargetFilePathName)){\r\n                    Invoke-WebRequest -Uri $TargetLink -OutFile $TargetFilePathName -UseBasicParsing -Verbose\r\n                }\r\n                #Confirm Download\r\n                if (Test-Path $TargetFilePathName){\r\n                    $LogFileName = ($TargetFilePathName.replace(\".exe\",\".log\")).Replace(\".EXE\",\".log\")\r\n                    $Arguments = \"/s /l=$LogFileName\"\r\n                    Write-Output \"Starting DCU Install\"\r\n                    Write-Progress -Activity \"Installing Dell Command Update\" -Status \"Installing $TargetFileName\" -PercentComplete 10\r\n                    write-output \"Log file = $LogFileName\"\r\n                    [int]$PercentComplete = 10\r\n                    $Process = Start-Process \"$TargetFilePathName\" $Arguments -PassThru\r\n                    do {\r\n                        \r\n                        Start-Sleep -Seconds 5\r\n                        $PercentComplete += 2\r\n                        Write-Progress -Activity \"Installing Dell Command Update\" -Status \"Installing $TargetFileName\" -PercentComplete $PercentComplete\r\n                    }\r\n                    until ($Process.HasExited)\r\n                    \r\n                    write-output \"Update Complete with Exitcode: $($Process.ExitCode)\"\r\n                    Write-Progress -Activity \"Installing Dell Command Update\" -Status \"Installing $TargetFileName\" -PercentComplete 100\r\n                    If($Process -ne $null -and $Process.ExitCode -eq '2'){\r\n                        Write-Host \"Reboot Required\"\r\n                    }\r\n                }\r\n                else{\r\n                    Write-Host \" FAILED TO DOWNLOAD DCU\"\r\n                }\r\n            }\r\n            else{\r\n                Write-Output \"Installed DCU: $CurrentVersion, Skipping Install\"\r\n                \r\n            }\r\n        }\r\n        else{\r\n            if ($Latest){\r\n                Return $CommandUpdateAppsLatest\r\n            }\r\n            else{\r\n                return $CommandUpdateApps\r\n            }\r\n        }\r\n    }\r\n    else{\r\n        return \"No DCU Found\"\r\n    }\r\n    \r\n}\r\nfunction Invoke-DCU {\r\n    [CmdletBinding()]\r\n    \r\n    param (\r\n    \r\n    #[ValidateSet('bios','firmware','driver','application','others')]\r\n    #[String[]]$updateType,\r\n    [ValidateSet('audio','video','network','chipset','storage','input','others')]\r\n    [String[]]$updateDeviceCategory,\r\n    [ValidateSet('security','critical','recommended','optional','all')]\r\n    [String[]]$updateSeverity,\r\n    [ValidateSet('Enable','Disable')]\r\n    [string]$autoSuspendBitLocker = 'Enable',\r\n    [ValidateSet('Enable','Disable')]\r\n    [string]$reboot = 'Disable',\r\n    [ValidateSet('Enable','Disable')]\r\n    [string]$forceupdate = 'Disable',\r\n    [string]$LogPath,\r\n    [switch]$updateTypeBIOSFirmware,\r\n    [switch]$updateTypeDrivers,\r\n    [Switch]$updateTypeApplications,\r\n    [switch]$ScanOnly\r\n    \r\n    )\r\n    $DCUPath = (Get-DCUInstallDetails).DCUPath\r\n    #$LogPath = \"$env:SystemDrive\\Users\\Dell\\EMPS\\Logs\"\r\n    if (!($LogPath)){\r\n        $LogPath = \"$env:SystemDrive\\_2P\\Logs\"\r\n    }\r\n    #Build Argument Strings for each parameter\r\n    if ($updateSeverity){\r\n        if ($updateSeverity -ne \"all\"){\r\n            [String]$updateSeverity = $($updateSeverity -join \",\").ToString()\r\n            $updateSeverityVar = \"-updateSeverity=$updateSeverity\"\r\n        }\r\n    }\r\n    if (get-variable | Where-Object {$_.Name -match \"updateType\" -and $_.Value -eq $true}){\r\n        $updateTypeVar = \"-updateType=`\"\"\r\n        if ($updateTypeBIOSFirmware){\r\n            $updateTypeVar += \"bios,\"\r\n            $updateTypeVar += \"firmware,\"\r\n        }\r\n        if ($updateTypeDrivers){\r\n            $updateTypeVar += \"driver,\"\r\n        }\r\n        if ($updateTypeApplications){\r\n            $updateTypeVar += \"application,\"\r\n        }\r\n        if ($updateType -and $updateType -ne 'others'){\r\n            $updateTypeVar += ($updateType -join \",\") + \",\"\r\n        }\r\n        $updateTypeVar = $updateTypeVar.TrimEnd(\",\")\r\n        $updateTypeVar += \"`\"\"\r\n    }\r\n    else {\r\n        $updateTypeVar = \"\"\r\n    }\r\n    \r\n    if ($updateDeviceCategory){\r\n        [String]$updateDeviceCategory = $($updateDeviceCategory -join \",\").ToString()\r\n        $updateDeviceCategoryVar = \"-updateDeviceCategory=$updateDeviceCategory\"\r\n    }\r\n    \r\n    #Pick Action, Scan or ApplyUpdates if both are selected, ApplyUpdates will be the action, if neither are selected, Scan will be the action\r\n    if ($scanOnly){\r\n        $ActionVar = \"/scan -report=$LogPath\"\r\n    }\r\n    else{\r\n        $ActionVar = \"/applyUpdates\"\r\n    }\r\n    \r\n    $DateStamp = (Get-Date -Format \"yyyyMMddHHmmss\")\r\n    $LogFile = \"$LogPath\\DCU-CLI-$DateStamp.log\"\r\n    Write-Host \"Log File: $LogFile\"\r\n    #Create Arugment List for Dell Command Update CLI\r\n    $ArgList = \"$ActionVar $updateSeverityVar $updateTypeVar $updateDeviceCategoryVar -outputlog=`\"$LogFile`\" -forceUpdate=enable -reboot=disable\"\r\n    Write-Host $ArgList\r\n    #$DCUApply = Start-Process -FilePath \"$DCUPath\\dcu-cli.exe\" -ArgumentList $ArgList -NoNewWindow -PassThru -Wait\r\n    \r\n    #Testing Write-Progress\r\n    Write-Progress -Activity \"Running Dell Command Update\" -Status \"Applying Updates\" -CurrentOperation \"Running DCU CLI\" -PercentComplete 0\r\n    $DCUApply = Start-Process -FilePath \"$DCUPath\\dcu-cli.exe\" -ArgumentList $ArgList -NoNewWindow -PassThru\r\n    $SameLastLine = $null\r\n    if (Get-Process -Name dcu-cli -ErrorAction SilentlyContinue){\r\n        Write-Output \"Found Process for DCU-CLI\"\r\n        start-sleep -Seconds 1\r\n        if (Test-Path -Path $LogFile){\r\n            Write-Output \"Found Log: $LogFile\"\r\n        }\r\n        else {\r\n            Write-Output \"Failed to find DCU-CLI log\"\r\n        }\r\n    }\r\n    else {\r\n        Write-Output \"Failed to find Process for DCU-CLI\"\r\n    }\r\n    do {  #Continous loop while DCU-CLI is running\r\n        Start-Sleep -Milliseconds 300\r\n        \r\n        #Read in the DISM Logfile\r\n        $Content = Get-Content -Path $LogFile -ReadCount 1 -ErrorAction SilentlyContinue\r\n        $LastLine = $Content | Select-Object -Last 1\r\n        #$LastLine = ($LastLine.Split(':') | Select-Object -Last 1).Trim()\r\n        if ($LastLine){\r\n            if ($SameLastLine -ne $LastLine){ #Only continue if DISM log has changed\r\n                $SameLastLine = $LastLine\r\n                Write-Output $LastLine\r\n                if ($LastLine -match \"Checking\" -or $LastLine -match \"Scanning\"  -or $LastLine -match \"Determining\" ){\r\n                    #Write-Output $LastLine\r\n                    $LastLine = ($LastLine.Split(':') | Select-Object -Last 1).Trim()\r\n                    Write-Progress -Activity \"DCU\" -Status $LastLine -PercentComplete 1\r\n                    #Show-TSActionProgress -Message $LastLine -Step 1 -MaxStep 100 -ErrorAction SilentlyContinue\r\n                    Start-Sleep -Seconds 1\r\n                }\r\n                elseif ($LastLine -match \"updates were selected\"){\r\n                    $LastLine = ($LastLine.Split(':') | Select-Object -Last 1).Trim()\r\n                    Write-Progress -Activity \"DCU\" -Status $LastLine -PercentComplete 10\r\n                    #Show-TSActionProgress -Message $LastLine -Step 5 -MaxStep 100 -ErrorAction SilentlyContinue\r\n                    Start-Sleep -Seconds 3\r\n                }\r\n                elseif ($LastLine -match \"Downloading updates\"){\r\n                    #Write-Output $LastLine\r\n                    $Message = $Content | Where-Object {$_ -match \"Downloading updates\"} | Select-Object -Last 1\r\n                    if ($Message){\r\n                        $Message = ($Message.Split(':') | Select-Object -Last 1).trim()\r\n                        $Message = $Message.Replace(\"...\",\"\")\r\n                        $CounterPart = (($Message -split \"of\")[0]).Trim()\r\n                        [int]$Counter = $CounterPart.Substring($CounterPart.Length-1)\r\n                        if ($Counter -eq \"0\"){$Counter = 1} #If the counter is 0, set it to 1\r\n                        #Write-Output $Counter\r\n                        $Total = ((($Message -split \"of\")[1]).Trim()).substring(0,1)\r\n                        [int]$Total = [int]$Total + 1 #So that when it gets to 3 of 3, it doesn't show 100% complete while it is still downloading\r\n                        #Write-Output $Message\r\n                        $PercentComplete = [math]::Round(($Counter / $Total) * 100)\r\n                        Write-Progress -Activity \"DCU Downloading\" -Status $Message -PercentComplete $PercentComplete\r\n                        #Show-TSActionProgress -Message $Message -Step $Counter -MaxStep $Total -ErrorAction SilentlyContinue\r\n                    }\r\n                }\r\n                elseif ($LastLine -match \"Installing updates\"){\r\n                    #Write-Output $LastLine\r\n                    $Message = $Content | Where-Object {$_ -match \"Installing updates\"} | Select-Object -Last 1\r\n                    if ($Message){\r\n                        $ToKeep = $Message.Split(':') | Select-Object -last 2\r\n                        $Message = \"$($ToKeep[0]) -$($ToKeep[1])\"\r\n                        $Message = $Message.trim()\r\n                        $CounterPart = (($Message -split \"of\")[0]).Trim()\r\n                        [int]$Counter = $CounterPart.Substring($CounterPart.Length-1)\r\n                        if ($Counter -eq \"0\"){$Counter = 1} #If the counter is 0, set it to 1\r\n                        $Total = ((($Message -split \"of\")[1]).Trim()).substring(0,1)\r\n                        [int]$Total = [int]$Total + 1 #So that when it gets to 3 of 3, it doesn't show 100% complete while it is still installing\r\n                        #Write-Output $Message\r\n                        $PercentComplete = [math]::Round(($Counter / $Total) * 100)\r\n                        Write-Progress -Activity \"DCU Installing\" -Status $Message -PercentComplete $PercentComplete\r\n                        #Show-TSActionProgress -Message $Message -Step $Counter -MaxStep $Total -ErrorAction SilentlyContinue\r\n                    }\r\n                }\r\n                elseif ($LastLine -match \"Execution completed.\" -or $LastLine -match \"Finished installing the updates.\"  -or $LastLine -match \"successfully installed\"){\r\n                    $LastLine = ($LastLine.Split(':') | Select-Object -Last 1).Trim()\r\n                    Write-Progress -Activity \"DCU Complete\" -Status $Message -PercentComplete 100\r\n                    #Show-TSActionProgress -Message $LastLine -Step 1 -MaxStep 1 -ErrorAction SilentlyContinue\r\n                    Start-Sleep -Seconds 3\r\n                }\r\n                else{\r\n                    #Show-TSActionProgress -Message $LastLine -Step 1 -MaxStep 100 -ErrorAction SilentlyContinue\r\n                }\r\n            }\r\n        }\r\n        \r\n    }\r\n    until (!(Get-Process -Name dcu-cli -ErrorAction SilentlyContinue))\r\n    \r\n    \r\n    \r\n    \r\n    \r\n    if ($DCUApply.ExitCode -ne 0){\r\n        $ExitInfo = Get-DCUExitInfo -DCUExit $DCUApply.ExitCode\r\n        Write-Host \"Exit: $($DCUApply.ExitCode)\"\r\n        Write-Host \"Description: $($ExitInfo.Description)\"\r\n        Write-Host \"Resolution: $($ExitInfo.Resolution)\"\r\n    }\r\n    return $DCUApply.ExitCode\r\n}\r\nfunction Get-DCUUpdateList {\r\n    [CmdletBinding()]\r\n    param (\r\n    [Parameter(Mandatory=$False)]\r\n    [ValidateLength(4,4)]    \r\n    [string]$SystemSKUNumber,\r\n    [ValidateSet('bios','firmware','driver','application')]\r\n    [String[]]$updateType,\r\n    [ValidateSet('audio','video','network','chipset','storage','BIOS','Application')]\r\n    [String[]]$updateDeviceCategory,\r\n    [switch]$RAWXML,\r\n    [switch]$Latest,\r\n    [switch]$TLDR\r\n    )\r\n    \r\n    \r\n    $temproot = \"$env:windir\\temp\"\r\n    #$SystemSKUNumber = (Get-CimInstance -ClassName Win32_ComputerSystem).SystemSKUNumber\r\n    $Manufacturer = (Get-CimInstance -ClassName Win32_ComputerSystem).Manufacturer\r\n    $CabPathIndexModel = \"$temproot\\DellCabDownloads\\CatalogIndexModel.cab\"\r\n    $DellCabExtractPath = \"$temproot\\DellCabDownloads\\DellCabExtract\"\r\n    if (!(Test-Path $DellCabExtractPath)){$null = New-Item -Path $DellCabExtractPath -ItemType Directory -Force}\r\n    \r\n    \r\n    if (!($SystemSKUNumber)) {\r\n        if ($Manufacturer -notmatch \"Dell\"){return \"This Function is only for Dell Systems\"}\r\n        $SystemSKUNumber = (Get-CimInstance -ClassName Win32_ComputerSystem).SystemSKUNumber\r\n    }\r\n    $DellSKU = Get-DellSupportedModels | Where-Object {$_.systemID -match $SystemSKUNumber} | Select-Object -First 1\r\n    if (!($DellSKU)){\r\n        return \"System SKU not found\"\r\n    }\r\n    if (Test-Path $CabPathIndexModel){Remove-Item -Path $CabPathIndexModel -Force}\r\n    \r\n    \r\n    Invoke-WebRequest -Uri \"http://downloads.dell.com/$($DellSKU.URL)\" -OutFile $CabPathIndexModel -UseBasicParsing\r\n    if (Test-Path $CabPathIndexModel){\r\n        $null = expand $CabPathIndexModel $DellCabExtractPath\\CatalogIndexPCModel.xml\r\n        [xml]$XMLIndexCAB = Get-Content \"$DellCabExtractPath\\CatalogIndexPCModel.xml\"\r\n        \r\n        #DCUAppsAvailable = $XMLIndexCAB.Manifest.SoftwareComponent | Where-Object {$_.ComponentType.value -eq \"APAC\"}\r\n        #$AppNames = $DCUAppsAvailable.name.display.'#cdata-section' | Select-Object -Unique\r\n        $BaseURL = \"https://$($XMLIndexCAB.Manifest.baseLocation)\"\r\n        $Components = $XMLIndexCAB.Manifest.SoftwareComponent\r\n        if ($RAWXML){\r\n            return $Components\r\n        }\r\n        $ComponentsObject = @()\r\n        foreach ($Component in $Components){\r\n            $Item = New-Object -TypeName PSObject\r\n            $Item | Add-Member -MemberType NoteProperty -Name \"PackageID\" -Value \"$($Component.packageID)\"  -Force\r\n            $Item | Add-Member -MemberType NoteProperty -Name \"Category\" -Value \"$($Component.Category.Display.'#cdata-section')\"  -Force\r\n            $Item | Add-Member -MemberType NoteProperty -Name \"Type\" -Value \"$($component.ComponentType.Display.'#cdata-section')\"  -Force\r\n            $Item | Add-Member -MemberType NoteProperty -Name \"Name\" -Value \"$($Component.Name.Display.'#cdata-section')\" -Force\r\n            $Item | Add-Member -MemberType NoteProperty -Name \"ReleaseDate\" -Value $([DateTime]($Component.releaseDate)) -Force\r\n            $Item | Add-Member -MemberType NoteProperty -Name \"DellVersion\" -Value \"$($Component.dellVersion)\"  -Force\r\n            $Item | Add-Member -MemberType NoteProperty -Name \"VendorVersion\" -Value \"$($Component.vendorVersion)\"  -Force\r\n            $Item | Add-Member -MemberType NoteProperty -Name \"PackageType\" -Value \"$($Component.packageType)\"  -Force\r\n            $Item | Add-Member -MemberType NoteProperty -Name \"Path\" -Value \"$BaseURL/$($Component.path)\" -Force\t\t\r\n            $Item | Add-Member -MemberType NoteProperty -Name \"Description\" -Value \"$($component.Description.Display.'#cdata-section')\" -Force\t\t\r\n            $ComponentsObject += $Item \r\n        }\r\n        if ($updateType){\r\n            $ComponentsObject = $ComponentsObject | Where-Object {$_.Type -in $updateType}\r\n        }\r\n        if ($updateDeviceCategory){\r\n            $ComponentsObject = $ComponentsObject | Where-Object {$_.Category -in $updateDeviceCategory}\r\n        }\r\n        if ($TLDR) {\r\n            $ComponentsObject = $ComponentsObject | Select-Object -Property Name,ReleaseDate,DellVersion,Path\r\n        }\r\n        if ($Latest){\r\n            $ComponentsObject = $ComponentsObject | Sort-Object -Property ReleaseDate -Descending\r\n            $hash = @{}\r\n            foreach ($ComponentObject in $ComponentsObject) {\r\n                if (-not $hash.ContainsKey($ComponentObject.Name)) {\r\n                    $hash[$ComponentObject.Name] = $ComponentObject\r\n                }\r\n            }\r\n            $ComponentsObject = $hash.Values \r\n        }\r\n        return $ComponentsObject\r\n    }\r\n}\r\nfunction Get-DellDeviceDetails {\r\n    [CmdletBinding()]\r\n    param (\r\n    [Parameter(Mandatory=$False)]\r\n    [ValidateLength(4,4)]    \r\n    [string]$SystemSKUNumber,\r\n    [string]$ModelLike\r\n    )\r\n    \r\n    $Manufacturer = (Get-CimInstance -ClassName Win32_ComputerSystem).Manufacturer\r\n    \r\n    \r\n    if ((!($SystemSKUNumber)) -and (!($ModelLike))) {\r\n        if ($Manufacturer -notmatch \"Dell\"){return \"This Function is only for Dell Systems, or please provide a SKU\"}\r\n        $SystemSKUNumber = (Get-CimInstance -ClassName Win32_ComputerSystem).SystemSKUNumber\r\n    }\r\n    <#\r\n    if (!($ModelLike)){\r\n    $DellSKU = Get-DellSupportedModels | Where-Object {$_.systemID -match $SystemSKUNumber} | Select-Object -First 1\r\n    }\r\n    else {\r\n    $DellSKU = Get-DellSupportedModels | Where-Object { $_.Model -match $ModelLike}\r\n    }\r\n    \r\n    return $DellSKU | Select-Object -Property SystemID,Model\r\n    #>\r\n    $MoreData = Get-DellDriverPackXML\r\n    if (!($ModelLike)){\r\n        $DrillDown = $MoreData.DriverPackManifest.DriverPackage.SupportedSystems.brand.model | Where-Object {$_.systemid -eq $SystemSKUNumber} | Select-Object -First 1\r\n        $RDSDate = [DATETIME]\"$($DrillDown.rtsDate)\"\r\n        $DeviceOutput = New-Object -TypeName PSObject\r\n        $DeviceOutput | Add-Member -MemberType NoteProperty -Name \"SystemID\" -Value \"$($DrillDown.systemID)\" -Force\r\n        $DeviceOutput | Add-Member -MemberType NoteProperty -Name \"Model\" -Value \"$($DrillDown.name)\"  -Force\r\n        $DeviceOutput | Add-Member -MemberType NoteProperty -Name \"RTSDate\" -Value $([DATETIME]$RDSDate) -Force\r\n        return $DeviceOutput\t\t\r\n    }\r\n    else{\r\n        $DrillDown = $MoreData.DriverPackManifest.DriverPackage.SupportedSystems.brand.model | Where-Object {$_.name -match $ModelLike}\r\n        if ($DrillDown.count -gt 1){\r\n            $SystemIDs = $DrillDown.systemID | Select-Object -Unique\r\n            $DeviceOutputObject = @()\r\n            foreach ($SystemID in $SystemIDs){\r\n                $DrillDown = $MoreData.DriverPackManifest.DriverPackage.SupportedSystems.brand.model | Where-Object {$_.systemid -eq $SystemID}| Select-Object -First 1\r\n                $RDSDate = [DATETIME]\"$($DrillDown.rtsDate)\"\r\n                $DeviceOutput = New-Object -TypeName PSObject\r\n                $DeviceOutput | Add-Member -MemberType NoteProperty -Name \"SystemID\" -Value \"$($DrillDown.systemID)\" -Force\r\n                $DeviceOutput | Add-Member -MemberType NoteProperty -Name \"Model\" -Value \"$($DrillDown.name)\"  -Force\r\n                $DeviceOutput | Add-Member -MemberType NoteProperty -Name \"RTSDate\" -Value $([DATETIME]$RDSDate) -Force\r\n                $DeviceOutputObject += $DeviceOutput \r\n            }\r\n            return $DeviceOutputObject | Sort-Object -Property RTSDate\r\n        }\r\n    }\r\n}\r\n\r\n# Function to check for Windows Desktop Runtime\r\nfunction Test-WindowsDesktopRuntime {\r\n    # Registry paths where .NET Runtime info is typically stored\r\n    $registryPaths = @(\r\n    \"HKLM:\\SOFTWARE\\dotnet\\Setup\\InstalledVersions\\x64\\sharedfx\\Microsoft.WindowsDesktop.App\",\r\n    \"HKLM:\\SOFTWARE\\dotnet\\Setup\\InstalledVersions\\x86\\sharedfx\\Microsoft.WindowsDesktop.App\"\r\n    )\r\n    \r\n    $runtimesFound = $false\r\n    $installedVersions = @()\r\n    \r\n    foreach ($path in $registryPaths) {\r\n        if (Test-Path $path) {\r\n            # Get all version subkeys\r\n            $versions = Get-ChildItem -Path $path -ErrorAction SilentlyContinue | \r\n            ForEach-Object { $_.PSChildName }\r\n            \r\n            foreach ($version in $versions) {\r\n                $runtimesFound = $true\r\n                $installedVersions += $version\r\n            }\r\n        }\r\n    }\r\n    \r\n    # Check via Get-WmiObject as alternative method\r\n    $wmiApps = Get-WmiObject -Class Win32_Product | \r\n    Where-Object { $_.Name -like \"*Microsoft Windows Desktop Runtime*\" }\r\n    \r\n    if ($wmiApps) {\r\n        $runtimesFound = $true\r\n        $wmiVersions = $wmiApps | ForEach-Object { \r\n            [PSCustomObject]@{\r\n                Version = $_.Version\r\n                Name = $_.Name\r\n            }\r\n        }\r\n        $installedVersions += $wmiVersions\r\n    }\r\n    \r\n    # Output results\r\n    if ($runtimesFound) {\r\n        Write-Host \"Microsoft Windows Desktop Runtime is installed.\" -ForegroundColor Green\r\n        Write-Host \"Found versions:\"\r\n        $installedVersions | Sort-Object -Unique | ForEach-Object {\r\n            if ($_ -is [PSCustomObject]) {\r\n                Write-Host \"- $($_).Name ($($_).Version)\"\r\n            }\r\n            else {\r\n                Write-Host \"- Version $_\"\r\n            }\r\n        }\r\n    }\r\n    else {\r\n        Write-Host \"Microsoft Windows Desktop Runtime is not installed.\" -ForegroundColor Red\r\n    }\r\n    \r\n    return $runtimesFound\r\n}\r\n#endregion functions\r\n\r\n\r\n#region Confirm DCU Installed\r\nif ((Get-DCUVersion) -match \"False\"){\r\n    # Do the Stuff\r\n    write-host \"Checking for Dell Command Update Latest Version\"\r\n    $DCU = Get-DCUAppUpdates -Latest\r\n    \r\n    #Write-Host \"==============================================================================\"\r\n    Write-Host \"Check for Desktop Runtime Dependencies\"\r\n    $RunTimeInstalled = Test-WindowsDesktopRuntime\r\n    \r\n    if (!$RunTimeInstalled) {\r\n        Write-Host \"Microsoft Windows Desktop Runtime is not installed, please install it before running Dell Command Update\" -ForegroundColor Red\r\n        exit 1\r\n    }\r\n    \r\n    Write-Host \"Installing Dell Command Update\"\r\n    $DCU\r\n    try {\r\n        Get-DCUAppUpdates -Install\r\n        Write-Host \"Dell Command Update Installed Successfully\"\r\n        $DCUVersion = Get-DCUVersion\r\n        Write-Host \"Dell Command Update Version: $DCUVersion\"\r\n    }\r\n    catch {\r\n        Write-Host \"One More Try to Install Dell Command Update\"\r\n        Get-DCUAppUpdates -Install -UseWebRequest\r\n    }\r\n}\r\nelse {\r\n    Write-Host \"Dell Command Update is already installed, version: $(Get-DCUVersion)\"\r\n}\r\n#endregion Confirm DCU Installed\r\n\r\nif ((Get-DCUVersion) -match \"False\"){\r\n    Write-Host \"Dell Command Update is not getting installed, do some extra testing..\"\r\n    exit ($DCU.VendorVersion).replace(\".\",\"\")\r\n}\r\nelse {\r\n    \r\n    Write-Host \"==============================================================================\"\r\n    Write-Host \"Set Dell Command Update Settings\"\r\n    \r\n    #Find DCU and Set Log Path\r\n    $DCUPath = (Get-DCUInstallDetails).DCUPath\r\n    Write-Host \"DCU Path: $DCUPath\"\r\n    $LogPath = \"$env:SystemDrive\\Users\\Dell\\EMPS\\Logs\"\r\n    Write-Host \"Log Path: $LogPath\"\r\n    $DateTimeStamp = Get-Date -Format \"yyyyMMdd-HHmmss\"\r\n    \r\n    #Always set Suspend Bitlocker Enable\r\n    $autoSuspendBitLocker = 'Enable'\r\n    $autoSuspendBitLockerVar = \"-autoSuspendBitLocker=$autoSuspendBitLocker -outputlog=`\"$LogPath\\DCU-CLI-$($DateTimeStamp)-Configure-autoSuspendBitLocker.log`\"\"\r\n    $ArgList = \"/configure $autoSuspendBitLockerVar\"\r\n    Write-Host $ArgList\r\n    $DCUCOnfig = Start-Process -FilePath \"$DCUPath\\dcu-cli.exe\" -ArgumentList $ArgList -NoNewWindow -PassThru -Wait\r\n    if ($DCUConfig.ExitCode -ne 0){\r\n        $ExitInfo = Get-DCUExitInfo -DCUExit $DCUConfig.ExitCode\r\n        Write-Host \"Exit: $($DCUConfig.ExitCode)\"\r\n        Write-Host \"Description: $($ExitInfo.Description)\"\r\n        Write-Host \"Resolution: $($ExitInfo.Resolution)\"\r\n    }\r\n    #Always set User Consent Disable\r\n    <# - Not working in 5.5\r\n    $userConsent = 'disable'\r\n    $userConsentVar = \"-userConsent=$userConsent -outputlog=`\"$LogPath\\DCU-CLI-$($DateTimeStamp)-Configure-userConsent.log`\"\"\r\n    $ArgList = \"/configure $userConsentVar\"\r\n    Write-Host $ArgList\r\n    $DCUCOnfig = Start-Process -FilePath \"$DCUPath\\dcu-cli.exe\" -ArgumentList $ArgList -NoNewWindow -PassThru -Wait\r\n    if ($DCUConfig.ExitCode -ne 0){\r\n        $ExitInfo = Get-DCUExitInfo -DCUExit $DCUConfig.ExitCode\r\n        Write-Host \"Exit: $($DCUConfig.ExitCode)\"\r\n        Write-Host \"Description: $($ExitInfo.Description)\"\r\n        Write-Host \"Resolution: $($ExitInfo.Resolution)\"\r\n    }\r\n    #>    \r\n    if ($scheduleAction){\r\n        $scheduleActionVar = \"-scheduleAction=$scheduleAction\"\r\n        $ArgList = \"/configure $scheduleActionVar -outputlog=`\"$LogPath\\DCU-CLI-$($DateTimeStamp)-Configure-scheduleAction.log`\"\"\r\n        Write-Host $ArgList\r\n        $DCUCOnfig = Start-Process -FilePath \"$DCUPath\\dcu-cli.exe\" -ArgumentList $ArgList -NoNewWindow -PassThru -Wait\r\n        if ($DCUConfig.ExitCode -ne 0){\r\n            $ExitInfo = Get-DCUExitInfo -DCUExit $DCUConfig.ExitCode\r\n            Write-Host \"Exit: $($DCUConfig.ExitCode)\"\r\n            Write-Host \"Description: $($ExitInfo.Description)\"\r\n            Write-Host \"Resolution: $($ExitInfo.Resolution)\"\r\n        }\r\n    }\r\n\r\n    #Schedule Settings\r\n    if ($schedule -eq 'scheduleAuto'){\r\n        $scheduleVar = \"-$schedule\"\r\n    }\r\n    elseif ($schedule -eq 'scheduleManual'){\r\n        $scheduleVar = \"-$schedule\"\r\n    }\r\n    elseif ($schedule -eq 'scheduleDaily'){\r\n        $scheduleVar = \"-$schedule=$scheduleDaily\"\r\n    }\r\n    elseif ($schedule -eq 'scheduleWeekly'){\r\n        $scheduleVar = \"-$schedule=$scheduleWeekly,$scheduleDaily\"\r\n    }    \r\n    elseif ($schedule -eq 'scheduleMonthly'){\r\n        $scheduleVar = \"-$schedule=$scheduleMonthly,$scheduleWeekly,$scheduleDaily\"\r\n    }   \r\n    \r\n    $ArgList = \"/configure $scheduleVar -outputlog=`\"$LogPath\\DCU-CLI-$($DateTimeStamp)-Configure-schedule.log`\"\"\r\n    Write-Host $ArgList\r\n    $DCUCOnfig = Start-Process -FilePath \"$DCUPath\\dcu-cli.exe\" -ArgumentList $ArgList -NoNewWindow -PassThru -Wait\r\n    if ($DCUConfig.ExitCode -ne 0){\r\n        $ExitInfo = Get-DCUExitInfo -DCUExit $DCUConfig.ExitCode\r\n        Write-Host \"Exit: $($DCUConfig.ExitCode)\"\r\n        Write-Host \"Description: $($ExitInfo.Description)\"\r\n        Write-Host \"Resolution: $($ExitInfo.Resolution)\"\r\n    }\r\n    \r\n    #Installation Deferral\r\n    if ($installationDeferral){\r\n        if ($scheduleAction -ne 'DownloadInstallAndNotify'){\r\n            Write-Host \"Schedule Action must be set to DownloadInstallAndNotify to use Installation Deferral\"\r\n            \r\n        }\r\n        else {\r\n            if ($installationDeferral -eq 'Enable'){\r\n                $installationDeferralVar = \"-installationDeferral=$installationDeferral\"\r\n                if ($deferralInstallInterval){\r\n                    [string]$deferralInstallIntervalVar = \"-deferralInstallInterval=$deferralInstallInterval\"\r\n                }\r\n                else {\r\n                    [string]$deferralInstallIntervalVar = \"-deferralInstallInterval=5\"\r\n                }\r\n                if ($deferralInstallCount){\r\n                    [string]$deferralInstallCountVar = \"-deferralInstallCount=$deferralInstallCount\"\r\n                }\r\n                else {\r\n                    [string]$deferralInstallCountVar = \"-deferralInstallCount=5\"\r\n                }\r\n                $ArgList = \"/configure $installationDeferralVar $deferralInstallIntervalVar $deferralInstallCountVar -outputlog=`\"$LogPath\\DCU-CLI-$($DateTimeStamp)-Configure-installationDeferral.log`\"\"\r\n                Write-Host $ArgList\r\n                $DCUCOnfig = Start-Process -FilePath \"$DCUPath\\dcu-cli.exe\" -ArgumentList $ArgList -NoNewWindow -PassThru -Wait\r\n                if ($DCUConfig.ExitCode -ne 0){\r\n                    $ExitInfo = Get-DCUExitInfo -DCUExit $DCUConfig.ExitCode\r\n                    Write-Host \"Exit: $($DCUConfig.ExitCode)\"\r\n                    Write-Host \"Description: $($ExitInfo.Description)\"\r\n                    Write-Host \"Resolution: $($ExitInfo.Resolution)\"\r\n                }\r\n                \r\n            }\r\n            else {\r\n                [string]$installationDeferralVar = \"-installationDeferral=$installationDeferral\"\r\n                $ArgList = \"/configure $installationDeferralVar -outputlog=`\"$LogPath\\DCU-CLI-$($DateTimeStamp)-Configure-installationDeferral.log`\"\"\r\n                Write-Host $ArgList\r\n                $DCUCOnfig = Start-Process -FilePath \"$DCUPath\\dcu-cli.exe\" -ArgumentList $ArgList -NoNewWindow -PassThru -Wait\r\n                if ($DCUConfig.ExitCode -ne 0){\r\n                    $ExitInfo = Get-DCUExitInfo -DCUExit $DCUConfig.ExitCode\r\n                    Write-Host \"Exit: $($DCUConfig.ExitCode)\"\r\n                    Write-Host \"Description: $($ExitInfo.Description)\"\r\n                    Write-Host \"Resolution: $($ExitInfo.Resolution)\"\r\n                }\r\n            }\r\n        }\r\n    }\r\n    #System Reboot Deferral\r\n    if ($systemRestartDeferral){\r\n        if ($scheduleAction -ne 'DownloadInstallAndNotify'){\r\n            Write-Host \"Schedule Action must be set to DownloadInstallAndNotify to use Installation Deferral\"\r\n            \r\n        }\r\n        else {\r\n            if ($systemRestartDeferral -eq 'Enable'){\r\n                $systemRestartDeferralVar = \"-systemRestartDeferral=$systemRestartDeferral\"\r\n                if ($deferralRestartInterval){\r\n                    [string]$deferralRestartIntervalVar = \"-deferralRestartInterval=$deferralRestartInterval\"\r\n                }\r\n                else {\r\n                    [string]$deferralRestartIntervalVar = \"-deferralRestartInterval=5\"\r\n                }\r\n                if ($deferralRestartCount){\r\n                    [string]$deferralRestartCountVar = \"-deferralRestartCount=$deferralRestartCount\"\r\n                }\r\n                else {\r\n                    [string]$deferralRestartCountVar = \"-deferralRestartCount=5\"\r\n                }\r\n                $ArgList = \"/configure $systemRestartDeferralVar $deferralRestartIntervalVar $deferralRestartCountVar -outputlog=`\"$LogPath\\DCU-CLI-$($DateTimeStamp)-Configure-RestartDeferral.log`\"\"\r\n                Write-Host $ArgList\r\n                $DCUCOnfig = Start-Process -FilePath \"$DCUPath\\dcu-cli.exe\" -ArgumentList $ArgList -NoNewWindow -PassThru -Wait\r\n                if ($DCUConfig.ExitCode -ne 0){\r\n                    $ExitInfo = Get-DCUExitInfo -DCUExit $DCUConfig.ExitCode\r\n                    Write-Host \"Exit: $($DCUConfig.ExitCode)\"\r\n                    Write-Host \"Description: $($ExitInfo.Description)\"\r\n                    Write-Host \"Resolution: $($ExitInfo.Resolution)\"\r\n                }\r\n                \r\n            }\r\n            else {\r\n                [string]$systemRestartDeferralVar = \"-systemRestartDeferral=$systemRestartDeferral\"\r\n                $ArgList = \"/configure $systemRestartDeferralVar -outputlog=`\"$LogPath\\DCU-CLI-$($DateTimeStamp)-Configure-RestartDeferral.log`\"\"\r\n                Write-Host $ArgList\r\n                $DCUCOnfig = Start-Process -FilePath \"$DCUPath\\dcu-cli.exe\" -ArgumentList $ArgList -NoNewWindow -PassThru -Wait\r\n                if ($DCUConfig.ExitCode -ne 0){\r\n                    $ExitInfo = Get-DCUExitInfo -DCUExit $DCUConfig.ExitCode\r\n                    Write-Host \"Exit: $($DCUConfig.ExitCode)\"\r\n                    Write-Host \"Description: $($ExitInfo.Description)\"\r\n                    Write-Host \"Resolution: $($ExitInfo.Resolution)\"\r\n                }\r\n            }\r\n        }\r\n    }\r\n\r\n    if ($delayDays){\r\n        $delayDaysVar = \"-delayDays=$delayDays\"\r\n        $ArgList = \"/configure $delayDaysVar -outputlog=`\"$LogPath\\DCU-CLI-$($DateTimeStamp)-Configure-delayDays.log`\"\"\r\n        Write-Host $ArgList\r\n        $DCUCOnfig = Start-Process -FilePath \"$DCUPath\\dcu-cli.exe\" -ArgumentList $ArgList -NoNewWindow -PassThru -Wait\r\n        if ($DCUConfig.ExitCode -ne 0){\r\n            $ExitInfo = Get-DCUExitInfo -DCUExit $DCUConfig.ExitCode\r\n            Write-Host \"Exit: $($DCUConfig.ExitCode)\"\r\n            Write-Host \"Description: $($ExitInfo.Description)\"\r\n            Write-Host \"Resolution: $($ExitInfo.Resolution)\"\r\n        }\r\n    }\r\n    #update Device Category\r\n    if ($updateDeviceCategoryFilter -eq \"Disable\"){\r\n        #do nothing, as default is ALl\r\n    }\r\n    else {\r\n        if ($updateDeviceCategoryAudio -eq \"True\"){\r\n            $DCAudio = \"audio,\"\r\n        }\r\n        if ($updateDeviceCategoryVideo -eq \"True\"){\r\n            $DCVideo = \"video,\"\r\n        }\r\n        if ($updateDeviceCategoryNetwork -eq \"True\"){\r\n            $DCNetwork = \"network,\"\r\n        }\r\n        if ($updateDeviceCategoryStorage -eq \"True\"){\r\n            $DCStorage = \"storage,\"\r\n        }\r\n        if ($updateDeviceCategoryInput -eq \"True\"){\r\n            $DCInput = \"input,\"\r\n        }\r\n        if ($updateDeviceCategoryChipset -eq \"True\"){\r\n            $DCChipset = \"chipset,\"\r\n        }\r\n        if ($updateDeviceCategoryOthers -eq \"True\"){\r\n            $DCOthers = \"others,\"\r\n        }\r\n        $updateDeviceCategoryString=\"$DCAudio$DCVideo$DCNetwork$DCStorage$DCInput$DCChipset$DCOthers\"\r\n        #Trim Last ,\r\n        $updateDeviceCategoryString = $updateDeviceCategoryString.TrimEnd(',')\r\n        [string]$updateDeviceCategoryvar = \"-updateDeviceCategory=$updateDeviceCategoryString\"\r\n        $ArgList = \"/configure $updateDeviceCategoryvar -outputlog=`\"$LogPath\\DCU-CLI-$($DateTimeStamp)-Configure-updateDeviceCategory.log`\"\"\r\n        Write-Host $ArgList\r\n        $DCUCOnfig = Start-Process -FilePath \"$DCUPath\\dcu-cli.exe\" -ArgumentList $ArgList -NoNewWindow -PassThru -Wait\r\n        if ($DCUConfig.ExitCode -ne 0){\r\n            $ExitInfo = Get-DCUExitInfo -DCUExit $DCUConfig.ExitCode\r\n            Write-Host \"Exit: $($DCUConfig.ExitCode)\"\r\n            Write-Host \"Description: $($ExitInfo.Description)\"\r\n            Write-Host \"Resolution: $($ExitInfo.Resolution)\"\r\n        }\r\n    }\r\n    \r\n    #Update Severity\r\n    #Confirm something is set\r\n    if ($updateSeverityFilter -eq \"Disable\"){\r\n        #do nothing, as default is All\r\n    }\r\n    else {\r\n        if ($updateSeveritySecurity -eq \"True\"){\r\n            $DCUSecurity = \"security,\"\r\n        }\r\n        if ($updateSeverityCritical -eq \"True\"){\r\n            $DCUCritical = \"critical,\"\r\n        }\r\n        if ($updateSeverityRecommended -eq \"True\"){\r\n            $DCURecommended = \"recommended,\"\r\n        }\r\n        if ($updateSeverityOptional -eq \"True\"){\r\n            $DCUOptional = \"optional,\"\r\n        }\r\n        $updateSeverityString=\"$DCUSecurity$DCUCritical$DCURecommended$DCUOptional\"\r\n        #Trim Last ,\r\n        $updateSeverityString = $updateSeverityString.TrimEnd(',')\r\n        [string]$updateSeverityVar = \"-updateSeverity=$updateSeverityString\"\r\n        $ArgList = \"/configure $updateSeverityVar -outputlog=`\"$LogPath\\DCU-CLI-$($DateTimeStamp)-Configure-updateSeverity.log`\"\"\r\n        Write-Host $ArgList\r\n        $DCUCOnfig = Start-Process -FilePath \"$DCUPath\\dcu-cli.exe\" -ArgumentList $ArgList -NoNewWindow -PassThru -Wait\r\n        if ($DCUConfig.ExitCode -ne 0){\r\n            $ExitInfo = Get-DCUExitInfo -DCUExit $DCUConfig.ExitCode\r\n            Write-Host \"Exit: $($DCUConfig.ExitCode)\"\r\n            Write-Host \"Description: $($ExitInfo.Description)\"\r\n            Write-Host \"Resolution: $($ExitInfo.Resolution)\"\r\n        }\r\n    }\r\n    \r\n    #Update Type, confirm something is set\r\n    if ($updateTypeFilter -eq \"Disable\"){\r\n        #do nothing, as default is All\r\n    }\r\n    else {\r\n        if ($updateTypeBIOS -eq \"True\"){\r\n            $DCUBIOS = \"bios,\"\r\n        }\r\n        if ($updateTypeFirmware -eq \"True\"){\r\n            $DCUFirmware = \"firmware,\"\r\n        }\r\n        if ($updateTypeDriver -eq \"True\"){\r\n            $DCUDriver = \"driver,\"\r\n        }\r\n        if ($updateTypeApplication -eq \"True\"){\r\n            $DCUApplication = \"application,\"\r\n        }\r\n        if ($updateTypeOthers -eq \"True\"){\r\n            $DCUOther = \"others,\"\r\n        }\r\n        if ($updateTypeUtility -eq \"True\"){\r\n            $DCUUtility = \"utility,\"\r\n        }\r\n        $updateTypeString=\"$DCUBIOS$DCUFirmware$DCUDriver$DCUApplication$DCUOther$DCUUtility\"\r\n        #Trim Last ,\r\n        $updateTypeString = $updateTypeString.TrimEnd(',')\r\n        [string]$updateTypeVar = \"-updateType=$updateTypeString\"\r\n        $ArgList = \"/configure $updateTypeVar -outputlog=`\"$LogPath\\DCU-CLI-$($DateTimeStamp)-Configure-updateType.log`\"\"\r\n        Write-Host $ArgList\r\n        $DCUCOnfig = Start-Process -FilePath \"$DCUPath\\dcu-cli.exe\" -ArgumentList $ArgList -NoNewWindow -PassThru -Wait\r\n        if ($DCUConfig.ExitCode -ne 0){\r\n            $ExitInfo = Get-DCUExitInfo -DCUExit $DCUConfig.ExitCode\r\n            Write-Host \"Exit: $($DCUConfig.ExitCode)\"\r\n            Write-Host \"Description: $($ExitInfo.Description)\"\r\n            Write-Host \"Resolution: $($ExitInfo.Resolution)\"\r\n        }\r\n    }\r\n    \r\n    \r\n    \r\n    Write-Host \"==============================================================================\"\r\n}\r\n\r\n",
+          "type": "Script",
+          "contentItemPurpose": "Other",
+          "hidden": true,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "scheduleAction",
+          "displayName": "Schedule Action",
+          "description": "Pick what the automatic updater will do... many of the options below will require DownloadInstallAndNotify",
+          "required": true,
+          "defaultValue": "DownloadInstallAndNotify",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "Download Install And Notify",
+              "value": "DownloadInstallAndNotify"
+            },
+            {
+              "displayName": "Download And Notify",
+              "value": "DownloadAndNotify"
+            },
+            {
+              "displayName": "Notify Available Updates",
+              "value": "NotifyAvailableUpdates"
+            }
+          ]
+        },
+        {
+          "name": "schedule",
+          "displayName": "Auto Updates Schedule Options:",
+          "description": "Schedule when the Dell Command Update updater runs updates automatically.",
+          "required": false,
+          "defaultValue": "scheduleAuto",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "Auto (every 3 days)",
+              "value": "scheduleAuto"
+            },
+            {
+              "displayName": "Manual (never auto runs)",
+              "value": "scheduleManual"
+            },
+            {
+              "displayName": "Daily (set time below)",
+              "value": "scheduleDaily"
+            },
+            {
+              "displayName": "Weekly (set day &  time below)",
+              "value": "scheduleWeekly"
+            },
+            {
+              "displayName": "Monthly (set week, day and time below)",
+              "value": "scheduleMonthly"
+            }
+          ]
+        },
+        {
+          "name": "delayDays",
+          "displayName": "Days to delay updates from being available when released from Dell",
+          "description": "select the amount of days to wait until an update from dell is available for the system to install.",
+          "required": true,
+          "defaultValue": "7",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "No Delay",
+              "value": "0"
+            },
+            {
+              "displayName": "1",
+              "value": "1"
+            },
+            {
+              "displayName": "2",
+              "value": "2"
+            },
+            {
+              "displayName": "3",
+              "value": "3"
+            },
+            {
+              "displayName": "4",
+              "value": "4"
+            },
+            {
+              "displayName": "5",
+              "value": "5"
+            },
+            {
+              "displayName": "6",
+              "value": "6"
+            },
+            {
+              "displayName": "7",
+              "value": "7"
+            },
+            {
+              "displayName": "8",
+              "value": "8"
+            },
+            {
+              "displayName": "9",
+              "value": "9"
+            },
+            {
+              "displayName": "10",
+              "value": "10"
+            },
+            {
+              "displayName": "11",
+              "value": "11"
+            },
+            {
+              "displayName": "12",
+              "value": "12"
+            },
+            {
+              "displayName": "13",
+              "value": "13"
+            },
+            {
+              "displayName": "14",
+              "value": "14"
+            },
+            {
+              "displayName": "21",
+              "value": "21"
+            },
+            {
+              "displayName": "28",
+              "value": "28"
+            },
+            {
+              "displayName": "35",
+              "value": "35"
+            },
+            {
+              "displayName": "42",
+              "value": "42"
+            }
+          ]
+        },
+        {
+          "name": "scheduleDaily",
+          "displayName": "Time of day:  [00:00(24 hour  format, 15 minutes  increment)]:",
+          "description": "choose the time of day to invoke the updates",
+          "required": true,
+          "defaultValue": "18:45",
+          "type": "Text",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [
+            {
+              "regexRule": "^([01][0-9]|2[0-3]):(00|15|30|45)$",
+              "errorMessage": "Format: 00:00(24 hour  format, 15 minutes  increment)"
+            }
+          ],
+          "dropdownOptions": []
+        },
+        {
+          "name": "scheduleWeekly",
+          "displayName": "Day of week to run:",
+          "description": "choose the day of the week invoke the updates",
+          "required": false,
+          "defaultValue": "Wed",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "Sunday",
+              "value": "Sun"
+            },
+            {
+              "displayName": "Monday",
+              "value": "Mon"
+            },
+            {
+              "displayName": "Tuesday",
+              "value": "Tue"
+            },
+            {
+              "displayName": "Wednesday",
+              "value": "Wed"
+            },
+            {
+              "displayName": "Thursday",
+              "value": "Thu"
+            },
+            {
+              "displayName": "Friday",
+              "value": "Fri"
+            },
+            {
+              "displayName": "Saturday",
+              "value": "Sat"
+            }
+          ]
+        },
+        {
+          "name": "scheduleMonthly",
+          "displayName": "Week of Month: ",
+          "description": "choose the week of the month invoke the updates",
+          "required": false,
+          "defaultValue": "first",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "First Week",
+              "value": "first"
+            },
+            {
+              "displayName": "Second Week",
+              "value": "second"
+            },
+            {
+              "displayName": "Third Week",
+              "value": "third"
+            },
+            {
+              "displayName": "Fourth Week",
+              "value": "fourth"
+            },
+            {
+              "displayName": "Last Week",
+              "value": "last"
+            }
+          ]
+        },
+        {
+          "name": "installationDeferral",
+          "displayName": "Installation Deferral",
+          "description": "enable or disable deferral install options",
+          "required": true,
+          "defaultValue": "Enable",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "Enable",
+              "value": "Enable"
+            },
+            {
+              "displayName": "Disable",
+              "value": "Disable"
+            }
+          ]
+        },
+        {
+          "name": "deferralInstallInterval",
+          "displayName": "Deferral Install Interval (1-9 hours)",
+          "description": "set the hours that the deferal will last until re-prompted to install updates",
+          "required": true,
+          "defaultValue": "4",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "1 hour",
+              "value": "1"
+            },
+            {
+              "displayName": "2 hours",
+              "value": "2"
+            },
+            {
+              "displayName": "3 hours",
+              "value": "3"
+            },
+            {
+              "displayName": "4 hours",
+              "value": "4"
+            },
+            {
+              "displayName": "5 hours",
+              "value": "5"
+            },
+            {
+              "displayName": "6 hours",
+              "value": "6"
+            },
+            {
+              "displayName": "7 hours",
+              "value": "7"
+            },
+            {
+              "displayName": "8 hours",
+              "value": "8"
+            },
+            {
+              "displayName": "9 hours",
+              "value": "9"
+            }
+          ]
+        },
+        {
+          "name": "deferralInstallCount",
+          "displayName": "Deferral Install Count",
+          "description": "how many times the user can defer the updates",
+          "required": true,
+          "defaultValue": "3",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "1",
+              "value": "1"
+            },
+            {
+              "displayName": "2",
+              "value": "2"
+            },
+            {
+              "displayName": "3",
+              "value": "3"
+            },
+            {
+              "displayName": "4",
+              "value": "4"
+            },
+            {
+              "displayName": "5",
+              "value": "5"
+            },
+            {
+              "displayName": "6",
+              "value": "6"
+            },
+            {
+              "displayName": "7",
+              "value": "7"
+            },
+            {
+              "displayName": "8",
+              "value": "8"
+            },
+            {
+              "displayName": "9",
+              "value": "9"
+            }
+          ]
+        },
+        {
+          "name": "systemRestartDeferral",
+          "displayName": "Restart Deferral",
+          "description": "Enable or Disable the abilty to defer the restart",
+          "required": true,
+          "defaultValue": "Enable",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "Enable",
+              "value": "Enable"
+            },
+            {
+              "displayName": "Disable",
+              "value": "Disable"
+            }
+          ]
+        },
+        {
+          "name": "deferralRestartCount",
+          "displayName": "Deferral Restart Count",
+          "description": "Number of times user can defer the restart when Restart Deferrals are Enabled",
+          "required": true,
+          "defaultValue": "6",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "1",
+              "value": "1"
+            },
+            {
+              "displayName": "2",
+              "value": "2"
+            },
+            {
+              "displayName": "3",
+              "value": "3"
+            },
+            {
+              "displayName": "4",
+              "value": "4"
+            },
+            {
+              "displayName": "5",
+              "value": "5"
+            },
+            {
+              "displayName": "6",
+              "value": "6"
+            },
+            {
+              "displayName": "7",
+              "value": "7"
+            },
+            {
+              "displayName": "8",
+              "value": "8"
+            },
+            {
+              "displayName": "9",
+              "value": "9"
+            }
+          ]
+        },
+        {
+          "name": "deferralRestartInterval",
+          "displayName": "Deferral Restart Interval",
+          "description": "Set the hours for each time the Restart is Defered when Restart Deferrals are Enabled",
+          "required": true,
+          "defaultValue": "4",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "1 hour",
+              "value": "1"
+            },
+            {
+              "displayName": "2 hours",
+              "value": "2"
+            },
+            {
+              "displayName": "3 hours",
+              "value": "3"
+            },
+            {
+              "displayName": "4 hours",
+              "value": "4"
+            },
+            {
+              "displayName": "5 hours",
+              "value": "5"
+            },
+            {
+              "displayName": "6 hours",
+              "value": "6"
+            },
+            {
+              "displayName": "7 hours",
+              "value": "7"
+            },
+            {
+              "displayName": "8 hours",
+              "value": "8"
+            },
+            {
+              "displayName": "9 hours",
+              "value": "9"
+            },
+            {
+              "displayName": "10 hours",
+              "value": "10"
+            },
+            {
+              "displayName": "11 hours",
+              "value": "11"
+            },
+            {
+              "displayName": "12 hours",
+              "value": "12"
+            },
+            {
+              "displayName": "24 hours",
+              "value": "24"
+            },
+            {
+              "displayName": "36 hours",
+              "value": "36"
+            },
+            {
+              "displayName": "48 hours",
+              "value": "48"
+            },
+            {
+              "displayName": "72 hours",
+              "value": "72"
+            }
+          ]
+        },
+        {
+          "name": "updateDeviceCategoryFilter",
+          "displayName": "Filter Updates by Device Category [Disable = No filtering, aka get all categories of updates]",
+          "description": "Enables the ability to filter based on Category, must select options below when enabled.",
+          "required": true,
+          "defaultValue": "Disable",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "Enable",
+              "value": "Enable"
+            },
+            {
+              "displayName": "Disable",
+              "value": "Disable"
+            }
+          ]
+        },
+        {
+          "name": "updateDeviceCategoryAudio",
+          "displayName": "Filter: Add Device Category Audio",
+          "description": "Include Audio drivers for auto updates.",
+          "required": false,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "updateDeviceCategoryVideo",
+          "displayName": " Filter: Add Device Category Video",
+          "description": "Include Videodrivers for auto updates.",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "updateDeviceCategoryNetwork",
+          "displayName": "Filter: Add Device Category Network",
+          "description": "Include Networkdrivers for auto updates.",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "updateDeviceCategoryStorage",
+          "displayName": "Filter: Add Device Category Storage",
+          "description": "Include Storage drivers for auto updates.",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "updateDeviceCategoryInput",
+          "displayName": "Filter: Add Device Category Input",
+          "description": "Include Input drivers for auto updates.",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "updateDeviceCategoryChipset",
+          "displayName": "Filter: Add Device Category Chipset",
+          "description": "Include Chipset drivers for auto updates.",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "updateDeviceCategoryOthers",
+          "displayName": "Filter: Add Device Category Others",
+          "description": "Include Other drivers for auto updates.",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "updateSeverityFilter",
+          "displayName": "Filter Updates by Severity [Disable = No filtering, aka get all Severities of updates]",
+          "description": "Enables the ability to filter based on Severity, must select options below when enabled.",
+          "required": true,
+          "defaultValue": "Disable",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "Enable",
+              "value": "Enable"
+            },
+            {
+              "displayName": "Disable",
+              "value": "Disable"
+            }
+          ]
+        },
+        {
+          "name": "updateSeveritySecurity",
+          "displayName": "Filter: Add Device Severity Security",
+          "description": "Include Severity Security for auto updates.",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "updateSeverityCritical",
+          "displayName": "Filter: Add Device Severity Critical",
+          "description": "Include Severity Critical drivers for auto updates.",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "updateSeverityRecommended",
+          "displayName": "Filter: Add Device Severity Recommended",
+          "description": "Include Severity Recommended drivers for auto updates.",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "updateSeverityOptional",
+          "displayName": "Filter: Add Device Severity Optional",
+          "description": "Include Severity Optional drivers for auto updates.",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "updateTypeFilter",
+          "displayName": "Filter Updates by Type [Disable = No filtering, aka get all types of updates]",
+          "description": "Enables the ability to filter based on Type, must select options below when enabled.",
+          "required": true,
+          "defaultValue": "Disable",
+          "type": "DropDownList",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": [
+            {
+              "displayName": "Enable",
+              "value": "Enable"
+            },
+            {
+              "displayName": "Disable",
+              "value": "Disable"
+            }
+          ]
+        },
+        {
+          "name": "updateTypeBIOS",
+          "displayName": "Filter: Add Type BIOS",
+          "description": "Include Type BIOS for auto updates.\n",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "updateTypeFirmware",
+          "displayName": "Filter: Add Type Firmware",
+          "description": "Include Type Firmware for auto updates.",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "updateTypeDriver",
+          "displayName": "Filter: Add Type Driver",
+          "description": "Include Type Driver for auto updates.",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "updateTypeApplication",
+          "displayName": "Filter: Add Type Application",
+          "description": "Include Type Application for auto updates.",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "updateTypeUtility",
+          "displayName": "Filter: Add Type Utility Applications",
+          "description": "Include Type Utility Applications for auto updates.",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "updateTypeOthers",
+          "displayName": "Filter: Add Type Others",
+          "description": "Include Type Others for auto updates.",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        }
+      ],
+      "validators": null,
+      "createdDate": 1785965240,
+      "lastModifiedDate": 1785965240
+    }
+  ],
+  "versionsCount": 0,
+  "createdDate": 1785965240,
+  "lastModifiedDate": 1785965240,
+  "readOnly": false,
+  "tags": null
+}

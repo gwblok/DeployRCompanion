@@ -1,0 +1,91 @@
+{
+  "id": "2b92fba2-d981-4c4f-a7d2-e98e71be9fbb",
+  "name": "Set OEM information",
+  "description": "Sets the OEM support information shown in Settings > System > About. In Windows PE (after Apply OS) it writes to the applied OS; in the full OS it writes to the running OS.",
+  "readOnly": false,
+  "typeName": "OEMInformation",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "07826dc2-3ee5-4b0b-a622-44cd93195468",
+      "stepDefinitionId": "2b92fba2-d981-4c4f-a7d2-e98e71be9fbb",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "OEMManufacturer",
+          "displayName": "Manufacturer",
+          "description": "Support provider name, %MakeAlias% is the hardware make",
+          "required": false,
+          "defaultValue": "%MakeAlias%",
+          "type": "Text"
+        },
+        {
+          "name": "OEMModel",
+          "displayName": "Model",
+          "description": "Model name, %ModelAlias% is the hardware model",
+          "required": false,
+          "defaultValue": "%ModelAlias%",
+          "type": "Text"
+        },
+        {
+          "name": "OEMSupportPhone",
+          "displayName": "Support phone",
+          "description": "Support phone number",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "OEMSupportHours",
+          "displayName": "Support hours",
+          "description": "When support is available",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "OEMSupportURL",
+          "displayName": "Support URL",
+          "description": "Support website",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "OEMLogo",
+          "displayName": "Logo",
+          "description": "Content holding a 120x120 .bmp logo",
+          "required": false,
+          "defaultValue": "",
+          "type": "Content",
+          "contentItemPurpose": "Other"
+        },
+        {
+          "name": "OEMLogoBase64",
+          "displayName": "Logo (base64)",
+          "description": "120x120 .bmp as base64, used instead of Logo when set",
+          "required": false,
+          "defaultValue": "",
+          "type": "LargeText"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "SetOEMInformation.ps1",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1794498567,
+      "lastModifiedDate": 1794498567
+    }
+  ],
+  "createdDate": 1794498567,
+  "lastModifiedDate": 1794498567
+}

@@ -1,1 +1,61 @@
-{"id":"72ba1284-4e89-47a1-b226-aec22e9222af","name":"Install MS Defender updates","description":"Installs MS Defender Platform and Definition Updates","typeName":"WindowsUpdate","versions":[{"id":"3c0e3514-aed1-4777-8a57-de8e6e1d4f71","stepDefinitionId":"72ba1284-4e89-47a1-b226-aec22e9222af","versionNo":1,"status":"Active","description":"Updates Microsoft Defender definitions and optionally the Defender platform.","options":[{"name":"scriptName","displayName":"scriptName","description":"the script","required":true,"defaultValue":"Update-MSDefender.ps1","type":"Script","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"content","displayName":"content","description":"the content","required":true,"defaultValue":"d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab:1","type":"Content","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"DefenderPlatform","displayName":"Update Defender Platform","description":"https://learn.microsoft.com/en-us/defender-endpoint/microsoft-defender-antivirus-updates#platform-and-engine-releases","required":true,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"DefenderDefinitions","displayName":"Update Defender Definitions","description":"https://www.microsoft.com/en-us/wdsi/defenderupdates","required":true,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]}],"validators":null,"createdDate":1785965240,"lastModifiedDate":1785965240}],"versionsCount":0,"createdDate":1785965240,"lastModifiedDate":1785965240,"readOnly":false,"tags":null}
+{
+  "id": "72ba1284-4e89-47a1-b226-aec22e9222af",
+  "name": "Install MS Defender updates",
+  "description": "Installs MS Defender Platform and Definition Updates",
+  "typeName": "WindowsUpdate",
+  "versions": [
+    {
+      "id": "3c0e3514-aed1-4777-8a57-de8e6e1d4f71",
+      "stepDefinitionId": "72ba1284-4e89-47a1-b226-aec22e9222af",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Updates Microsoft Defender definitions and optionally the Defender platform.",
+      "options": [
+        {
+          "name": "scriptName",
+          "displayName": "scriptName",
+          "description": "the script",
+          "required": true,
+          "defaultValue": "# Adding Support for DeployR Task Sequence Variables\r\ntry {\r\n    Import-Module DeployR.Utility\r\n    Write-Host \"DeployR.Utility module loaded successfully\" -ForegroundColor Green\r\n    \r\n}\r\ncatch {\r\n    Write-Warning \"Failed to load DeployR.Utility module: $($_.Exception.Message)\"\r\n    Write-Warning \"This script requires the DeployR Task Sequence environment\"\r\n}\r\n\r\n#Get the Task Sequence Environment Variables\r\nif (Get-Module -Name \"DeployR.Utility\") {\r\n    $DefenderPlatform =       ${TSEnv:DefenderPlatform}\r\n    $DefenderDefinitions =     ${TSEnv:DefenderDefinitions}\r\n    \r\n}\r\n\r\n#Write out all Vars\r\nWrite-Host \"===============================================================\"\r\nWrite-Host \"DefenderPlatform:           $DefenderPlatform\" -ForegroundColor Cyan\r\nWrite-Host \"DefenderDefinitions:        $DefenderDefinitions\" -ForegroundColor Cyan\r\nWrite-Host \"===============================================================\"\r\n\r\n\r\nfunction Test-WebConnection {\r\n    [CmdletBinding()]\r\n    param (\r\n    [Parameter(Mandatory = $true)]\r\n    [string]$Uri,\r\n    [int]$TimeoutMs = 5000\r\n    )\r\n    \r\n    # Ensure the URI has a protocol (default to https if none specified)\r\n    if (-not $Uri.StartsWith('http://') -and -not $Uri.StartsWith('https://')) {\r\n        $Uri = \"https://$Uri\"\r\n    }\r\n    \r\n    try {\r\n        # Use Invoke-WebRequest for a simpler and more reliable HTTP request\r\n        $request = Invoke-WebRequest -Uri $Uri -TimeoutSec ($TimeoutMs / 1000) -UseBasicParsing -ErrorAction Stop\r\n        if ($request.StatusCode -eq 200) {\r\n            Write-Verbose \"Successfully connected to $Uri. Status code: $($request.StatusCode)\"\r\n            return $true\r\n        } else {\r\n            Write-Verbose \"Connected to $Uri but received unexpected status code: $($request.StatusCode)\"\r\n            return $false\r\n        }\r\n    }\r\n    catch {\r\n        Write-Verbose \"Failed to connect to $Uri. Error: $($_.Exception.Message)\"\r\n        return $false\r\n    }\r\n}\r\nfunction Test-WindowsUpdateEnvironment {\r\n    [CmdletBinding()]\r\n    param (\r\n    [int]$TimeoutSeconds = 30\r\n    )\r\n    \r\n    # Check if network is available (max $TimeoutSeconds)\r\n    $networkReady = $false\r\n    for ($i = 0; $i -lt $TimeoutSeconds; $i++) {\r\n        if (Test-WebConnection -Uri 'www.microsoft.com') {\r\n            $networkReady = $true\r\n            break\r\n        }\r\n        Start-Sleep -Seconds 1\r\n    }\r\n    if (-not $networkReady) {\r\n        Write-Warning \"Network is not available after waiting. Skipping Windows Update.\"\r\n        return $false\r\n    }\r\n    \r\n    # Ensure Windows Update service is running (max $TimeoutSeconds)\r\n    # This is important to avoid COMException 0x80240438 when calling Microsoft.Update.Session\r\n    $serviceReady = $false\r\n    for ($i = 0; $i -lt $TimeoutSeconds; $i++) {\r\n        $service = Get-Service -Name wuauserv -ErrorAction SilentlyContinue\r\n        if ($service) {\r\n            if ($service.Status -eq 'Running') {\r\n                $serviceReady = $true\r\n                break\r\n            }\r\n            elseif ($service.Status -eq 'Stopped') {\r\n                try {\r\n                    Start-Service -Name wuauserv -ErrorAction Stop\r\n                    Write-Output \"Windows Update service was stopped. Attempting to start it...\"\r\n                } catch {\r\n                    Write-Warning \"Failed to start Windows Update service: $($_.Exception.Message)\"\r\n                }\r\n            }\r\n        }\r\n        Start-Sleep -Seconds 1\r\n    }\r\n    \r\n    if (-not $serviceReady) {\r\n        Write-Warning \"Windows Update service is not running. Skipping Windows Update.\"\r\n        return $false\r\n    }\r\n    \r\n    return $true\r\n}\r\n\r\nfunction Update-MSDefender {\r\n    [CmdletBinding()]\r\n    param (\r\n    [string]$DefenderPlatform = \"True\",\r\n    [string]$DefenderDefinitions = \"True\"\r\n    )\r\n    if (Test-WindowsUpdateEnvironment) {\r\n        # Source Addresses - Defender for Windows 10, 8.1 ################################\r\n        $sourceAVx64 = \"http://go.microsoft.com/fwlink/?LinkID=121721&arch=x64\"\r\n        $sourcePlatformx64 = \"https://go.microsoft.com/fwlink/?LinkID=870379&clcid=0x409&arch=x64\"\r\n        Write-Output \"UPDATE Defender Package Script version $ScriptVer...\"\r\n        $Intermediate = \"$env:TEMP\\DefenderScratchSpace\"\r\n        if (!(Test-Path -Path \"$Intermediate\")) {\r\n            $Null = New-Item -Path \"$env:TEMP\" -Name \"DefenderScratchSpace\" -ItemType Directory\r\n        }\r\n        \r\n        if (!(Test-Path -Path \"$Intermediate\\x64\")) {\r\n            $Null = New-Item -Path \"$Intermediate\" -Name \"x64\" -ItemType Directory\r\n        }\r\n        Remove-Item -Path \"$Intermediate\\x64\\*\" -Force -EA SilentlyContinue\r\n        $wc = New-Object System.Net.WebClient\r\n        \r\n        # x64 AV #########################################################################\r\n        if ($DefenderDefinitions -eq \"True\") {\r\n            Write-Output \"Starting Defender Definitions Update\"\r\n            $Dest = \"$Intermediate\\x64\\\" + 'mpam-fe.exe'\r\n            Write-Output \"Starting MPAM-FE Download\"\r\n            $wc.DownloadFile($sourceAVx64, $Dest)\r\n            if (Test-Path -Path $Dest) {\r\n                $x = Get-Item -Path $Dest\r\n                [version]$Version1a = $x.VersionInfo.ProductVersion #Downloaded\r\n                [version]$Version1b = (Get-MpComputerStatus).AntivirusSignatureVersion #Currently Installed\r\n                if ($Version1a -gt $Version1b) {\r\n                    Write-Output \"Starting MPAM-FE Install of $Version1b to $Version1a\"\r\n                    $MPAMInstall = Start-Process -FilePath $Dest -Wait -PassThru\r\n                }\r\n                else {\r\n                    Write-Output \"No Update Needed, Installed:$Version1b vs Downloaded: $Version1a\"\r\n                }\r\n                Write-Output \"Finished MPAM-FE Install\"\r\n            }\r\n            else {\r\n                Write-Output \"Failed MPAM-FE Download\"\r\n            }\r\n            Write-Output \"Finished Defender Definitions Update\"\r\n        }\r\n        else {\r\n            Write-Output \"Skipping Defender Definitions Update\"\r\n        }\r\n        \r\n        # x64 Update Platform ########################################################################\r\n        if ($DefenderPlatform -eq \"True\") {\r\n            Write-Output \"Starting Defender Platform Update\"\r\n            Write-Output \"Starting Update Platform Download\"\r\n            $Dest = \"$Intermediate\\x64\\\" + 'UpdatePlatform.exe'\r\n            $wc.DownloadFile($sourcePlatformx64, $Dest)\r\n            \r\n            if (Test-Path -Path $Dest) {\r\n                $x = Get-Item -Path $Dest\r\n                [version]$Version2a = $x.VersionInfo.ProductVersion #Downloaded\r\n                [version]$Version2b = (Get-MpComputerStatus).AMServiceVersion #Installed\r\n                \r\n                if ($Version2a -gt $Version2b) {\r\n                    Write-Output \"Starting Update Platform Install of $Version2b to $Version2a\"\r\n                    $UPInstall = Start-Process -FilePath $Dest -Wait -PassThru\r\n                }\r\n                else {\r\n                    Write-Output \"No Update Needed, Installed:$Version2b vs Downloaded: $Version2a\"\r\n                }\r\n                Write-Output \"Finished Update Platform Install\"\r\n            }\r\n            else {\r\n                Write-Output \"Failed Update Platform Download\"\r\n            }\r\n        }\r\n    }\r\n    else {\r\n        Write-Output \"No Internet Connection, Skipping Defender Updates\"\r\n    }\r\n}\r\nUpdate-MSDefender -DefenderPlatform $DefenderPlatform -DefenderDefinitions $DefenderDefinitions",
+          "type": "Script",
+          "contentItemPurpose": "Other",
+          "hidden": true,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "DefenderPlatform",
+          "displayName": "Update Defender Platform",
+          "description": "https://learn.microsoft.com/en-us/defender-endpoint/microsoft-defender-antivirus-updates#platform-and-engine-releases",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "DefenderDefinitions",
+          "displayName": "Update Defender Definitions",
+          "description": "https://www.microsoft.com/en-us/wdsi/defenderupdates",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        }
+      ],
+      "validators": null,
+      "createdDate": 1785965240,
+      "lastModifiedDate": 1785965240
+    }
+  ],
+  "versionsCount": 0,
+  "createdDate": 1785965240,
+  "lastModifiedDate": 1785965240,
+  "readOnly": false,
+  "tags": null
+}

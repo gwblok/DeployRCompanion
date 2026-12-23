@@ -1,0 +1,284 @@
+{
+  "id": "5a807605-aa94-4f08-92c9-703b95065c01",
+  "name": "Configure power plan",
+  "description": "Changes the settings of a power plan in place (no new plan is created), such as the lid close action and screen and sleep timeouts. Runs in the full OS.",
+  "readOnly": false,
+  "typeName": "PowerPlan",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "7bc6a04d-efec-43bf-966d-6dc4f71d647b",
+      "stepDefinitionId": "5a807605-aa94-4f08-92c9-703b95065c01",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "PowerPlan",
+          "displayName": "Power plan",
+          "description": "The plan to change",
+          "required": true,
+          "defaultValue": "Active",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "Active plan",
+              "value": "Active"
+            },
+            {
+              "displayName": "Balanced",
+              "value": "381b4222-f694-41f0-9685-ff5bb260df2e"
+            },
+            {
+              "displayName": "High performance",
+              "value": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
+            },
+            {
+              "displayName": "Power saver",
+              "value": "a1841308-3541-4fab-bc81-f71556f20b4a"
+            },
+            {
+              "displayName": "Ultimate Performance",
+              "value": "e9a42b02-d5df-448d-aa00-03f14749eb61"
+            },
+            {
+              "displayName": "Custom GUID",
+              "value": "Custom"
+            }
+          ]
+        },
+        {
+          "name": "PowerPlanCustomGuid",
+          "displayName": "Custom plan GUID",
+          "description": "Used when Power plan is Custom GUID",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "PowerActivate",
+          "displayName": "Make it the active plan",
+          "description": "Active once the task sequence ends (DeployR uses High performance until then)",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "PowerLidCloseAC",
+          "displayName": "Lid close action (plugged in)",
+          "description": "What closing the lid does",
+          "required": true,
+          "defaultValue": "DoNothing",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "Unchanged",
+              "value": "Unchanged"
+            },
+            {
+              "displayName": "Do nothing",
+              "value": "DoNothing"
+            },
+            {
+              "displayName": "Sleep",
+              "value": "Sleep"
+            },
+            {
+              "displayName": "Hibernate",
+              "value": "Hibernate"
+            },
+            {
+              "displayName": "Shut down",
+              "value": "ShutDown"
+            }
+          ]
+        },
+        {
+          "name": "PowerLidCloseDC",
+          "displayName": "Lid close action (on battery)",
+          "description": "What closing the lid does",
+          "required": true,
+          "defaultValue": "DoNothing",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "Unchanged",
+              "value": "Unchanged"
+            },
+            {
+              "displayName": "Do nothing",
+              "value": "DoNothing"
+            },
+            {
+              "displayName": "Sleep",
+              "value": "Sleep"
+            },
+            {
+              "displayName": "Hibernate",
+              "value": "Hibernate"
+            },
+            {
+              "displayName": "Shut down",
+              "value": "ShutDown"
+            }
+          ]
+        },
+        {
+          "name": "PowerButtonAC",
+          "displayName": "Power button action (plugged in)",
+          "description": "What pressing the power button does",
+          "required": true,
+          "defaultValue": "Unchanged",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "Unchanged",
+              "value": "Unchanged"
+            },
+            {
+              "displayName": "Do nothing",
+              "value": "DoNothing"
+            },
+            {
+              "displayName": "Sleep",
+              "value": "Sleep"
+            },
+            {
+              "displayName": "Hibernate",
+              "value": "Hibernate"
+            },
+            {
+              "displayName": "Shut down",
+              "value": "ShutDown"
+            },
+            {
+              "displayName": "Turn off the display",
+              "value": "TurnOffDisplay"
+            }
+          ]
+        },
+        {
+          "name": "PowerButtonDC",
+          "displayName": "Power button action (on battery)",
+          "description": "What pressing the power button does",
+          "required": true,
+          "defaultValue": "Unchanged",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "Unchanged",
+              "value": "Unchanged"
+            },
+            {
+              "displayName": "Do nothing",
+              "value": "DoNothing"
+            },
+            {
+              "displayName": "Sleep",
+              "value": "Sleep"
+            },
+            {
+              "displayName": "Hibernate",
+              "value": "Hibernate"
+            },
+            {
+              "displayName": "Shut down",
+              "value": "ShutDown"
+            },
+            {
+              "displayName": "Turn off the display",
+              "value": "TurnOffDisplay"
+            }
+          ]
+        },
+        {
+          "name": "PowerScreenAC",
+          "displayName": "Turn off the screen after (plugged in)",
+          "description": "Minutes, Never or 0 for never, blank to leave unchanged",
+          "required": false,
+          "defaultValue": "Never",
+          "type": "Text"
+        },
+        {
+          "name": "PowerScreenDC",
+          "displayName": "Turn off the screen after (on battery)",
+          "description": "Minutes, Never or 0 for never, blank to leave unchanged",
+          "required": false,
+          "defaultValue": "Never",
+          "type": "Text"
+        },
+        {
+          "name": "PowerSleepAC",
+          "displayName": "Sleep after (plugged in)",
+          "description": "Minutes, Never or 0 for never, blank to leave unchanged",
+          "required": false,
+          "defaultValue": "Never",
+          "type": "Text"
+        },
+        {
+          "name": "PowerSleepDC",
+          "displayName": "Sleep after (on battery)",
+          "description": "Minutes, Never or 0 for never, blank to leave unchanged",
+          "required": false,
+          "defaultValue": "Never",
+          "type": "Text"
+        },
+        {
+          "name": "PowerHibernateAC",
+          "displayName": "Hibernate after (plugged in)",
+          "description": "Minutes, Never or 0 for never, blank to leave unchanged",
+          "required": false,
+          "defaultValue": "Never",
+          "type": "Text"
+        },
+        {
+          "name": "PowerHibernateDC",
+          "displayName": "Hibernate after (on battery)",
+          "description": "Minutes, Never or 0 for never, blank to leave unchanged",
+          "required": false,
+          "defaultValue": "Never",
+          "type": "Text"
+        },
+        {
+          "name": "PowerUsbSuspendOff",
+          "displayName": "Turn off USB selective suspend",
+          "description": "Stop Windows powering down idle USB devices",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "PowerHibernationOff",
+          "displayName": "Turn off hibernation",
+          "description": "For the whole device, not just this plan (removes hiberfil.sys)",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "PowerFastStartupOff",
+          "displayName": "Turn off fast startup",
+          "description": "For the whole device; shutdown then fully shuts down",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "PowerPlan.ps1",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1794534794,
+      "lastModifiedDate": 1794534794
+    }
+  ],
+  "createdDate": 1794534794,
+  "lastModifiedDate": 1794534794
+}

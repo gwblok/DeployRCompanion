@@ -1,0 +1,6 @@
+{
+  "id": "2b92fba2-d981-4c4f-a7d2-e98e71be9fbb",
+  "description": "Sets the OEM support information shown in Settings > System > About. In Windows PE (after Apply OS) it writes to the applied OS; in the full OS it writes to the running OS.",
+  "contributor": "Dr Alphaeus",
+  "testedWithDeployR": "1.4.2651.3300"
+}

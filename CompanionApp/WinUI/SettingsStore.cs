@@ -1,26 +1,54 @@
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Win32;
 
 namespace DeployRCompanion;
 
 public sealed class SettingsStore
 {
+    public const string MachineKeyPath = @"SOFTWARE\2Pint Community\DeployRCompanion";
+    // UI tests point the app at a per-user key; only keys beneath TestKeyPrefix are accepted.
+    public const string TestKeyVariable = "DEPLOYRCOMPANION_TEST_SETTINGS_KEY";
+    public const string TestKeyPrefix = @"Software\2Pint Community\DeployRCompanionTests\";
+    private const string SettingsValueName = "Settings";
+    private static readonly SecurityIdentifier Administrators = new(WellKnownSidType.BuiltinAdministratorsSid, null);
+    private static readonly SecurityIdentifier LocalSystem = new(WellKnownSidType.LocalSystemSid, null);
+    private readonly RegistryHive hive;
+    private readonly string keyPath;
+
     public string DataRoot { get; }
-    public string SettingsPath => Path.Combine(DataRoot, "settings.json");
+    public string SettingsLocation => $@"{(hive == RegistryHive.LocalMachine ? "HKLM" : "HKCU")}\{keyPath}";
     public string CatalogPath => Path.Combine(DataRoot, "StepDefinitions.json");
 
-    public SettingsStore(string dataRoot)
+    public SettingsStore(string dataRoot, RegistryHive hive, string keyPath)
     {
+        if (hive is not (RegistryHive.LocalMachine or RegistryHive.CurrentUser)) throw new ArgumentOutOfRangeException(nameof(hive));
+        if (string.IsNullOrWhiteSpace(keyPath) || keyPath.StartsWith('\\') || keyPath.EndsWith('\\') || keyPath.Contains(@"\\"))
+            throw new ArgumentException("Enter a registry key path relative to its hive.", nameof(keyPath));
         DataRoot = dataRoot;
+        this.hive = hive;
+        this.keyPath = keyPath;
         Directory.CreateDirectory(DataRoot);
+    }
+
+    public static SettingsStore ForApplication(string dataRoot)
+    {
+        var testKey = Environment.GetEnvironmentVariable(TestKeyVariable);
+        if (string.IsNullOrEmpty(testKey)) return new SettingsStore(dataRoot, RegistryHive.LocalMachine, MachineKeyPath);
+        if (!testKey.StartsWith(TestKeyPrefix, StringComparison.OrdinalIgnoreCase) || testKey.Length == TestKeyPrefix.Length)
+            throw new InvalidDataException($@"{TestKeyVariable} must name a key beneath HKCU\{TestKeyPrefix}");
+        return new SettingsStore(dataRoot, RegistryHive.CurrentUser, testKey);
     }
 
     public CompanionSettings Load()
     {
-        var settings = File.Exists(SettingsPath)
-            ? JsonSerializer.Deserialize<CompanionSettings>(File.ReadAllText(SettingsPath), CompanionJson.Options)
-                ?? throw new InvalidDataException("The settings file contains no settings.")
+        var json = ReadSettingsJson();
+        var settings = json is not null
+            ? JsonSerializer.Deserialize<CompanionSettings>(json, CompanionJson.Options)
+                ?? throw new InvalidDataException("The saved settings contain no settings.")
             : new CompanionSettings { DownloadPath = Path.Combine(DataRoot, "Downloads") };
         if (settings.Server is null || settings.DashboardUrl is null || settings.DownloadPath is null || settings.OfficePath is null || settings.BackupPath is null || settings.ModulePath is null ||
             settings.Theme is null || settings.ProtectedPasscode is null || HasNullOfficeValues(settings.Office) ||
@@ -173,11 +201,85 @@ public sealed class SettingsStore
         return path;
     }
 
-    private void WriteSettings(CompanionSettings settings)
+    private void WriteSettings(CompanionSettings settings) =>
+        WriteSettingsJson(JsonSerializer.Serialize(settings, CompanionJson.Options));
+
+    internal string? ReadSettingsJson()
     {
-        var temporary = SettingsPath + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(settings, CompanionJson.Options), new UTF8Encoding(false));
-        File.Move(temporary, SettingsPath, overwrite: true);
+        using var key = OpenSettingsKey(writable: false);
+        return key?.GetValue(SettingsValueName, null, RegistryValueOptions.DoNotExpandEnvironmentNames) switch
+        {
+            null => null,
+            string text => text,
+            _ => throw new InvalidDataException($@"{SettingsLocation}\{SettingsValueName} must be a text (REG_SZ) value.")
+        };
+    }
+
+    // A single registry value is replaced atomically, so a failed save never leaves partly written settings.
+    internal void WriteSettingsJson(string json)
+    {
+        using var key = OpenSettingsKey(writable: true)!;
+        key.SetValue(SettingsValueName, json, RegistryValueKind.String);
+    }
+
+    private RegistryKey? OpenSettingsKey(bool writable)
+    {
+        using var hiveKey = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64);
+        if (hive == RegistryHive.CurrentUser)
+            return writable ? hiveKey.CreateSubKey(keyPath, writable: true) : hiveKey.OpenSubKey(keyPath, writable: false);
+        RegistryKey? key;
+        if (writable)
+        {
+            hiveKey.CreateSubKey(keyPath, writable: true).Dispose();
+            key = hiveKey.OpenSubKey(keyPath, RegistryKeyPermissionCheck.ReadWriteSubTree,
+                RegistryRights.ReadKey | RegistryRights.WriteKey | RegistryRights.ChangePermissions | RegistryRights.TakeOwnership);
+        }
+        else key = hiveKey.OpenSubKey(keyPath, writable: false);
+        if (key is null) return null;
+        try
+        {
+            RequireProtectedKey(key, writable);
+            return key;
+        }
+        catch
+        {
+            key.Dispose();
+            throw;
+        }
+    }
+
+    // The elevated app imports ModulePath and runs from the saved folders, so only administrators may change these settings.
+    private void RequireProtectedKey(RegistryKey key, bool lockKey)
+    {
+        var security = key.GetAccessControl(AccessControlSections.Owner | AccessControlSections.Access);
+        var owner = security.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+        var writers = security.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<RegistryAccessRule>()
+            .Where(rule => rule.AccessControlType == AccessControlType.Allow && (rule.PropagationFlags & PropagationFlags.InheritOnly) == 0 &&
+                ((rule.RegistryRights & (RegistryRights.SetValue | RegistryRights.CreateSubKey | RegistryRights.CreateLink |
+                    RegistryRights.Delete | RegistryRights.ChangePermissions | RegistryRights.TakeOwnership)) != 0 ||
+                    ((int)rule.RegistryRights & (0x40000000 | 0x10000000)) != 0) &&
+                !DataRootProtection.IsTrustedAccount(rule.IdentityReference as SecurityIdentifier))
+            .Select(rule => DataRootProtection.AccountName(rule.IdentityReference as SecurityIdentifier)).ToArray();
+        if (!DataRootProtection.IsTrustedAccount(owner) || writers.Length > 0)
+            throw new CompanionSecurityException($"DeployR Companion stopped because its settings could have been changed by someone who is not an administrator.\n\n" +
+                $"Key: {SettingsLocation}\nOwner: {DataRootProtection.AccountName(owner)}" +
+                (writers.Length > 0 ? $"\nCan be changed by: {string.Join(", ", writers)}" : "") +
+                "\n\nAn administrator should check the key's Settings value, then delete the key or make Administrators its owner " +
+                "and remove the other write permissions. Start DeployR Companion again afterwards.");
+        if (lockKey && !(security.AreAccessRulesProtected && owner == Administrators && writers.Length == 0 &&
+                security.GetAccessRules(true, true, typeof(SecurityIdentifier)).Count == 2))
+            key.SetAccessControl(KeySecurity());
+    }
+
+    private static RegistrySecurity KeySecurity()
+    {
+        var security = new RegistrySecurity();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        foreach (var sid in new[] { LocalSystem, Administrators })
+            security.AddAccessRule(new RegistryAccessRule(sid, RegistryRights.FullControl, InheritanceFlags.ContainerInherit,
+                PropagationFlags.None, AccessControlType.Allow));
+        security.SetOwner(Administrators);
+        return security;
     }
 
     public string RestorePasscode(CompanionSettings settings) =>

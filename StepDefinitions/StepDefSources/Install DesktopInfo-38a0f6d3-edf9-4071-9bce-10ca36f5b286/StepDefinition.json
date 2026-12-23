@@ -1,0 +1,105 @@
+{
+  "id": "38a0f6d3-edf9-4071-9bce-10ca36f5b286",
+  "name": "Install DesktopInfo",
+  "description": "Installs DesktopInfo with a Startup shortcut for all users, or launches it now in Windows PE or the full OS without waiting.",
+  "readOnly": false,
+  "typeName": "InstallDesktopInfo",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "28ed072f-ed2e-4ce5-9e5e-53294bf8b4e4",
+      "stepDefinitionId": "38a0f6d3-edf9-4071-9bce-10ca36f5b286",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "DesktopInfoMode",
+          "displayName": "Mode",
+          "description": "Install puts it in the OS being deployed; Launch now starts it in Windows PE or the full OS and carries on",
+          "required": true,
+          "defaultValue": "Install",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "Install (start at every sign-in)",
+              "value": "Install"
+            },
+            {
+              "displayName": "Launch now (don't wait)",
+              "value": "Launch"
+            },
+            {
+              "displayName": "Install and launch now",
+              "value": "InstallAndLaunch"
+            }
+          ]
+        },
+        {
+          "name": "DesktopInfoFolder",
+          "displayName": "Folder",
+          "description": "Where DesktopInfo goes; variables such as %ProgramData% are kept in the shortcut",
+          "required": false,
+          "defaultValue": "%ProgramData%\\DesktopInfo",
+          "type": "Text"
+        },
+        {
+          "name": "DesktopInfoIni",
+          "displayName": "Settings file",
+          "description": "A file name in the content, or a full path; installed as DesktopInfo.ini",
+          "required": false,
+          "defaultValue": "DesktopInfo.ini",
+          "type": "Text"
+        },
+        {
+          "name": "DesktopInfoContent",
+          "displayName": "DesktopInfo content",
+          "description": "DesktopInfo per architecture and its settings",
+          "required": true,
+          "defaultValue": "",
+          "type": "Content",
+          "contentItemPurpose": "Other"
+        },
+        {
+          "name": "DesktopInfoStartup",
+          "displayName": "Startup shortcut",
+          "description": "When installing, start it at every sign-in for all users",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "DesktopInfoShortcutName",
+          "displayName": "Shortcut name",
+          "description": "Name of the Startup shortcut",
+          "required": false,
+          "defaultValue": "DesktopInfo",
+          "type": "Text"
+        },
+        {
+          "name": "DesktopInfoDescription",
+          "displayName": "Shortcut description",
+          "description": "Shown as the shortcut's comment",
+          "required": false,
+          "defaultValue": "Launches a utility that will show useful system information on the desktop.",
+          "type": "Text"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "InstallDesktopInfo.ps1",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1794779386,
+      "lastModifiedDate": 1794779386
+    }
+  ],
+  "createdDate": 1794779386,
+  "lastModifiedDate": 1794779386
+}

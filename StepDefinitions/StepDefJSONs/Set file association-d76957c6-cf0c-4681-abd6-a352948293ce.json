@@ -1,0 +1,83 @@
+{
+  "id": "d76957c6-cf0c-4681-abd6-a352948293ce",
+  "name": "Set file association",
+  "description": "Makes a program the default for file extensions, such as CMTrace for .log files, for every new user, copying the program from its content when it's missing. Runs in Windows PE (after Apply OS) or the full OS.",
+  "readOnly": false,
+  "typeName": "SetFileAssociation",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "40b76d02-941f-4b9e-9c05-f12f41dbe07d",
+      "stepDefinitionId": "d76957c6-cf0c-4681-abd6-a352948293ce",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "AssociationExtensions",
+          "displayName": "Extensions",
+          "description": "Separated by commas",
+          "required": true,
+          "defaultValue": ".log, .lo_",
+          "type": "Text"
+        },
+        {
+          "name": "AssociationProgram",
+          "displayName": "Program",
+          "description": "Variables like %SystemRoot% are kept and expanded on the device",
+          "required": true,
+          "defaultValue": "%SystemRoot%\\System32\\CMTrace.exe",
+          "type": "Text"
+        },
+        {
+          "name": "AssociationContent",
+          "displayName": "Program content",
+          "description": "Copied to the program's path when it's missing",
+          "required": false,
+          "defaultValue": "",
+          "type": "Content",
+          "contentItemPurpose": "Other"
+        },
+        {
+          "name": "AssociationAppName",
+          "displayName": "Application name",
+          "description": "Shown in Settings > Apps > Default apps",
+          "required": false,
+          "defaultValue": "CMTrace",
+          "type": "Text"
+        },
+        {
+          "name": "AssociationProgId",
+          "displayName": "ProgId",
+          "description": "The file type name in the registry",
+          "required": false,
+          "defaultValue": "Log.File",
+          "type": "Text"
+        },
+        {
+          "name": "AssociationDescription",
+          "displayName": "File type description",
+          "description": "Shown in File Explorer's Type column",
+          "required": false,
+          "defaultValue": "Log File",
+          "type": "Text"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "Write-Host \"Set file association\"\r\n\r\nImport-Module DeployR.Utility\r\n\r\n$ErrorActionPreference = \"Stop\"\r\n\r\n# Drive letters.  Change them here; everything below is built from these.\r\n$osDrive = \"S:\"   # Applied OS in Windows PE, when DeployR's OSDTargetSystemDrive variable isn't set\r\n\r\n$mountPrefix = \"DeployR_\"\r\n\r\n# DeployR variables are replaced; any other %name% (such as %SystemRoot%) is kept, so it's expanded on the device\r\n# whenever a file is opened (in Windows PE it would otherwise become the Windows PE drive)\r\nfunction Resolve-Option($value) {\r\n\tif ([string]::IsNullOrWhiteSpace($value)) {\r\n\t\treturn \"\"\r\n\t}\r\n\treturn [regex]::Replace($value.Trim(), '%([^%\\s]+)%', {\r\n\t\tparam($match)\r\n\t\t$name = $match.Groups[1].Value\r\n\t\tif ($null -ne [System.Environment]::GetEnvironmentVariable($name)) {\r\n\t\t\treturn $match.Value\r\n\t\t}\r\n\t\t$variable = Get-Item -Path \"tsenv:$name\" -ErrorAction SilentlyContinue\r\n\t\tif ($null -ne $variable) { $variable.Value } else { $match.Value }\r\n\t})\r\n}\r\n\r\nfunction Invoke-Reg {\r\n\tparam([string[]] $Arguments)\r\n\t# reg.exe's messages on stderr are its answer (reg import even reports success there); Windows PowerShell would\r\n\t# otherwise stop on them\r\n\t$ErrorActionPreference = \"Continue\"\r\n\t$output = & reg.exe @Arguments 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { \"$_\" } } | Out-String\r\n\treturn [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output.Trim() }\r\n}\r\n#\r\n# The Windows to change\r\n#\r\n\r\n$offline = Test-Path \"HKLM:\\System\\CurrentControlSet\\Control\\MiniNT\"\r\nif ($offline) {\r\n\t$targetDrive = ${TSEnv:OSDTargetSystemDrive}\r\n\tif ([string]::IsNullOrWhiteSpace($targetDrive)) {\r\n\t\t$targetDrive = $osDrive\r\n\t}\r\n\t$targetDrive = $targetDrive.Trim().TrimEnd(\"\\\").TrimEnd(\":\") + \":\"\r\n\t$windowsFolder = \"$targetDrive\\Windows\"\r\n\tif (-not (Test-Path -Path \"$windowsFolder\\System32\\config\\SOFTWARE\" -PathType Leaf)) {\r\n\t\tthrow \"No applied OS found at $targetDrive. Put this step after Apply OS.\"\r\n\t}\r\n\tWrite-Host \"Windows PE detected, changing the applied OS at $targetDrive\"\r\n} else {\r\n\t$targetDrive = $env:SystemDrive\r\n\t$windowsFolder = $env:SystemRoot\r\n\tWrite-Host \"Full OS detected, changing this Windows (users who already signed in keep their own choice)\"\r\n}\r\n\r\n#\r\n# The options\r\n#\r\n\r\n$extensions = New-Object -TypeName 'System.Collections.Generic.List[System.String]'\r\nforeach ($entry in \"$(${TSEnv:AssociationExtensions})\" -split \"[,;\\s]+\") {\r\n\t$entry = $entry.Trim().ToLower()\r\n\tif ($entry -eq \"\") {\r\n\t\tcontinue\r\n\t}\r\n\tif (-not $entry.StartsWith(\".\")) {\r\n\t\t$entry = \".$entry\"\r\n\t}\r\n\tif (-not $extensions.Contains($entry)) {\r\n\t\t$extensions.Add($entry)\r\n\t}\r\n}\r\nif ($extensions.Count -eq 0) {\r\n\tthrow \"No file extensions set.\"\r\n}\r\n\r\n$program = Resolve-Option ${TSEnv:AssociationProgram}\r\nif ($program -eq \"\") {\r\n\tthrow \"No program set.\"\r\n}\r\n$program = $program.Trim('\"')\r\n$progId = \"${TSEnv:AssociationProgId}\".Trim()\r\nif ($progId -eq \"\") {\r\n\t$progId = \"Log.File\"\r\n}\r\n$applicationName = \"${TSEnv:AssociationAppName}\".Trim()\r\nif ($applicationName -eq \"\") {\r\n\t$applicationName = [System.IO.Path]::GetFileNameWithoutExtension($program)\r\n}\r\n$description = \"${TSEnv:AssociationDescription}\".Trim()\r\nWrite-Host \"Options: extensions $($extensions -join ', '), program $program, ProgId $progId, name $applicationName\"\r\n\r\n# Where the program is on the target: in Windows PE, the Windows PE drive in an expanded path becomes the OS drive\r\n$programOnTarget = [System.Environment]::ExpandEnvironmentVariables($program)\r\nif ($offline -and $programOnTarget -like \"$env:SystemDrive\\*\") {\r\n\t$programOnTarget = $targetDrive + $programOnTarget.Substring($env:SystemDrive.Length)\r\n}\r\n\r\n# The program from the content (CMTrace.exe out of the box), copied into place only when it's missing, so a copy\r\n# already there (a newer one, say) is kept\r\n$contentFolder = ${TSEnv:_Content-AssociationContent}\r\n$programName = [System.IO.Path]::GetFileName($programOnTarget)\r\nif (Test-Path -Path $programOnTarget -PathType Leaf) {\r\n\tWrite-Host \"$programOnTarget is already there, kept as it is\"\r\n} elseif (-not [string]::IsNullOrWhiteSpace($contentFolder)) {\r\n\t$source = Join-Path -Path $contentFolder -ChildPath $programName\r\n\tif (-not (Test-Path -Path $source -PathType Leaf)) {\r\n\t\tWrite-Warning \"The program content has no $programName, so nothing is copied\"\r\n\t} else {\r\n\t\t$null = New-Item -ItemType Directory -Path (Split-Path -Path $programOnTarget -Parent) -Force\r\n\t\tCopy-Item -Path $source -Destination $programOnTarget -Force\r\n\t\tWrite-Host \"Copied $programName from the content to $programOnTarget\"\r\n\t}\r\n}\r\nif (-not (Test-Path -Path $programOnTarget -PathType Leaf)) {\r\n\tWrite-Warning \"$program isn't at $programOnTarget yet; the association is set anyway, so copy it there before anyone opens a file\"\r\n}\r\n\r\n#\r\n# The ProgId and extensions, machine-wide (HKLM\\SOFTWARE\\Classes)\r\n#\r\n\r\n$loaded = $false\r\nif ($offline) {\r\n\t$softwareFile = \"$windowsFolder\\System32\\config\\SOFTWARE\"\r\n\t$result = Invoke-Reg \"load\", \"HKLM\\$($mountPrefix)SOFTWARE\", $softwareFile\r\n\tif ($result.ExitCode -ne 0) {\r\n\t\tthrow \"Unable to load $softwareFile`: $($result.Output)\"\r\n\t}\r\n\t$loaded = $true\r\n\t$classesPath = \"$($mountPrefix)SOFTWARE\\Classes\"\r\n} else {\r\n\t$classesPath = \"SOFTWARE\\Classes\"\r\n}\r\n\r\n# Set one value under HKLM, closing the key straight away so the hive can be unloaded\r\nfunction Set-ClassValue($path, $name, $value, $kind) {\r\n\t$key = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey(\"$classesPath\\$path\")\r\n\ttry {\r\n\t\t$key.SetValue($name, $value, $kind)\r\n\t} finally {\r\n\t\t$key.Dispose()\r\n\t}\r\n}\r\n\r\ntry {\r\n\t$command = \"`\"$program`\" `\"%1`\"\"\r\n\tif ($description -ne \"\") {\r\n\t\tSet-ClassValue $progId \"\" $description ([Microsoft.Win32.RegistryValueKind]::String)\r\n\t}\r\n\tSet-ClassValue \"$progId\\DefaultIcon\" \"\" \"$program,0\" ([Microsoft.Win32.RegistryValueKind]::ExpandString)\r\n\tSet-ClassValue \"$progId\\shell\\open\\command\" \"\" $command ([Microsoft.Win32.RegistryValueKind]::ExpandString)\r\n\tWrite-Host \"ProgId $progId opens files with $command\"\r\n\tforeach ($extension in $extensions) {\r\n\t\tSet-ClassValue $extension \"\" $progId ([Microsoft.Win32.RegistryValueKind]::String)\r\n\t\tSet-ClassValue \"$extension\\OpenWithProgids\" $progId (New-Object -TypeName 'System.Byte[]' -ArgumentList 0) ([Microsoft.Win32.RegistryValueKind]::None)\r\n\t}\r\n\tWrite-Host \"Extensions set to $($progId): $($extensions -join ', ')\"\r\n\r\n\t# A default associations policy replaces the file below\r\n\t$policy = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(($classesPath -replace '\\\\Classes$', \"\\Policies\\Microsoft\\Windows\\System\"))\r\n\tif ($null -ne $policy) {\r\n\t\ttry {\r\n\t\t\t$policyFile = $policy.GetValue(\"DefaultAssociationsConfiguration\")\r\n\t\t} finally {\r\n\t\t\t$policy.Dispose()\r\n\t\t}\r\n\t\tif (-not [string]::IsNullOrWhiteSpace($policyFile)) {\r\n\t\t\tWrite-Warning \"Group Policy sets the default associations file to $policyFile, which is used instead of OEMDefaultAssociations.xml\"\r\n\t\t}\r\n\t}\r\n} finally {\r\n\tif ($loaded) {\r\n\t\t[GC]::Collect()\r\n\t\t[GC]::WaitForPendingFinalizers()\r\n\t\t$result = Invoke-Reg \"unload\", \"HKLM\\$($mountPrefix)SOFTWARE\"\r\n\t\tif ($result.ExitCode -ne 0) {\r\n\t\t\tWrite-Warning \"Unable to unload HKEY_LOCAL_MACHINE\\$($mountPrefix)SOFTWARE: $($result.Output)\"\r\n\t\t}\r\n\t}\r\n}\r\n\r\n#\r\n# The default for each new user: Windows sets every new user's associations at first sign-in from\r\n# OEMDefaultAssociations.xml (which maps .log to Notepad), so change the entries there\r\n#\r\n\r\n$associationsFile = \"$windowsFolder\\System32\\OEMDefaultAssociations.xml\"\r\n$document = New-Object -TypeName 'System.Xml.XmlDocument'\r\n$document.PreserveWhitespace = $true\r\nif (Test-Path -Path $associationsFile -PathType Leaf) {\r\n\t$document.Load($associationsFile)\r\n} else {\r\n\t$document.LoadXml(\"<?xml version=`\"1.0`\" encoding=`\"UTF-8`\"?>`r`n<DefaultAssociations>`r`n</DefaultAssociations>`r`n\")\r\n}\r\n$rootNode = $document.DocumentElement\r\nforeach ($extension in $extensions) {\r\n\t$node = $rootNode.SelectNodes(\"Association\") | Where-Object { $_.GetAttribute(\"Identifier\") -ieq $extension } | Select-Object -First 1\r\n\tif ($null -eq $node) {\r\n\t\t$node = $document.CreateElement(\"Association\")\r\n\t\t$null = $rootNode.AppendChild($document.CreateWhitespace(\"  \"))\r\n\t\t$null = $rootNode.AppendChild($node)\r\n\t\t$null = $rootNode.AppendChild($document.CreateWhitespace(\"`r`n\"))\r\n\t\t$was = \"nothing\"\r\n\t} else {\r\n\t\t$was = $node.GetAttribute(\"ApplicationName\")\r\n\t}\r\n\t# Only the three attributes: the upgrade rules on Windows' own entries would hand the extension back\r\n\t$node.RemoveAllAttributes()\r\n\t$node.SetAttribute(\"Identifier\", $extension)\r\n\t$node.SetAttribute(\"ProgId\", $progId)\r\n\t$node.SetAttribute(\"ApplicationName\", $applicationName)\r\n\tWrite-Host \"New users: $extension opens with $applicationName (was $was)\"\r\n}\r\n$settings = New-Object -TypeName 'System.Xml.XmlWriterSettings'\r\n$settings.Encoding = New-Object -TypeName 'System.Text.UTF8Encoding' -ArgumentList $false\r\n$writer = [System.Xml.XmlWriter]::Create($associationsFile, $settings)\r\ntry {\r\n\t$document.Save($writer)\r\n} finally {\r\n\t$writer.Dispose()\r\n}\r\nWrite-Host \"Default associations saved: $associationsFile\"\r\n\r\n$global:LASTEXITCODE = 0\r\n",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1794839014,
+      "lastModifiedDate": 1794839014
+    }
+  ],
+  "createdDate": 1794839014,
+  "lastModifiedDate": 1794839014
+}

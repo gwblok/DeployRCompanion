@@ -20,25 +20,40 @@
     {id,name}. Prepare returns planPath, sourceServer, counts and items with
     key, type, id, name, isDependency, exportPath, sourceFingerprint and
     references. Preflight returns planPath, sourceServer, destinationServer and
-    items with key, type, id, name, isDependency, action (Create/Reuse/Review),
-    conflict (None/SameId/SameNameDifferentId/BuiltInAvailable/BuiltInUnavailable), existingName,
-    nameConflicts, readOnly and stateToken. Every item requires a decision. Create and Reuse also allow Skip;
+    items with key, type, id, name, isDependency, action (Create/Reuse/Review/Omit),
+    conflict (None/SameId/SameNameDifferentId/BuiltInAvailable/BuiltInUnavailable/EnrollmentTokenExcluded), existingName,
+    nameConflicts, readOnly, reason and stateToken. SameNameDifferentId is also reported when another
+    selected item of the same type has the same name. Every item requires a decision. Create and Reuse also allow Skip;
     SameId Review allows Skip or Overwrite; SameNameDifferentId only allows Skip.
     Built-in step definitions and content items are never exported or imported.
     Dependencies are usable only when the destination has the required IDs and versions.
+    Enrollment-token references are omitted without blocking dependents.
     Apply returns success, planPath, stagingRetained and per-item results with
-    key, type, id, action, status and error. Check success even if worker
+    key, type, id, action, status, error and optional note. Check success even if worker
     execution completed: Failed or Blocked results indicate a partial transfer.
 .NOTES
     Author: Copilot
     Created: 2026-12-15
     Change History:
+    2026-12-17 - Exclude enrollment-token content without blocking dependent transfers.
+    2026-12-17 - Verify server-generated single-file hashes when the source has no hash.
+    2026-12-17 - Flag selected items that share a type and name as Review before any import.
     2026-12-15 - Add isolated server-to-server transfer operations.
+    2026-12-16 - Record the DeployR export and import commands for the app's PowerShell console.
+    2026-12-16 - Check the current item for built-in content and report accurately whether a failed item may have changed the destination.
     2026-12-15 - Validate pinned step versions and match installed compressed import layout.
     2026-12-15 - Exclude built-in content and verify destination dependencies without transferring them.
     2026-12-15 - Report inventory and export progress during transfers.
     2026-12-15 - Export verified staged items to a user-selected local folder.
 #>
+
+# Loaded here so the script also works when dot-sourced on its own; the trace is skipped when no log path is set.
+if (-not (Get-Command Write-CommandTrace -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'CompanionCommandTrace.ps1') }
+
+function Test-TransferEnrollmentToken {
+    param([string]$Type, [string]$Id)
+    return $Type -eq 'ContentItem' -and $Id -ieq '00000000-0000-0000-0000-000000000007'
+}
 
 function Get-TransferHash {
     param([string]$Text)
@@ -209,6 +224,7 @@ function Get-TransferInventory {
     foreach ($type in @('TaskSequence', 'ContentItem', 'StepDefinition')) {
         if ($Activity) { & $Activity "Loading $type inventory from the server..." }
         $timer = [Diagnostics.Stopwatch]::StartNew()
+        Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = $type }) -Assign ('$' + $type + 'Items') -Why "Lists every $type on the server for the transfer picker." -Once "list-$type"
         $items = @(Get-DeployRMetadata -Type $type -ErrorAction Stop | Where-Object { $_ })
         $seen = @{}
         $result[$type] = @($items | ForEach-Object {
@@ -227,7 +243,7 @@ function Get-TransferInventoryResult {
     $inventory = Get-TransferInventory -Activity $Activity
     return @{
         taskSequences = @($inventory.TaskSequence)
-        contentItems = @($inventory.ContentItem | Where-Object { -not $_.readOnly })
+        contentItems = @($inventory.ContentItem | Where-Object { -not $_.readOnly -and -not (Test-TransferEnrollmentToken 'ContentItem' $_.id) })
         stepDefinitions = @($inventory.StepDefinition | Where-Object { -not $_.readOnly })
     }
 }
@@ -359,6 +375,7 @@ function Assert-TransferReferenceVersions {
             if ($dependencies.Count -ne 1) { throw "Missing or ambiguous dependency $refKey required by $($item.key)." }
             if ($ref.version -or $ref.versionId) {
                 if ([string]$ref.version -cnotmatch '^[1-9][0-9]*$') { throw "Unsupported dependency version '$($ref.version)' in $($item.key)." }
+                if (Test-TransferEnrollmentToken $ref.type $ref.id) { continue }
                 $export = if ($dependencies[0].builtIn) { $dependencies[0] } else {
                     Get-Content -LiteralPath (Join-Path $Operation $dependencies[0].exportPath) -Raw | ConvertFrom-Json
                 }
@@ -411,6 +428,15 @@ function New-TransferPlan {
             if ($seen.ContainsKey($key)) { continue }
             $seen[$key] = $true
             if ($Activity) { & $Activity "Inspecting $key and its dependencies..." }
+            if (Test-TransferEnrollmentToken $next.type $next.id) {
+                if ($selected.ContainsKey($key)) { throw "$key is an enrollment token and cannot be selected for export or transfer." }
+                $planned.Add([ordered]@{
+                    key = $key; type = $next.type; id = $next.id; name = 'DeployR Entra ID join bulk enrollment token'
+                    isDependency = $true; builtIn = $true; readOnly = $true; exportPath = ''
+                    sourceFingerprint = ''; versions = @(); references = @()
+                })
+                continue
+            }
             if (@($inventory[$next.type] | Where-Object { $_.id -eq $next.id }).Count -ne 1) { throw "Referenced $key is missing or ambiguous on the source." }
             $detail = Get-TransferDetail $next.type $next.id
             $builtIn = $next.type -in @('ContentItem', 'StepDefinition') -and $detail.readOnly -eq $true
@@ -439,15 +465,24 @@ function New-TransferPlan {
             New-Item -ItemType Directory -Path $folder -Force | Out-Null
             if ($Activity) { & $Activity "Exporting $key from the source server..." }
             switch ($next.type) {
-                'ContentItem' { Export-DeployRContentItem -Id $next.id -DestinationFolder $folder -Compressed -ErrorAction Stop | Out-Null }
-                'StepDefinition' { Export-DeployRStepDefinition -Id $next.id -DestinationFolder $folder -ErrorAction Stop | Out-Null }
-                'TaskSequence' { Export-DeployRTaskSequence -Id $next.id -DestinationFolder $folder -ErrorAction Stop | Out-Null }
+                'ContentItem' {
+                    Write-CommandTrace -Command 'Export-DeployRContentItem' -Parameters ([ordered]@{ Id = $next.id; DestinationFolder = $folder; Compressed = [switch]$true }) -Why "Exports '$key' with its content, still compressed, from the source server."
+                    Export-DeployRContentItem -Id $next.id -DestinationFolder $folder -Compressed -ErrorAction Stop | Out-Null
+                }
+                'StepDefinition' {
+                    Write-CommandTrace -Command 'Export-DeployRStepDefinition' -Parameters ([ordered]@{ Id = $next.id; DestinationFolder = $folder }) -Why "Exports '$key' from the source server."
+                    Export-DeployRStepDefinition -Id $next.id -DestinationFolder $folder -ErrorAction Stop | Out-Null
+                }
+                'TaskSequence' {
+                    Write-CommandTrace -Command 'Export-DeployRTaskSequence' -Parameters ([ordered]@{ Id = $next.id; DestinationFolder = $folder }) -Why "Exports '$key' from the source server."
+                    Export-DeployRTaskSequence -Id $next.id -DestinationFolder $folder -ErrorAction Stop | Out-Null
+                }
             }
             $file = Join-Path $folder "$($next.id).json"
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Export did not create metadata for $key." }
             Assert-TransferNoLinks $file
             $export = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
-            if ($item.type -in @('ContentItem', 'StepDefinition') -and ($item.readOnly -or $export.readOnly)) {
+            if ($next.type -in @('ContentItem', 'StepDefinition') -and ($detail.readOnly -eq $true -or $export.readOnly -eq $true)) {
                 throw "Built-in $key cannot be included as an exported transfer item."
             }
             if ((Get-TransferGuid ([string]$export.id) 'export') -ne $next.id) { throw "Export returned a different ID for $key." }
@@ -474,6 +509,7 @@ function New-TransferPlan {
             })
         }
         foreach ($item in $planned) {
+            if (Test-TransferEnrollmentToken $item.type $item.id) { continue }
             if ((Get-TransferObjectHash (Get-TransferDetail $item.type $item.id)) -ne $item.sourceFingerprint) {
                 throw "$($item.key) changed while the transfer was being prepared. Prepare the transfer again."
             }
@@ -503,6 +539,12 @@ function Read-TransferPlan {
     if ($plan.schema -ne 1 -or -not $plan.sourceServer -or @($plan.items).Count -eq 0) { throw 'The transfer plan is invalid.' }
     if ((Get-ServerUrl ([string]$plan.sourceServer)) -ieq $Server) { throw 'The source and destination must be different servers.' }
     if ((Get-TransferObjectHash @($plan.files)) -ne (Get-TransferObjectHash @(Get-TransferFiles $operation))) { throw 'Staged transfer files changed since preparation. Prepare the transfer again.' }
+    foreach ($file in @($plan.files)) {
+        $relative = ([string]$file.path).Replace('/', '\')
+        if ($relative -imatch '^ContentItem\\00000000-0000-0000-0000-000000000007\\') {
+            throw 'Enrollment token content cannot be exported or transferred. Prepare the transfer again.'
+        }
+    }
     $seen = @{}
     foreach ($item in $plan.items) {
         if ($item.type -cnotin @('TaskSequence', 'ContentItem', 'StepDefinition')) { throw 'Invalid item type in transfer plan.' }
@@ -510,6 +552,9 @@ function Read-TransferPlan {
         $key = "$($item.type)/$id"
         if ($item.key -cne $key -or $seen.ContainsKey($key)) { throw "Invalid or duplicate plan item $key." }
         $seen[$key] = $true
+        if ((Test-TransferEnrollmentToken $item.type $id) -and -not $item.builtIn) {
+            throw 'Enrollment token content cannot be exported or transferred. Prepare the transfer again.'
+        }
         if ($item.builtIn) {
             if ($item.type -notin @('ContentItem', 'StepDefinition') -or -not $item.readOnly -or
                 -not $item.isDependency -or $item.exportPath -or @($item.references).Count -ne 0) {
@@ -566,8 +611,28 @@ function Export-TransferPlan {
 function Get-TransferPreflight {
     param([hashtable]$Loaded, [string]$Server, [scriptblock]$Activity)
     $inventory = Get-TransferInventory -Activity $Activity
+    # Items with the same type and name inside this plan cannot all be created: the first import makes the rest conflict.
+    $planNames = @{}
+    foreach ($candidate in @($Loaded.plan.items | Where-Object { -not $_.builtIn })) {
+        $nameKey = "$($candidate.type)/$(([string]$candidate.name).Trim().ToLowerInvariant())"
+        if (-not $planNames.ContainsKey($nameKey)) { $planNames[$nameKey] = [System.Collections.Generic.List[object]]::new() }
+        $planNames[$nameKey].Add($candidate)
+    }
     $items = @(
         foreach ($item in $Loaded.plan.items) {
+            if (Test-TransferEnrollmentToken $item.type $item.id) {
+                $reason = 'Enrollment tokens are not exported or transferred. Configure the destination token separately if needed.'
+                $token = Get-TransferObjectHash ([ordered]@{
+                    plan = $Loaded.planHash; server = $Server; key = $item.key; reason = $reason
+                })
+                [pscustomobject]@{
+                    key = $item.key; type = $item.type; id = $item.id; name = $item.name
+                    isDependency = $true; builtIn = $true; readOnly = $true
+                    action = 'Omit'; conflict = 'EnrollmentTokenExcluded'; reason = $reason
+                    nameConflicts = @(); existingName = ''; stateToken = $token
+                }
+                continue
+            }
             $existing = @($inventory[$item.type] | Where-Object { $_.id -eq $item.id })
             $names = @($inventory[$item.type] | Where-Object { $_.id -ne $item.id -and $_.name.Trim() -ieq $item.name.Trim() } | Sort-Object id)
             $detail = if ($existing.Count) { Get-TransferDetail $item.type $item.id } else { $null }
@@ -613,6 +678,15 @@ function Get-TransferPreflight {
                     }
                 }
             }
+            $reason = ''
+            if (-not $detail -and -not $names.Count) {
+                $duplicates = @($planNames["$($item.type)/$(([string]$item.name).Trim().ToLowerInvariant())"] | Where-Object { $_.id -ne $item.id } |
+                    Sort-Object id | ForEach-Object { [pscustomobject]@{ id = $_.id; name = $_.name } })
+                if ($duplicates.Count) {
+                    $names = $duplicates
+                    $reason = 'Another selected item has the same name; only one can be created on the destination.'
+                }
+            }
             $conflict = if ($names.Count) { 'SameNameDifferentId' } elseif ($detail) { 'SameId' } elseif ($item.readOnly) { 'ReadOnlyMissing' } else { 'None' }
             $action = if ($names.Count) { 'Review' } elseif (-not $detail -and $item.readOnly) { 'Review' } elseif (-not $detail) { 'Create' } elseif ($same) { 'Reuse' } else { 'Review' }
             $token = Get-TransferObjectHash ([ordered]@{
@@ -624,7 +698,7 @@ function Get-TransferPreflight {
                 isDependency = [bool]$item.isDependency; action = $action; conflict = $conflict
                 readOnly = [bool]($item.readOnly -or ($detail -and $detail.readOnly)); builtIn = $false
                 nameConflicts = $names; existingName = if ($detail) { [string]$detail.name } else { '' }
-                stateToken = $token
+                reason = $reason; stateToken = $token
             }
         }
     )
@@ -656,6 +730,7 @@ function Assert-TransferImported {
     param([object]$Item, [string]$File)
     $expected = Get-Content -LiteralPath $File -Raw | ConvertFrom-Json
     $actual = Get-TransferDetail $Item.type $Item.id
+    $verifiedHashes = @{}
     if ([string]$actual.name -cne [string]$expected.name) { throw "Destination returned an unexpected name for $($Item.key)." }
     foreach ($version in @($expected.versions)) {
         $matches = @($actual.versions | Where-Object { [string]$_.versionNo -eq [string]$version.versionNo })
@@ -664,9 +739,27 @@ function Assert-TransferImported {
         if ($Item.type -eq 'ContentItem') {
             if ([long]$matches[0].contentSize -le 0) { throw "Destination content version $($version.versionNo) of $($Item.key) has no content." }
             if ($version.hash -and [string]$matches[0].hash -cne [string]$version.hash) { throw "Destination content hash differs for $($Item.key) version $($version.versionNo)." }
+            if (-not $version.hash -and $matches[0].hash -and $expected.contentItemType -eq 'SingleFile') {
+                $folder = Join-Path (Join-Path (Split-Path -Parent $File) $Item.id) ([string]$version.versionNo)
+                $files = @(Get-ChildItem -LiteralPath $folder -File -Force -ErrorAction Stop)
+                if ($files.Count -ne 1) { throw "Missing staged content for $($Item.key) version $($version.versionNo)." }
+                $hash = (Get-FileHash -LiteralPath $files[0].FullName -Algorithm SHA256 -ErrorAction Stop).Hash
+                if ($hash -ine [string]$matches[0].hash) { throw "Destination content hash differs for $($Item.key) version $($version.versionNo)." }
+                $verifiedHashes[[string]$version.versionNo] = $hash
+            }
         }
     }
     $export = Get-DeployRMetadata -Type $Item.type -Id $Item.id -Export -ErrorAction Stop | ConvertFrom-Json
+    foreach ($version in @($expected.versions)) {
+        $number = [string]$version.versionNo
+        if ($verifiedHashes.ContainsKey($number)) {
+            $exportVersions = @($export.versions | Where-Object { [string]$_.versionNo -eq $number })
+            if ($exportVersions.Count -ne 1 -or [string]$exportVersions[0].hash -ine $verifiedHashes[$number]) {
+                throw "Destination export hash differs for $($Item.key) version $number."
+            }
+            $exportVersions[0].hash = $version.hash
+        }
+    }
     if ((Get-TransferObjectHash (ConvertTo-TransferComparison $export $Item.type)) -cne (Get-TransferObjectHash (ConvertTo-TransferComparison $expected $Item.type))) {
         throw "Destination metadata does not match the reviewed export for $($Item.key)."
     }
@@ -674,7 +767,7 @@ function Assert-TransferImported {
 
 function Invoke-TransferImport {
     param([object]$Item, [string]$File, [string]$Action)
-    if ($Item.builtIn -or ($Item.type -in @('ContentItem', 'StepDefinition') -and $Item.readOnly)) {
+    if ((Test-TransferEnrollmentToken $Item.type $Item.id) -or $Item.builtIn -or ($Item.type -in @('ContentItem', 'StepDefinition') -and $Item.readOnly)) {
         throw "Built-in $($Item.key) cannot be transferred."
     }
     if ($Item.type -eq 'ContentItem') {
@@ -684,6 +777,7 @@ function Invoke-TransferImport {
         $content = $json | ConvertFrom-Json
         $uri = if ($Action -eq 'Create') { '/v1/ContentItem' } else { "/v1/ContentItem/$($Item.id)" }
         $method = if ($Action -eq 'Create') { 'POST' } else { 'PUT' }
+        Write-CommandTrace -Command 'Invoke-DeployRRestMethod' -Parameters ([ordered]@{ RelativeUri = $uri; Method = $method; Body = (New-CommandTraceRaw "(Get-Content -LiteralPath $(ConvertTo-CommandTraceValue $File) -Raw)") }) -Why "$(if ($Action -eq 'Create') { 'Creates' } else { 'Updates' }) the metadata of '$($Item.key)' on the target server."
         Invoke-DeployRRestMethod -RelativeUri $uri -Method $method -Body $json -ErrorAction Stop | Out-Null
         foreach ($version in @($content.versions)) {
             $folder = Join-Path (Join-Path (Split-Path -Parent $File) $Item.id) ([string]$version.versionNo)
@@ -691,6 +785,7 @@ function Invoke-TransferImport {
             if ($fileObject.Count -ne 1) { throw "Missing staged content for $($Item.key) version $($version.versionNo)." }
             $uri = "/v1/ContentItem/$($Item.id)/Versions/$($version.versionNo)/Upload"
             if ($content.contentItemType -eq 'Folder') { $uri += '?precompressed=true' }
+            Write-CommandTrace -Command 'Invoke-DeployRRestMethod' -Parameters ([ordered]@{ RelativeUri = $uri; Method = 'POST'; Form = (New-CommandTraceRaw "@{ files = Get-ChildItem -LiteralPath $(ConvertTo-CommandTraceValue $folder) -File }") }) -Why "Uploads the content of version $($version.versionNo) to the target server."
             Invoke-DeployRRestMethod -RelativeUri $uri -Method POST -Form @{ files = $fileObject } -ErrorAction Stop | Out-Null
         }
         Assert-TransferImported $Item $File
@@ -698,13 +793,20 @@ function Invoke-TransferImport {
     }
     if ($Action -eq 'Create') {
         switch ($Item.type) {
-            'StepDefinition' { Import-DeployRStepDefinition -SourceFile $File -ErrorAction Stop | Out-Null }
-            'TaskSequence' { Import-DeployRTaskSequence -SourceFile $File -ErrorAction Stop | Out-Null }
+            'StepDefinition' {
+                Write-CommandTrace -Command 'Import-DeployRStepDefinition' -Parameters ([ordered]@{ SourceFile = $File }) -Why "Creates '$($Item.key)' on the target server."
+                Import-DeployRStepDefinition -SourceFile $File -ErrorAction Stop | Out-Null
+            }
+            'TaskSequence' {
+                Write-CommandTrace -Command 'Import-DeployRTaskSequence' -Parameters ([ordered]@{ SourceFile = $File }) -Why "Creates '$($Item.key)' on the target server."
+                Import-DeployRTaskSequence -SourceFile $File -ErrorAction Stop | Out-Null
+            }
         }
     }
     else {
         # A direct PUT avoids the helper's POST-then-PUT fallback and touches only the reviewed GUID.
         $json = Get-Content -LiteralPath $File -Raw
+        Write-CommandTrace -Command 'Invoke-DeployRRestMethod' -Parameters ([ordered]@{ RelativeUri = "/v1/$($Item.type)/$($Item.id)"; Method = 'PUT'; Body = (New-CommandTraceRaw "(Get-Content -LiteralPath $(ConvertTo-CommandTraceValue $File) -Raw)") }) -Why "Updates '$($Item.key)' on the target server with a direct PUT so only that GUID changes."
         Invoke-DeployRRestMethod -RelativeUri "/v1/$($Item.type)/$($Item.id)" -Method PUT -Body $json -ErrorAction Stop | Out-Null
     }
     Assert-TransferImported $Item $File
@@ -729,6 +831,7 @@ function Invoke-TransferApply {
         $valid = switch ($current.action) {
             'Create' { @('Create', 'Skip') }
             'Reuse' { if ($current.readOnly) { @('Reuse', 'Skip') } else { @('Reuse', 'Skip', 'Overwrite') } }
+            'Omit' { if ($current.conflict -eq 'EnrollmentTokenExcluded') { @('Omit') } }
             'Skip' { if ($current.builtIn -and $current.conflict -eq 'BuiltInUnavailable') { @('Skip') } }
             'Review' { if ($current.conflict -eq 'SameId' -and -not $current.readOnly) { @('Skip', 'Overwrite') } else { @('Skip') } }
         }
@@ -752,6 +855,7 @@ function Invoke-TransferApply {
             $results.Add(@{ key = $item.key; type = $item.type; id = $item.id; action = $action; status = 'Blocked'; error = "Required dependencies were skipped or failed: $names." })
             continue
         }
+        $writeStarted = $false
         try {
             # Recheck the item immediately before a write, not just at initial preflight.
             Assert-TransferItemStaged $Loaded $item
@@ -763,18 +867,25 @@ function Invoke-TransferApply {
                     throw "Built-in dependency $($builtIn.key) changed since review; rerun preflight."
                 }
             }
-            if ($action -ne 'Reuse') {
+            if ($action -notin @('Reuse', 'Omit')) {
+                $writeStarted = $true
                 Invoke-TransferImport $item (Join-Path $Loaded.operation $item.exportPath) $action
             }
             $usable[$item.key] = $true
-            $results.Add(@{ key = $item.key; type = $item.type; id = $item.id; action = $action; status = if ($action -eq 'Reuse') { 'Reused' } else { 'Applied' }; error = '' })
+            $results.Add(@{
+                key = $item.key; type = $item.type; id = $item.id; action = $action
+                status = if ($action -eq 'Omit') { 'NotTransferred' } elseif ($action -eq 'Reuse') { 'Reused' } else { 'Applied' }
+                error = ''; note = if ($action -eq 'Omit') { [string]$latest.reason } else { '' }
+            })
         }
         catch {
             $usable[$item.key] = $false
-            $results.Add(@{ key = $item.key; type = $item.type; id = $item.id; action = $action; status = 'Failed'; error = "The destination may be partially changed. Inspect $($item.key), rerun preflight, and retry. $($_.Exception.Message)" })
+            # Failures before the import starts (stale staging or destination state) leave the destination untouched.
+            $effect = if ($writeStarted) { 'The destination may be partially changed.' } else { 'Nothing was written to the destination for this item.' }
+            $results.Add(@{ key = $item.key; type = $item.type; id = $item.id; action = $action; status = 'Failed'; error = "$effect Inspect $($item.key), rerun preflight, and retry. $($_.Exception.Message)" })
         }
     }
-    $complete = @($results | Where-Object { $_.status -notin @('Applied', 'Reused') }).Count -eq 0
+    $complete = @($results | Where-Object { $_.status -notin @('Applied', 'Reused', 'NotTransferred') }).Count -eq 0
     if ($complete) {
         # Revalidate ownership and links immediately before removing this operation only.
         $null = Resolve-TransferPlanPath $Loaded.path

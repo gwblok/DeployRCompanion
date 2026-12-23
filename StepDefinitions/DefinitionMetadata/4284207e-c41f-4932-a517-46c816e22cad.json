@@ -1,0 +1,6 @@
+{
+  "id": "4284207e-c41f-4932-a517-46c816e22cad",
+  "description": "Pauses Windows Update for a number of days (users can resume it), turns automatic updates off by policy, or resumes them, so updates don't start downloading at the end of a deployment. Runs in Windows PE (after Apply OS) or the full OS.",
+  "contributor": "Dr Alphaeus",
+  "testedWithDeployR": "1.4.2651.3300"
+}

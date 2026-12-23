@@ -1,0 +1,6 @@
+{
+  "id": "d76957c6-cf0c-4681-abd6-a352948293ce",
+  "description": "Makes a program the default for file extensions, such as CMTrace for .log files, for every new user, copying the program from its content when it's missing. Runs in Windows PE (after Apply OS) or the full OS.",
+  "contributor": "Dr Alphaeus",
+  "testedWithDeployR": "1.4.2651.3300"
+}

@@ -1,0 +1,80 @@
+{
+  "id": "4284207e-c41f-4932-a517-46c816e22cad",
+  "name": "Pause Windows Update",
+  "description": "Pauses Windows Update for a number of days (users can resume it), turns automatic updates off by policy, or resumes them, so updates don't start downloading at the end of a deployment. Runs in Windows PE (after Apply OS) or the full OS.",
+  "readOnly": false,
+  "typeName": "PauseWindowsUpdate",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "64cffe74-f0b1-4860-abdc-f955c4cfdc71",
+      "stepDefinitionId": "4284207e-c41f-4932-a517-46c816e22cad",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "UpdateMode",
+          "displayName": "Mode",
+          "description": "Pause for some days, turn off until resumed, or resume",
+          "required": true,
+          "defaultValue": "Pause",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "Pause",
+              "value": "Pause"
+            },
+            {
+              "displayName": "Disable",
+              "value": "Disable"
+            },
+            {
+              "displayName": "Resume",
+              "value": "Resume"
+            }
+          ]
+        },
+        {
+          "name": "UpdatePauseDays",
+          "displayName": "Pause days",
+          "description": "For Pause; more than 35 raises Windows' limit",
+          "required": false,
+          "defaultValue": "7",
+          "type": "Number"
+        },
+        {
+          "name": "UpdateStoreApps",
+          "displayName": "Store app updates off",
+          "description": "Also stop automatic Store app updates",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "UpdateStopNow",
+          "displayName": "Stop downloads now",
+          "description": "Full OS: end downloads already under way",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "PauseWindowsUpdate.ps1",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1795093366,
+      "lastModifiedDate": 1795093366
+    }
+  ],
+  "createdDate": 1795093366,
+  "lastModifiedDate": 1795093366
+}

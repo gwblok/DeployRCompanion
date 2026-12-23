@@ -1,1 +1,73 @@
-{"id":"e793c6ef-cbf2-4705-a41b-eec85993c3d4","name":"Lenovo - Run LSU Module","description":"While in the Full OS, this step will run the PowerShell Module to Update the Lenovo Drivers from Lenovo's servers.","typeName":"OEM Updater","versions":[{"id":"95f48c5c-8e6a-4b27-a61f-d543801dd4c7","stepDefinitionId":"e793c6ef-cbf2-4705-a41b-eec85993c3d4","versionNo":1,"status":"Active","description":"Run Lenovo PS Updater - Limit the Updates to the boxes below.  ","options":[{"name":"updateTypeDrivers","displayName":"Drivers","description":"Include updating Drivers","required":true,"defaultValue":"true","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"updateTypeBIOS","displayName":"BIOS","description":"Include updating BIOS","required":false,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"scanonly","displayName":"SCAN Only","description":"This will not apply the updates, but scan and log results for you to consider","required":false,"defaultValue":"false","type":"Boolean","contentItemPurpose":"Other","hidden":false,"validations":[],"dropdownOptions":[]},{"name":"ScriptName","displayName":"ScriptName","description":"The Script that Does the Magic","required":true,"defaultValue":"Invoke-PSLenovoUpdater.ps1","type":"Script","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]},{"name":"Content","displayName":"Content","description":"Content","required":false,"defaultValue":"d819ff51-72a1-4e3c-bdf3-fcb69cf1bbab:1","type":"Content","contentItemPurpose":"Other","hidden":true,"validations":[],"dropdownOptions":[]}],"validators":null,"createdDate":1785965241,"lastModifiedDate":1785965241}],"versionsCount":0,"createdDate":1785965241,"lastModifiedDate":1785965241,"readOnly":false,"tags":null}
+{
+  "id": "e793c6ef-cbf2-4705-a41b-eec85993c3d4",
+  "name": "Lenovo - Run LSU Module",
+  "description": "While in the Full OS, this step will run the PowerShell Module to Update the Lenovo Drivers from Lenovo's servers.",
+  "typeName": "OEM Updater",
+  "versions": [
+    {
+      "id": "95f48c5c-8e6a-4b27-a61f-d543801dd4c7",
+      "stepDefinitionId": "e793c6ef-cbf2-4705-a41b-eec85993c3d4",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Run Lenovo PS Updater - Limit the Updates to the boxes below.  ",
+      "options": [
+        {
+          "name": "updateTypeDrivers",
+          "displayName": "Drivers",
+          "description": "Include updating Drivers",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "updateTypeBIOS",
+          "displayName": "BIOS",
+          "description": "Include updating BIOS",
+          "required": false,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "scanonly",
+          "displayName": "SCAN Only",
+          "description": "This will not apply the updates, but scan and log results for you to consider",
+          "required": false,
+          "defaultValue": "false",
+          "type": "Boolean",
+          "contentItemPurpose": "Other",
+          "hidden": false,
+          "validations": [],
+          "dropdownOptions": []
+        },
+        {
+          "name": "ScriptName",
+          "displayName": "ScriptName",
+          "description": "The Script that Does the Magic",
+          "required": true,
+          "defaultValue": "if ($env:SystemDrive -eq \"X:\"){\r\n    Write-Host \"Running in WinPE, this step requires a full Windows environment to run properly.\"\r\n    exit 0\r\n}\r\n\r\n# Based on: https://github.com/jantari/LSUClient\r\nWrite-Host \"===================================================================\"\r\nWrite-Host \"Lenovo Update Script\"\r\nWrite-Host \"Importing DeployR.Utility module...\"\r\nImport-Module DeployR.Utility\r\n$LSUDrivers = ${TSEnv:updateTypeDrivers}\r\n$LSUBIOS = ${TSEnv:updateTypeBIOS}\r\n$LSUScanOnly = ${TSEnv:scanonly}\r\n\r\n[String]$MakeAlias = ${TSEnv:MakeAlias}\r\nif ($MakeAlias -ne \"Lenovo\") {\r\n    Write-Host \"MakeAlias must be Lenovo. Exiting script.\"\r\n    Exit 0\r\n}\r\n\r\n#Setup LOCALAPPDATA Variable\r\n[System.Environment]::SetEnvironmentVariable('LOCALAPPDATA',\"$env:SystemDrive\\Windows\\system32\\config\\systemprofile\\AppData\\Local\")\r\n\r\n\r\n\r\n#Check For Module & Install if not present\r\n$ModuleFile = Get-ChildItem -path 'C:\\Program Files\\WindowsPowerShell\\Modules\\LSUClient' -ErrorAction SilentlyContinue -Filter \"*.psd1\" -recurse\r\nif ($ModuleFile) {\r\n    Write-Host \"LSUClient module found at $($ModuleFile.FullName)\"\r\n} \r\nelse {\r\n    Write-Host \"LSUClient module not found, installing...\"\r\n    Install-Module -Name 'LSUClient' -Force -Scope AllUsers\r\n    $ModuleFile = Get-ChildItem -path 'C:\\Program Files\\PowerShell\\Modules\\LSUClient' -ErrorAction SilentlyContinue -Filter \"*.psd1\" -recurse\r\n}\r\n# Try to import the module\r\ntry {\r\n    Import-Module $ModuleFile.FullName -Force -Verbose\r\n    Write-Host \"LSUClient module found and imported successfully.\"\r\n} catch {\r\n    Write-Host \"Still Unable to import LSUClient module, please check the installation.\" -ForegroundColor Red\r\n    exit 0\r\n}\r\n\r\n\r\nWrite-Host \"===================================================================\"\r\nwrite-host \"Reporting Variables\"\r\nWrite-Host \"LSUDrivers: $LSUDrivers\"\r\nWrite-Host \"LSUBIOS: $LSUBIOS\"\r\nWrite-Host \"LSUScanOnly: $LSUScanOnly\"\r\n\r\n\r\nWrite-Host \"\"\r\nWrite-Host \"Checking for Lenovo updates...\" -ForegroundColor Cyan\r\n#Find and Report Updates\r\ntry {\r\n    Write-Progress -Activity \"Checking for Updates\" -Status \"Searching for Lenovo updates...\" -PercentComplete 5\r\n    $updates = Get-LSUpdate -ErrorAction SilentlyContinue | Where-Object { $_.Installer.Unattended }\r\n    Write-Progress -Activity \"Checking for Updates\" -Status \"Searching for Lenovo updates...\" -PercentComplete 100\r\n} catch {\r\n    Write-Host -ForegroundColor Red \"Error retrieving updates: $_\"\r\n    exit 0\r\n}\r\n\r\n\r\nif ($updates.Count -eq 0) {\r\n    Write-Host -ForegroundColor Green \"No updates found.\"\r\n    exit 0\r\n} else {\r\n    Write-Host -ForegroundColor Cyan \"Found $($updates.Count) updates.\"\r\n    $updates = $updates | Sort-Object -Property Type, Title\r\n    foreach ($update in $updates) {\r\n        Write-Host -ForegroundColor Yellow \"Update:$($update.Type) | $($update.Title)\"\r\n    }\r\n}\r\nif ($LSUScanOnly -eq $true) {\r\n    Write-Host -ForegroundColor Green \"Scan only mode enabled. Exiting without applying updates.\"\r\n    exit 0\r\n}\r\n$UpdateCount = $updates.Count\r\n$RunningCount = 0\r\nif ($LSUDrivers -eq $true -and $LSUBIOS -eq $true) {\r\n    Write-Host -ForegroundColor Cyan \"Installing Driver and BIOS Updates...\"\r\n    foreach ($update in $updates) {\r\n        $RunningCount++\r\n        $PercentComplete = [math]::Round(($RunningCount / $UpdateCount) * 100)\r\n        Write-Host \"Processing $($update.Title) - Percent Complete: $PercentComplete\"\r\n        Write-Progress -Activity \"Updating\" -Status \"Processing $($update.Title)\" -PercentComplete $PercentComplete\r\n        $install = Install-LSUpdate -Verbose -SaveBIOSUpdateInfoToRegistry -Package $update\r\n        if ($install.PendingAction -match \"REBOOT\"){\r\n            ${TSEnv:SMSTSRebootRequested} = $true\r\n        }\r\n    }\r\n    #$updates | Install-LSUpdate -Verbose\r\n} elseif ($LSUDrivers -eq $true) {\r\n    Write-Host -ForegroundColor Cyan \"Installing Driver Updates...\"\r\n    $Updates = $updates | Where-Object { $_.Type -eq 'Driver' }\r\n    foreach ($update in $Updates) {\r\n        $RunningCount++\r\n        $PercentComplete = [math]::Round(($RunningCount / $UpdateCount) * 100)\r\n        Write-Host \"Processing $($update.Title) - Percent Complete: $PercentComplete\"\r\n        Write-Progress -Activity \"Updating\" -Status \"Processing $($update.Title)\" -PercentComplete $PercentComplete\r\n        $install = Install-LSUpdate -Verbose -SaveBIOSUpdateInfoToRegistry -Package $update\r\n        if ($install.PendingAction -match \"REBOOT\"){\r\n            ${TSEnv:SMSTSRebootRequested} = $true\r\n        }\r\n    }\r\n} elseif ($LSUBIOS -eq $true) {\r\n    Write-Host -ForegroundColor Cyan \"Installing BIOS Updates...\"\r\n    $Updates = $updates | Where-Object { $_.Type -eq 'BIOS' }\r\n    foreach ($update in $Updates) {\r\n        $RunningCount++\r\n        $PercentComplete = [math]::Round(($RunningCount / $UpdateCount) * 100)\r\n        Write-Host \"Processing $($update.Title) - Percent Complete: $PercentComplete\"\r\n        Write-Progress -Activity \"Updating\" -Status \"Processing $($update.Title)\" -PercentComplete $PercentComplete\r\n        $install = Install-LSUpdate -Verbose -SaveBIOSUpdateInfoToRegistry -Package $update\r\n        if ($install.PendingAction -match \"REBOOT\"){\r\n            ${TSEnv:SMSTSRebootRequested} = $true\r\n        }\r\n    }\r\n} else {\r\n    Write-Host -ForegroundColor Yellow \"No updates selected for installation.\"\r\n}\r\n\r\nWrite-Host -ForegroundColor Green \"Lenovo updates completed.\"\r\n\r\n",
+          "type": "Script",
+          "contentItemPurpose": "Other",
+          "hidden": true,
+          "validations": [],
+          "dropdownOptions": []
+        }
+      ],
+      "validators": null,
+      "createdDate": 1785965241,
+      "lastModifiedDate": 1785965241
+    }
+  ],
+  "versionsCount": 0,
+  "createdDate": 1785965241,
+  "lastModifiedDate": 1785965241,
+  "readOnly": false,
+  "tags": null
+}

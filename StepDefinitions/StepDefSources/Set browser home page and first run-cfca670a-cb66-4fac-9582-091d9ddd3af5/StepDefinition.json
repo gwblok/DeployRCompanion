@@ -1,0 +1,92 @@
+{
+  "id": "cfca670a-cb66-4fac-9582-091d9ddd3af5",
+  "name": "Set browser home page and first run",
+  "description": "Sets the home and startup pages for Edge, Chrome and Firefox as defaults users can change, and skips their first-run welcome, import and promotion screens. Nothing is locked. Runs in Windows PE (after Apply OS) or the full OS.",
+  "readOnly": false,
+  "typeName": "SetBrowserDefaults",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "4d533fef-e9ba-43d2-83cd-de414d424dec",
+      "stepDefinitionId": "cfca670a-cb66-4fac-9582-091d9ddd3af5",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "BrowserHomePages",
+          "displayName": "Home pages",
+          "description": "URLs separated by commas; the first is the home page",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "BrowserStartup",
+          "displayName": "On startup",
+          "description": "What a new window opens",
+          "required": true,
+          "defaultValue": "HomePages",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "Home Pages",
+              "value": "HomePages"
+            },
+            {
+              "displayName": "Previous Session",
+              "value": "PreviousSession"
+            }
+          ]
+        },
+        {
+          "name": "BrowserQuietFirstRun",
+          "displayName": "Quiet first run",
+          "description": "No welcome, import or promotion screens",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "BrowserEdge",
+          "displayName": "Edge",
+          "description": "",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "BrowserChrome",
+          "displayName": "Chrome",
+          "description": "Put the step after Chrome is installed to skip its welcome screens",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "BrowserFirefox",
+          "displayName": "Firefox",
+          "description": "",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "SetBrowserDefaults.ps1",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1794880800,
+      "lastModifiedDate": 1794880800
+    }
+  ],
+  "createdDate": 1794880800,
+  "lastModifiedDate": 1794880800
+}

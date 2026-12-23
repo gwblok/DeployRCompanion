@@ -1,0 +1,83 @@
+{
+  "id": "e4d5c842-e345-424f-8bac-b4e4aba70482",
+  "name": "Configure autologon (Sysinternals)",
+  "description": "Configures Windows to sign in automatically using Sysinternals Autologon, which stores the password encrypted. Runs in the full OS.",
+  "readOnly": false,
+  "typeName": "Autologon",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "7ca1b17e-8198-4ed0-aaca-9c672b7168f8",
+      "stepDefinitionId": "e4d5c842-e345-424f-8bac-b4e4aba70482",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "AutologonUserName",
+          "displayName": "User name",
+          "description": "Account to sign in as, %Variables% allowed",
+          "required": true,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "AutologonDomain",
+          "displayName": "Domain",
+          "description": "Domain of the account, blank for a local account on this computer",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "AutologonSecretName",
+          "displayName": "Password secret name",
+          "description": "Name of a DeployR secret holding the password (preferred)",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "AutologonPassword",
+          "displayName": "Password",
+          "description": "Used when no secret name is set; shown in the console, never logged",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "AutologonCount",
+          "displayName": "Number of logons",
+          "description": "Stop after this many automatic logons, blank or 0 for no limit",
+          "required": false,
+          "defaultValue": "",
+          "type": "Number"
+        },
+        {
+          "name": "AutologonContent",
+          "displayName": "Autologon content",
+          "description": "Autologon per architecture (the Sysinternals Autologon content item)",
+          "required": true,
+          "defaultValue": "",
+          "type": "Content",
+          "contentItemPurpose": "Other"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "Autologon.ps1",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1794519941,
+      "lastModifiedDate": 1794519941
+    }
+  ],
+  "createdDate": 1794519941,
+  "lastModifiedDate": 1794519941
+}

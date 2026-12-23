@@ -1,0 +1,6 @@
+{
+  "id": "e4d5c842-e345-424f-8bac-b4e4aba70482",
+  "description": "Configures Windows to sign in automatically using Sysinternals Autologon, which stores the password encrypted. Runs in the full OS.",
+  "contributor": "Dr Alphaeus",
+  "testedWithDeployR": "1.4.2651.3300"
+}

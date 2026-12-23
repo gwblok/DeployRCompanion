@@ -1,0 +1,6 @@
+{
+  "id": "cfca670a-cb66-4fac-9582-091d9ddd3af5",
+  "description": "Sets the home and startup pages for Edge, Chrome and Firefox as defaults users can change, and skips their first-run welcome, import and promotion screens. Nothing is locked. Runs in Windows PE (after Apply OS) or the full OS.",
+  "contributor": "Dr Alphaeus",
+  "testedWithDeployR": "1.4.2651.3300"
+}

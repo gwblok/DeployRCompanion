@@ -10,11 +10,17 @@
     <Compile Include="..\..\Automation\*.cs" Link="Automation\%(Filename)%(Extension)" />
     <Compile Include="..\..\WinUI\Models.cs" Link="Models.cs" />
     <Compile Include="..\..\WinUI\SettingsStore.cs" Link="SettingsStore.cs" />
+    <Compile Include="..\..\WinUI\DataRootProtection.cs" Link="DataRootProtection.cs" />
     <Compile Include="..\..\WinUI\DeployRRegistryConnectionReader.cs" Link="DeployRRegistryConnectionReader.cs" />
     <Compile Include="..\..\WinUI\ServerConnectionDiagnostics.cs" Link="ServerConnectionDiagnostics.cs" />
     <Compile Include="..\..\WinUI\WorkerSession.cs" Link="WorkerSession.cs" />
+    <Compile Include="..\..\WinUI\CommandTrace.cs" Link="CommandTrace.cs" />
     <Compile Include="..\..\WinUI\OfficePackage.cs" Link="OfficePackage.cs" />
     <Compile Include="..\..\WinUI\ApplicationPackage.cs" Link="ApplicationPackage.cs" />
+    <Compile Include="..\..\WinUI\CompanionUpdate.cs" Link="CompanionUpdate.cs" />
+    <Compile Include="..\..\WinUI\DeploymentLogAnalysis.cs" Link="DeploymentLogAnalysis.cs" />
+    <Compile Include="..\..\WinUI\DeployRLog.cs" Link="DeployRLog.cs" />
+        <Compile Include="..\..\WinUI\DeploymentLogCatalog.cs" Link="DeploymentLogCatalog.cs" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
   </ItemGroup>
 </Project>

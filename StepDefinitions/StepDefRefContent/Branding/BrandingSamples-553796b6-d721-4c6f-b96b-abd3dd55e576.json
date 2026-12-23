@@ -1,0 +1,18 @@
+{
+  "id": "553796b6-d721-4c6f-b96b-abd3dd55e576",
+  "name": "BRANDING - Companion Samples",
+  "description": "Sample branding files for the DeployR Companion catalog: start2.bin and settings.dat (Start Menu Layout), lockscreen.png, Background.png and DefaultUserImage.png. Imported automatically with the steps that use it. Replace with your own content item; re-importing overwrites this one.",
+  "contentItemType": "Folder",
+  "contentItemPurpose": "Other",
+  "versions": [
+    {
+      "id": "81ec2116-ed28-4fdc-8fa2-f4bf0f91779e",
+      "contentItemId": "553796b6-d721-4c6f-b96b-abd3dd55e576",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "https://github.com/gwblok/DeployRCompanion/tree/main/StepDefinitions/StepDefRefContent/Branding",
+      "tags": []
+    }
+  ],
+  "tags": []
+}

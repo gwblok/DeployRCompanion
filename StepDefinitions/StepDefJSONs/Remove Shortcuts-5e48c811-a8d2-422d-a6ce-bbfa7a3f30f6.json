@@ -1,0 +1,114 @@
+{
+  "id": "5e48c811-a8d2-422d-a6ce-bbfa7a3f30f6",
+  "name": "Remove Shortcuts",
+  "description": "Removes shortcuts whose name, path or target matches the include patterns and not the exclude patterns, from the desktops, Start menus and Startup folders chosen, for all users and each user (Default too). Runs in Windows PE (after Apply OS) or the full OS.",
+  "readOnly": false,
+  "typeName": "RemoveShortcuts",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "a2ed3cc4-659c-411d-921c-c8a05d9917ce",
+      "stepDefinitionId": "5e48c811-a8d2-422d-a6ce-bbfa7a3f30f6",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "ShortcutsInclude",
+          "displayName": "Include (Regex)",
+          "description": "Shortcuts to remove, one regex per line, tried on the name, the path in the folder and the target",
+          "required": true,
+          "defaultValue": "",
+          "type": "LargeText"
+        },
+        {
+          "name": "ShortcutsExclude",
+          "displayName": "Exclude (Regex)",
+          "description": "Shortcuts to keep even when they match Include, one regex per line",
+          "required": false,
+          "defaultValue": "",
+          "type": "LargeText"
+        },
+        {
+          "name": "ShortcutsPublicDesktop",
+          "displayName": "Public Desktop",
+          "description": "The desktop every user shares",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "ShortcutsUserDesktops",
+          "displayName": "User Desktops",
+          "description": "Each user's own desktop, Default too",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "ShortcutsAllUsersStartMenu",
+          "displayName": "All Users Start Menu",
+          "description": "The Start menu programs every user shares, without Startup",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "ShortcutsUserStartMenus",
+          "displayName": "User Start Menus",
+          "description": "Each user's own Start menu programs, Default too, without Startup",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "ShortcutsAllUsersStartup",
+          "displayName": "All Users Startup",
+          "description": "The Startup folder every user shares",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "ShortcutsUserStartup",
+          "displayName": "User Startup",
+          "description": "Each user's own Startup folder, Default too",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "ShortcutsPreviewOnly",
+          "displayName": "Preview Only",
+          "description": "Log what would be removed without removing anything",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "ShortcutsContinueOnError",
+          "displayName": "Continue on Error",
+          "description": "A shortcut that can't be removed is a warning, and the rest are still removed",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "Write-Host \"Remove shortcuts\"\r\n\r\nImport-Module DeployR.Utility\r\n\r\n$ErrorActionPreference = \"Stop\"\r\n\r\n# Drive letters.  Change them here; everything below is built from these.\r\n$osDrive = \"S:\"   # Applied OS in Windows PE, when DeployR's OSDTargetSystemDrive variable isn't set\r\n\r\n$shortcutExtensions = \".lnk\", \".url\"\r\n\r\n# One regular expression per line, case-insensitive; blank lines and lines starting with # are ignored\r\nfunction Get-Patterns($text, $label) {\r\n\t$patterns = New-Object -TypeName 'System.Collections.Generic.List[System.Text.RegularExpressions.Regex]'\r\n\tforeach ($line in \"$text\" -split \"\\r?\\n\") {\r\n\t\t$pattern = $line.Trim()\r\n\t\tif ($pattern -eq \"\" -or $pattern.StartsWith(\"#\")) {\r\n\t\t\tcontinue\r\n\t\t}\r\n\t\ttry {\r\n\t\t\t$patterns.Add((New-Object -TypeName 'System.Text.RegularExpressions.Regex' -ArgumentList $pattern, ([System.Text.RegularExpressions.RegexOptions]::IgnoreCase)))\r\n\t\t} catch {\r\n\t\t\tthrow \"$label pattern '$pattern' is not a valid regular expression: $($_.Exception.InnerException.Message)\"\r\n\t\t}\r\n\t}\r\n\treturn , $patterns\r\n}\r\n\r\n# The first pattern matching any of the texts, described for the log (\"'Edge' on its name\"), or $null\r\nfunction Find-Match($patterns, $texts) {\r\n\tforeach ($pattern in $patterns) {\r\n\t\tforeach ($label in $texts.Keys) {\r\n\t\t\t$text = $texts[$label]\r\n\t\t\tif (-not [string]::IsNullOrEmpty($text) -and $pattern.IsMatch($text)) {\r\n\t\t\t\treturn \"'$pattern' on its $label\"\r\n\t\t\t}\r\n\t\t}\r\n\t}\r\n\treturn $null\r\n}\r\n\r\n#\r\n# The options\r\n#\r\n\r\n$includePatterns = Get-Patterns ${TSEnv:ShortcutsInclude} \"Include\"\r\n$excludePatterns = Get-Patterns ${TSEnv:ShortcutsExclude} \"Exclude\"\r\nif ($includePatterns.Count -eq 0) {\r\n\tthrow \"No include patterns: put one regular expression per line.\"\r\n}\r\n$previewOnly = ${TSEnv:ShortcutsPreviewOnly} -ieq \"true\"\r\n$continueOnError = ${TSEnv:ShortcutsContinueOnError} -ieq \"true\"\r\n\r\n# The folders to look in; the desktops are on unless turned off, the rest off unless turned on\r\n$publicDesktopOn = ${TSEnv:ShortcutsPublicDesktop} -ine \"false\"\r\n$userDesktopsOn = ${TSEnv:ShortcutsUserDesktops} -ine \"false\"\r\n$allUsersStartMenuOn = ${TSEnv:ShortcutsAllUsersStartMenu} -ieq \"true\"\r\n$userStartMenusOn = ${TSEnv:ShortcutsUserStartMenus} -ieq \"true\"\r\n$allUsersStartupOn = ${TSEnv:ShortcutsAllUsersStartup} -ieq \"true\"\r\n$userStartupOn = ${TSEnv:ShortcutsUserStartup} -ieq \"true\"\r\nif (-not ($publicDesktopOn -or $userDesktopsOn -or $allUsersStartMenuOn -or $userStartMenusOn -or $allUsersStartupOn -or $userStartupOn)) {\r\n\tthrow \"No folders chosen: turn on at least one of the desktops, Start menus or Startup folders.\"\r\n}\r\nWrite-Host \"Include patterns: $($includePatterns.Count), exclude patterns: $($excludePatterns.Count)\"\r\n\r\n#\r\n# Where: the applied OS in Windows PE, otherwise the running OS\r\n#\r\n\r\n$offline = Test-Path \"HKLM:\\System\\CurrentControlSet\\Control\\MiniNT\"\r\nif ($offline) {\r\n\t$targetDrive = ${TSEnv:OSDTargetSystemDrive}\r\n\tif ([string]::IsNullOrWhiteSpace($targetDrive)) {\r\n\t\t$targetDrive = $osDrive\r\n\t}\r\n\t# Accept S, S: or S:\\ and use S:\r\n\t$targetDrive = $targetDrive.Trim().TrimEnd(\"\\\").TrimEnd(\":\") + \":\"\r\n\tif (-not (Test-Path -Path \"$targetDrive\\Windows\\System32\" -PathType Container)) {\r\n\t\tthrow \"No applied OS found at $targetDrive. Put this step after Apply OS.\"\r\n\t}\r\n\t$publicDesktop = \"$targetDrive\\Users\\Public\\Desktop\"\r\n\t$commonStartMenu = \"$targetDrive\\ProgramData\\Microsoft\\Windows\\Start Menu\"\r\n\tWrite-Host \"Windows PE detected, removing shortcuts from the applied OS at $targetDrive\"\r\n} else {\r\n\t$publicDesktop = [System.Environment]::GetFolderPath(\"CommonDesktopDirectory\")\r\n\t$commonStartMenu = [System.Environment]::GetFolderPath(\"CommonStartMenu\")\r\n}\r\nif ($previewOnly) {\r\n\tWrite-Host \"Preview only, nothing will be removed\"\r\n}\r\n\r\n# Each user profile, and Default (which new users are copied from): its name and folder\r\nfunction Get-UserProfiles {\r\n\t$profiles = New-Object -TypeName 'System.Collections.Generic.List[System.Object]'\r\n\tif ($offline) {\r\n\t\t# An applied image: the profile folders it has (Default, and any captured with it)\r\n\t\tforeach ($folder in Get-ChildItem -Path \"$targetDrive\\Users\" -Directory -Force -ErrorAction SilentlyContinue | Sort-Object -Property Name) {\r\n\t\t\tif (Test-Path -LiteralPath (Join-Path -Path $folder.FullName -ChildPath \"NTUSER.DAT\") -PathType Leaf) {\r\n\t\t\t\t$profiles.Add([pscustomobject]@{ Name = $folder.Name; Path = $folder.FullName })\r\n\t\t\t}\r\n\t\t}\r\n\t\treturn , $profiles\r\n\t}\r\n\t$profileList = \"HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\"\r\n\t$defaultProfile = [System.Environment]::ExpandEnvironmentVariables((Get-ItemProperty -Path $profileList -Name Default).Default)\r\n\t$profiles.Add([pscustomobject]@{ Name = \"Default\"; Path = $defaultProfile })\r\n\tforeach ($key in Get-ChildItem -Path $profileList) {\r\n\t\t# Accounts people sign in with: local and domain (S-1-5-21-...) and Microsoft Entra ID (S-1-12-1-...)\r\n\t\tif ($key.PSChildName -notmatch '^S-1-(5-21|12-1)-[\\d-]+$') {\r\n\t\t\tcontinue\r\n\t\t}\r\n\t\t$path = [System.Environment]::ExpandEnvironmentVariables(\"$($key.GetValue(\"ProfileImagePath\"))\")\r\n\t\tif ($path -ne \"\" -and (Test-Path -LiteralPath $path -PathType Container)) {\r\n\t\t\t$profiles.Add([pscustomobject]@{ Name = Split-Path -Path $path -Leaf; Path = $path })\r\n\t\t}\r\n\t}\r\n\treturn , $profiles\r\n}\r\n\r\n# The folders, in order: the shared ones, then each profile's\r\n$locations = New-Object -TypeName 'System.Collections.Generic.List[System.Object]'\r\nfunction Add-Location($label, $root, $isStartMenu) {\r\n\t$locations.Add([pscustomobject]@{ Label = $label; Root = $root.TrimEnd(\"\\\"); IsStartMenu = $isStartMenu })\r\n}\r\nif ($publicDesktopOn) {\r\n\tAdd-Location \"Public Desktop\" $publicDesktop $false\r\n}\r\nif ($allUsersStartMenuOn) {\r\n\tAdd-Location \"All Users Start Menu\" $commonStartMenu $true\r\n}\r\nif ($allUsersStartupOn) {\r\n\tAdd-Location \"All Users Startup\" \"$commonStartMenu\\Programs\\Startup\" $false\r\n}\r\nif ($userDesktopsOn -or $userStartMenusOn -or $userStartupOn) {\r\n\t$userProfiles = Get-UserProfiles\r\n\tforeach ($userProfile in $userProfiles) {\r\n\t\t$startMenu = \"$($userProfile.Path)\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\"\r\n\t\tif ($userDesktopsOn) {\r\n\t\t\tAdd-Location \"$($userProfile.Name): Desktop\" \"$($userProfile.Path)\\Desktop\" $false\r\n\t\t}\r\n\t\tif ($userStartMenusOn) {\r\n\t\t\tAdd-Location \"$($userProfile.Name): Start Menu\" $startMenu $true\r\n\t\t}\r\n\t\tif ($userStartupOn) {\r\n\t\t\tAdd-Location \"$($userProfile.Name): Startup\" \"$startMenu\\Programs\\Startup\" $false\r\n\t\t}\r\n\t}\r\n}\r\n\r\n#\r\n# Shortcut targets: what a .lnk starts (with its arguments), or the address in a .url\r\n#\r\n\r\n$shell = $null\r\ntry {\r\n\t$shell = New-Object -ComObject WScript.Shell\r\n} catch {\r\n\tWrite-Host \"Shortcut targets can't be read here (no Windows Script Host), so patterns are tried on names and paths only\"\r\n}\r\n\r\nfunction Get-ShortcutTarget($file) {\r\n\ttry {\r\n\t\tif ($file.Extension -ieq \".url\") {\r\n\t\t\tforeach ($line in [System.IO.File]::ReadAllLines($file.FullName)) {\r\n\t\t\t\tif ($line -match '^\\s*URL\\s*=\\s*(.+)$') {\r\n\t\t\t\t\treturn $Matches[1].Trim()\r\n\t\t\t\t}\r\n\t\t\t}\r\n\t\t\treturn \"\"\r\n\t\t}\r\n\t\tif ($null -eq $shell) {\r\n\t\t\treturn \"\"\r\n\t\t}\r\n\t\t$link = $shell.CreateShortcut($file.FullName)\r\n\t\ttry {\r\n\t\t\treturn \"$($link.TargetPath) $($link.Arguments)\".Trim()\r\n\t\t} finally {\r\n\t\t\t$null = [System.Runtime.InteropServices.Marshal]::ReleaseComObject($link)\r\n\t\t}\r\n\t} catch {\r\n\t\treturn \"\"\r\n\t}\r\n}\r\n\r\n#\r\n# Remove the matching shortcuts from each folder\r\n#\r\n\r\n$removed = 0\r\n$matched = 0\r\n$seen = 0\r\n$failures = New-Object -TypeName 'System.Collections.Generic.List[System.String]'\r\n\r\nfunction Register-Failure($message, $item) {\r\n\tif (-not $continueOnError) {\r\n\t\tthrow $message\r\n\t}\r\n\tWrite-Warning $message\r\n\t$failures.Add($item)\r\n}\r\n\r\nforeach ($location in $locations) {\r\n\tif (-not (Test-Path -LiteralPath $location.Root -PathType Container)) {\r\n\t\tcontinue\r\n\t}\r\n\t# The Start menu's own Startup folder has its own choice\r\n\t$startupFolder = \"$($location.Root)\\Programs\\Startup\\\"\r\n\t$files = Get-ChildItem -LiteralPath $location.Root -Recurse -File -Force -ErrorAction SilentlyContinue |\r\n\t\tWhere-Object { $_.Extension -in $shortcutExtensions -and -not ($location.IsStartMenu -and $_.FullName.StartsWith($startupFolder, [System.StringComparison]::OrdinalIgnoreCase)) } |\r\n\t\tSort-Object -Property FullName\r\n\t$emptied = New-Object -TypeName 'System.Collections.Generic.HashSet[System.String]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)\r\n\tforeach ($file in $files) {\r\n\t\t$seen++\r\n\t\t$relative = $file.FullName.Substring($location.Root.Length + 1)\r\n\t\t$texts = [ordered]@{\r\n\t\t\tname   = [System.IO.Path]::GetFileNameWithoutExtension($file.Name)\r\n\t\t\tpath   = $relative.Substring(0, $relative.Length - $file.Extension.Length)\r\n\t\t\ttarget = Get-ShortcutTarget $file\r\n\t\t}\r\n\t\t$included = Find-Match $includePatterns $texts\r\n\t\tif ($null -eq $included) {\r\n\t\t\tcontinue\r\n\t\t}\r\n\t\t$excluded = Find-Match $excludePatterns $texts\r\n\t\tif ($null -ne $excluded) {\r\n\t\t\tWrite-Host \"$($location.Label): keeping $relative (excluded by $excluded)\"\r\n\t\t\tcontinue\r\n\t\t}\r\n\t\t$matched++\r\n\t\tif ($previewOnly) {\r\n\t\t\tWrite-Host \"$($location.Label): would remove $relative (matched $included)\"\r\n\t\t\tcontinue\r\n\t\t}\r\n\t\ttry {\r\n\t\t\tRemove-Item -LiteralPath $file.FullName -Force\r\n\t\t\tWrite-Host \"$($location.Label): removed $relative (matched $included)\"\r\n\t\t\t$removed++\r\n\t\t\t$null = $emptied.Add($file.DirectoryName)\r\n\t\t} catch {\r\n\t\t\tRegister-Failure \"$($location.Label): unable to remove $relative`: $($_.Exception.Message)\" \"$($location.Label)\\$relative\"\r\n\t\t}\r\n\t}\r\n\r\n\t# Folders this run emptied, deepest first, up to (never including) the folder itself, Programs or Startup\r\n\t$keep = New-Object -TypeName 'System.Collections.Generic.HashSet[System.String]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)\r\n\t\t$null = $keep.Add($location.Root)\r\n\t\t$null = $keep.Add(\"$($location.Root)\\Programs\")\r\n\t\t$null = $keep.Add(\"$($location.Root)\\Programs\\Startup\")\r\n\tforeach ($folder in $emptied | Sort-Object -Property Length -Descending) {\r\n\t\t$current = $folder\r\n\t\twhile ($current.StartsWith(\"$($location.Root)\\\", [System.StringComparison]::OrdinalIgnoreCase) -and -not $keep.Contains($current) -and (Test-Path -LiteralPath $current -PathType Container)) {\r\n\t\t\t$left = Get-ChildItem -LiteralPath $current -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ine \"desktop.ini\" }\r\n\t\t\tif ($null -ne $left) {\r\n\t\t\t\tbreak\r\n\t\t\t}\r\n\t\t\ttry {\r\n\t\t\t\tRemove-Item -LiteralPath $current -Recurse -Force\r\n\t\t\t\tWrite-Host \"$($location.Label): removed the folder $($current.Substring($location.Root.Length + 1)), now empty\"\r\n\t\t\t} catch {\r\n\t\t\t\tWrite-Warning \"$($location.Label): unable to remove the empty folder $current`: $($_.Exception.Message)\"\r\n\t\t\t\tbreak\r\n\t\t\t}\r\n\t\t\t$current = Split-Path -Path $current -Parent\r\n\t\t}\r\n\t}\r\n}\r\n\r\nif ($null -ne $shell) {\r\n\t$null = [System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell)\r\n}\r\n\r\nif ($previewOnly) {\r\n\tWrite-Host \"Preview complete: $matched of $seen shortcut(s) would be removed\"\r\n} elseif ($failures.Count -gt 0) {\r\n\tWrite-Warning \"Removed $removed of $seen shortcut(s); $($failures.Count) could not be removed: $($failures -join ', ')\"\r\n} else {\r\n\tWrite-Host \"Removed $removed of $seen shortcut(s)\"\r\n}\r\n$global:LASTEXITCODE = 0\r\n",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1796664017,
+      "lastModifiedDate": 1796664017
+    }
+  ],
+  "createdDate": 1796664017,
+  "lastModifiedDate": 1796664017
+}

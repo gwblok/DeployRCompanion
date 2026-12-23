@@ -53,6 +53,21 @@ public sealed class AutomationJob
         }
     }
 
+    /// <summary>
+    /// True when <paramref name="configurationHash"/> was recorded for this configuration. The first scheduling build
+    /// (2026-12-14) hashed jobs without SourceRepo, version handling or status, so its verification still applies
+    /// while those settings keep the values that build implied: blank SourceRepo, Append and In Development.
+    /// </summary>
+    public bool MatchesFingerprint(string configurationHash)
+    {
+        if (configurationHash == Fingerprint) return true;
+        if (configurationHash.Length == 0 || SourceRepo.Length > 0 || VersionMode != "Append" || VersionStatus != "In Development") return false;
+        var legacy = JsonSerializer.Serialize(
+            new { Id, Revision, Name, Server, RunnerPath, Frequency, DayOfWeek, Hour, Minute, RetentionDays, Applications },
+            CompanionJson.Options);
+        return configurationHash == Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(legacy)));
+    }
+
     public void Validate(bool requireRunner = true)
     {
         AutomationStore.ValidateId(Id);
@@ -64,7 +79,8 @@ public sealed class AutomationJob
         if (!Uri.TryCreate(Server, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
             uri.UserInfo.Length > 0 || uri.AbsolutePath != "/" || uri.Query.Length > 0 || uri.Fragment.Length > 0)
             throw new InvalidDataException("The local DeployR server must have an HTTPS root URL.");
-        if (requireRunner && (!Path.IsPathFullyQualified(RunnerPath) || Path.GetFileName(RunnerPath) != "DeployRMarket.Runner.exe"))
+        if (requireRunner && (!Path.IsPathFullyQualified(RunnerPath) ||
+            Path.GetFileName(RunnerPath) != AutomationEnvironment.RunnerFileName))
             throw new InvalidDataException("The installed automation runner is missing.");
         if (Frequency is not ("Daily" or "Weekly") || DayOfWeek is < 0 or > 6 ||
             Hour is < 0 or > 23 || Minute is < 0 or > 59 || RetentionDays is < 1 or > 365)
@@ -73,7 +89,7 @@ public sealed class AutomationJob
             throw new InvalidDataException("Choose Append or Overwrite for content version handling.");
         if (VersionStatus is not ("In Development" or "Active"))
             throw new InvalidDataException("Choose In Development or Active for uploaded version status.");
-        if (Applications is null || Applications.Count is < 1 or > 9)
+        if (Applications is null || Applications.Count < 1 || Applications.Count > ApplicationPackage.Catalog.Length)
             throw new InvalidDataException("Select at least one supported application.");
         foreach (var binding in Applications)
         {

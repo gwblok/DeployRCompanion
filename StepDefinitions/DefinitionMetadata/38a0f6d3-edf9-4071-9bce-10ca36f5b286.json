@@ -1,0 +1,6 @@
+{
+  "id": "38a0f6d3-edf9-4071-9bce-10ca36f5b286",
+  "description": "Installs DesktopInfo with a Startup shortcut for all users, or launches it now in Windows PE or the full OS without waiting.",
+  "contributor": "Dr Alphaeus",
+  "testedWithDeployR": "1.4.2651.3300"
+}

@@ -10,6 +10,8 @@ namespace DeployRCompanion;
 
 public sealed partial class MainWindow
 {
+    private const string EnrollmentTokenId = "00000000-0000-0000-0000-000000000007";
+
     public sealed class TransferItem
     {
         public string Id { get; set; } = "";
@@ -398,6 +400,8 @@ public sealed partial class MainWindow
             {
                 var item = node as JsonObject ?? throw new InvalidDataException("The prepared export contains an invalid item.");
                 var builtIn = item["builtIn"]?.GetValue<bool>() ?? false;
+                if (TransferText(item, "type") == "ContentItem" && TransferText(item, "id").Equals(EnrollmentTokenId, StringComparison.OrdinalIgnoreCase))
+                    return ($"Not exported: enrollment token ({EnrollmentTokenId}). Configure it separately on the destination.", false);
                 return ($"{(builtIn ? "Required built-in (not exported)" : "Export")}: {TransferText(item, "type")} - {TransferText(item, "name")} ({TransferText(item, "id")})", builtIn);
             }).ToArray();
             var text = $"Source: {source}\nDestination folder: {destination}\n\n" +
@@ -413,7 +417,8 @@ public sealed partial class MainWindow
                 new { server = source, settings.ModulePath, planPath, destination, confirmed = true }, token);
             var folder = TransferText(exported, "folder");
             if (!Directory.Exists(folder)) throw new InvalidDataException("The export folder is not accessible.");
-            Notify("Export complete", $"Saved to {folder}. Staging retained at {planPath}.", InfoBarSeverity.Success);
+            var tokenNote = plannedKeys.Contains($"ContentItem/{EnrollmentTokenId}") ? " Enrollment tokens are not exported." : "";
+            Notify("Export complete", $"Saved to {folder}. Staging retained at {planPath}.{tokenNote}", InfoBarSeverity.Success);
             return;
         }
 
@@ -445,14 +450,19 @@ public sealed partial class MainWindow
                 throw new InvalidDataException("The destination review contains an unexpected or duplicate item.");
             if (builtIn)
             {
+                var enrollmentToken = type == "ContentItem" && id.Equals(EnrollmentTokenId, StringComparison.OrdinalIgnoreCase);
                 if (!dependency || !readOnly || type is not ("ContentItem" or "StepDefinition") ||
-                    !((action == "Reuse" && conflict == "BuiltInAvailable") || (action == "Skip" && conflict == "BuiltInUnavailable")))
+                    !((action == "Reuse" && conflict == "BuiltInAvailable" && !enrollmentToken) ||
+                      (action == "Skip" && conflict == "BuiltInUnavailable" && !enrollmentToken) ||
+                      (action == "Omit" && conflict == "EnrollmentTokenExcluded" && enrollmentToken)))
                     throw new InvalidDataException("The destination returned an invalid built-in dependency.");
                 var reason = item["reason"]?.GetValue<string>() ?? "";
-                if (action == "Skip" && string.IsNullOrWhiteSpace(reason))
+                if (action is "Skip" or "Omit" && string.IsNullOrWhiteSpace(reason))
                     throw new InvalidDataException("The destination omitted the reason for an unavailable built-in dependency.");
                 decisions.Add(new { key, action, stateToken });
-                reviewLines.Add((action == "Reuse"
+                reviewLines.Add((action == "Omit"
+                    ? $"Not transferred: {name} ({id}) - {reason}"
+                    : action == "Reuse"
                     ? $"Use destination built-in: {type} - {name} ({id})"
                     : $"Unavailable built-in: {type} - {name} ({id}) - {reason} Dependent items will be blocked.", action == "Reuse"));
                 continue;
@@ -478,10 +488,17 @@ public sealed partial class MainWindow
                         var existing = node as JsonObject ?? throw new InvalidDataException("Invalid destination name conflict.");
                         return $"{TransferText(existing, "name")} ({TransferText(existing, "id")})";
                     }));
-                    var choice = await ShowTransferDialogAsync("Review destination name conflict",
-                        $"{type}: {name}\nSource ID: {id}\n\nThe destination has the same name with a different ID:\n{conflicts}\n\n" +
-                        "This item cannot safely overwrite or duplicate that item. Skip it or cancel and resolve the conflict on the destination. " +
-                        "Skipping a required dependency blocks its dependents.", "Skip");
+                    // A reason means the other items are in this transfer's selection, not on the destination.
+                    var duplicateReason = item["reason"]?.GetValue<string>() ?? "";
+                    var choice = string.IsNullOrWhiteSpace(duplicateReason)
+                        ? await ShowTransferDialogAsync("Review destination name conflict",
+                            $"{type}: {name}\nSource ID: {id}\n\nThe destination has the same name with a different ID:\n{conflicts}\n\n" +
+                            "This item cannot safely overwrite or duplicate that item. Skip it or cancel and resolve the conflict on the destination. " +
+                            "Skipping a required dependency blocks its dependents.", "Skip")
+                        : await ShowTransferDialogAsync("Review duplicate name in this transfer",
+                            $"{type}: {name}\nSource ID: {id}\n\n{duplicateReason}\nOther selected items with this name:\n{conflicts}\n\n" +
+                            "Skip it, or cancel and rename the duplicates on the source so each name is unique. " +
+                            "Skipping a required dependency blocks its dependents.", "Skip");
                     if (choice != ContentDialogResult.Primary) { Notify("Transfer cancelled", $"No destination changes were made. Staging retained at {planPath}.", InfoBarSeverity.Informational); return; }
                     action = "Skip";
                 }
@@ -525,15 +542,18 @@ public sealed partial class MainWindow
             var key = TransferText(item, "key");
             var status = TransferText(item, "status");
             if (!reviewedKeys.Contains(key) || !resultKeys.Add(key) ||
-                status is not ("Applied" or "Reused" or "Skipped" or "Blocked" or "Failed"))
+                status is not ("Applied" or "Reused" or "NotTransferred" or "Skipped" or "Blocked" or "Failed") ||
+                (status == "NotTransferred" && !key.Equals($"ContentItem/{EnrollmentTokenId}", StringComparison.OrdinalIgnoreCase)) ||
+                (status is "Applied" or "Reused" && key.Equals($"ContentItem/{EnrollmentTokenId}", StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidDataException($"The destination returned an invalid result. Inspect the destination and staging at {planPath}.");
             resultStatuses.Add(status);
             var error = item["error"]?.GetValue<string>();
-            return $"{status}: {key}{(string.IsNullOrWhiteSpace(error) ? "" : $" - {error}")}";
+            var note = item["note"]?.GetValue<string>();
+            return $"{status}: {key}{(string.IsNullOrWhiteSpace(error) ? "" : $" - {error}")}{(string.IsNullOrWhiteSpace(note) ? "" : $" - {note}")}";
         }).ToArray();
         var succeeded = result["success"]!.GetValue<bool>();
         var retained = result["stagingRetained"]!.GetValue<bool>();
-        if (!resultKeys.SetEquals(reviewedKeys) || succeeded != resultStatuses.All(status => status is "Applied" or "Reused"))
+        if (!resultKeys.SetEquals(reviewedKeys) || succeeded != resultStatuses.All(status => status is "Applied" or "Reused" or "NotTransferred"))
             throw new InvalidDataException($"The destination returned an inconsistent result. Inspect the destination and staging at {planPath}.");
         var detail = string.Join("\n", lines);
         if (retained) detail += $"\nStaging retained at {planPath}.";
@@ -541,7 +561,8 @@ public sealed partial class MainWindow
         if (!string.IsNullOrWhiteSpace(cleanupWarning)) detail += $"\n{cleanupWarning}";
         ActivityBox.Text += $"\nTransfer results:\n{detail}";
         Notify(succeeded ? "Transfer complete" : "Transfer incomplete",
-            succeeded ? (retained ? $"Items transferred. {cleanupWarning}" : "Items transferred successfully. Refresh the destination list to see changes.") :
+            succeeded ? (retained ? $"Items transferred. {cleanupWarning}" : "Items transferred successfully. Refresh the destination list to see changes.") +
+                (resultStatuses.Contains("NotTransferred") ? " Enrollment tokens are not transferred." : "") :
             $"Some items were skipped, blocked, or failed. The destination may be partially changed. Review Activity and staging at {planPath}.",
             succeeded && !retained ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
     }

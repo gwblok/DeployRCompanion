@@ -35,18 +35,41 @@ public sealed class WorkerSession(string workerPath, string dataRoot, bool conta
             await process.StandardInput.FlushAsync(cancellationToken);
             var completionPath = Path.Combine(run, "completion.json");
             var activityPath = Path.Combine(run, "activity.log");
-            while (!File.Exists(completionPath))
+            var trace = new CommandTraceReader(Path.Combine(run, "commands.log"), action);
+            var traced = false;
+            void PublishTrace()
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (process.HasExited)
-                    throw new WorkerUnavailableException($"The PowerShell worker exited. {RecentOutput()}");
-                await ReportActivityAsync(activityPath, progress, cancellationToken);
-                await Task.Delay(200, cancellationToken);
+                var fresh = trace.ReadNew();
+                if (fresh.Count == 0) return;
+                traced = true;
+                CommandTraceHub.Publish(fresh);
             }
-            await ReportActivityAsync(activityPath, progress, cancellationToken);
+            try
+            {
+                while (!File.Exists(completionPath))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (process.HasExited)
+                        throw new WorkerUnavailableException($"The PowerShell worker exited. {RecentOutput()}");
+                    await ReportActivityAsync(activityPath, progress, cancellationToken);
+                    PublishTrace();
+                    await Task.Delay(200, cancellationToken);
+                }
+                await ReportActivityAsync(activityPath, progress, cancellationToken);
+                PublishTrace();
+            }
+            catch (Exception exception) when (traced)
+            {
+                var text = exception is OperationCanceledException ? "Cancelled." : $"Stopped: {exception.Message}";
+                CommandTraceHub.Publish([new CommandTraceEntry(DateTimeOffset.Now, "Result", text, "", action)]);
+                throw;
+            }
             var completion = JsonSerializer.Deserialize<WorkerCompletion>(
                 await File.ReadAllTextAsync(completionPath, cancellationToken), CompanionJson.Options)
                 ?? throw new InvalidDataException("The worker returned an empty completion.");
+            if (traced)
+                CommandTraceHub.Publish([new CommandTraceEntry(DateTimeOffset.Now, "Result",
+                    completion.Success ? "Completed." : $"Failed: {completion.ErrorMessage}", "", action)]);
             JsonObject? result = null;
             if (completion.Success)
             {
@@ -84,11 +107,16 @@ public sealed class WorkerSession(string workerPath, string dataRoot, bool conta
             if (!process.Start()) throw new WorkerUnavailableException("Could not start the PowerShell worker.");
             processJob?.Add(process);
         }
-        catch (System.ComponentModel.Win32Exception exception)
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or WorkerUnavailableException)
         {
+            // Never leave a half-started process behind; the next call would otherwise hit HasExited on it.
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
             process.Dispose();
             process = null;
-            throw new WorkerUnavailableException($"PowerShell 7 (pwsh.exe) could not start. Install PowerShell 7 and check PATH. {exception.Message}");
+            if (exception is WorkerUnavailableException) throw;
+            throw new WorkerUnavailableException(exception is System.ComponentModel.Win32Exception
+                ? $"PowerShell 7 (pwsh.exe) could not start. Install PowerShell 7 and check PATH. {exception.Message}"
+                : $"The PowerShell worker could not be started. {exception.Message}");
         }
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
@@ -138,7 +166,10 @@ public sealed class WorkerSession(string workerPath, string dataRoot, bool conta
 
     public void Dispose()
     {
+        // Dispose often runs while a cancellation is propagating; a failed stop must not replace that exception.
+        // Disposing the process job (when present) still terminates the contained worker tree.
         try { Stop(); }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
         finally { processJob?.Dispose(); }
     }
 }

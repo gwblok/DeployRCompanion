@@ -36,11 +36,14 @@
     <Compile Include="..\Automation\*.cs" Link="Automation\%(Filename)%(Extension)" />
     <Content Include="..\CompanionWorker.ps1" Link="Worker\CompanionWorker.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\CompanionTransfer.ps1" Link="Worker\CompanionTransfer.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\CompanionStepContribution.ps1" Link="Worker\CompanionStepContribution.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\CompanionTaskSequenceRefresh.ps1" Link="Worker\CompanionTaskSequenceRefresh.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\CompanionBackup.ps1" Link="Worker\CompanionBackup.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\CompanionTroubleshooting.ps1" Link="Worker\CompanionTroubleshooting.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\CompanionClient.ps1" Link="Worker\CompanionClient.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\CompanionCommandTrace.ps1" Link="Worker\CompanionCommandTrace.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\CompanionProductUpdates.ps1" Link="Worker\CompanionProductUpdates.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\CompanionStifleRClient.ps1" Link="Worker\CompanionStifleRClient.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\CompanionWinPEDrivers.ps1" Link="Worker\CompanionWinPEDrivers.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="..\Migrate-CompanionData.ps1" Link="Migrate-CompanionData.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

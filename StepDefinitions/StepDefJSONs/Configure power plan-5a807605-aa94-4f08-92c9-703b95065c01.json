@@ -1,0 +1,284 @@
+{
+  "id": "5a807605-aa94-4f08-92c9-703b95065c01",
+  "name": "Configure power plan",
+  "description": "Changes the settings of a power plan in place (no new plan is created), such as the lid close action and screen and sleep timeouts. Runs in the full OS.",
+  "readOnly": false,
+  "typeName": "PowerPlan",
+  "tags": [
+    "Windows"
+  ],
+  "versions": [
+    {
+      "id": "7bc6a04d-efec-43bf-966d-6dc4f71d647b",
+      "stepDefinitionId": "5a807605-aa94-4f08-92c9-703b95065c01",
+      "versionNo": 1,
+      "status": "Active",
+      "description": "Initial version",
+      "options": [
+        {
+          "name": "PowerPlan",
+          "displayName": "Power plan",
+          "description": "The plan to change",
+          "required": true,
+          "defaultValue": "Active",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "Active plan",
+              "value": "Active"
+            },
+            {
+              "displayName": "Balanced",
+              "value": "381b4222-f694-41f0-9685-ff5bb260df2e"
+            },
+            {
+              "displayName": "High performance",
+              "value": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
+            },
+            {
+              "displayName": "Power saver",
+              "value": "a1841308-3541-4fab-bc81-f71556f20b4a"
+            },
+            {
+              "displayName": "Ultimate Performance",
+              "value": "e9a42b02-d5df-448d-aa00-03f14749eb61"
+            },
+            {
+              "displayName": "Custom GUID",
+              "value": "Custom"
+            }
+          ]
+        },
+        {
+          "name": "PowerPlanCustomGuid",
+          "displayName": "Custom plan GUID",
+          "description": "Used when Power plan is Custom GUID",
+          "required": false,
+          "defaultValue": "",
+          "type": "Text"
+        },
+        {
+          "name": "PowerActivate",
+          "displayName": "Make it the active plan",
+          "description": "Active once the task sequence ends (DeployR uses High performance until then)",
+          "required": true,
+          "defaultValue": "true",
+          "type": "Boolean"
+        },
+        {
+          "name": "PowerLidCloseAC",
+          "displayName": "Lid close action (plugged in)",
+          "description": "What closing the lid does",
+          "required": true,
+          "defaultValue": "DoNothing",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "Unchanged",
+              "value": "Unchanged"
+            },
+            {
+              "displayName": "Do nothing",
+              "value": "DoNothing"
+            },
+            {
+              "displayName": "Sleep",
+              "value": "Sleep"
+            },
+            {
+              "displayName": "Hibernate",
+              "value": "Hibernate"
+            },
+            {
+              "displayName": "Shut down",
+              "value": "ShutDown"
+            }
+          ]
+        },
+        {
+          "name": "PowerLidCloseDC",
+          "displayName": "Lid close action (on battery)",
+          "description": "What closing the lid does",
+          "required": true,
+          "defaultValue": "DoNothing",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "Unchanged",
+              "value": "Unchanged"
+            },
+            {
+              "displayName": "Do nothing",
+              "value": "DoNothing"
+            },
+            {
+              "displayName": "Sleep",
+              "value": "Sleep"
+            },
+            {
+              "displayName": "Hibernate",
+              "value": "Hibernate"
+            },
+            {
+              "displayName": "Shut down",
+              "value": "ShutDown"
+            }
+          ]
+        },
+        {
+          "name": "PowerButtonAC",
+          "displayName": "Power button action (plugged in)",
+          "description": "What pressing the power button does",
+          "required": true,
+          "defaultValue": "Unchanged",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "Unchanged",
+              "value": "Unchanged"
+            },
+            {
+              "displayName": "Do nothing",
+              "value": "DoNothing"
+            },
+            {
+              "displayName": "Sleep",
+              "value": "Sleep"
+            },
+            {
+              "displayName": "Hibernate",
+              "value": "Hibernate"
+            },
+            {
+              "displayName": "Shut down",
+              "value": "ShutDown"
+            },
+            {
+              "displayName": "Turn off the display",
+              "value": "TurnOffDisplay"
+            }
+          ]
+        },
+        {
+          "name": "PowerButtonDC",
+          "displayName": "Power button action (on battery)",
+          "description": "What pressing the power button does",
+          "required": true,
+          "defaultValue": "Unchanged",
+          "type": "DropDownList",
+          "dropdownOptions": [
+            {
+              "displayName": "Unchanged",
+              "value": "Unchanged"
+            },
+            {
+              "displayName": "Do nothing",
+              "value": "DoNothing"
+            },
+            {
+              "displayName": "Sleep",
+              "value": "Sleep"
+            },
+            {
+              "displayName": "Hibernate",
+              "value": "Hibernate"
+            },
+            {
+              "displayName": "Shut down",
+              "value": "ShutDown"
+            },
+            {
+              "displayName": "Turn off the display",
+              "value": "TurnOffDisplay"
+            }
+          ]
+        },
+        {
+          "name": "PowerScreenAC",
+          "displayName": "Turn off the screen after (plugged in)",
+          "description": "Minutes, Never or 0 for never, blank to leave unchanged",
+          "required": false,
+          "defaultValue": "Never",
+          "type": "Text"
+        },
+        {
+          "name": "PowerScreenDC",
+          "displayName": "Turn off the screen after (on battery)",
+          "description": "Minutes, Never or 0 for never, blank to leave unchanged",
+          "required": false,
+          "defaultValue": "Never",
+          "type": "Text"
+        },
+        {
+          "name": "PowerSleepAC",
+          "displayName": "Sleep after (plugged in)",
+          "description": "Minutes, Never or 0 for never, blank to leave unchanged",
+          "required": false,
+          "defaultValue": "Never",
+          "type": "Text"
+        },
+        {
+          "name": "PowerSleepDC",
+          "displayName": "Sleep after (on battery)",
+          "description": "Minutes, Never or 0 for never, blank to leave unchanged",
+          "required": false,
+          "defaultValue": "Never",
+          "type": "Text"
+        },
+        {
+          "name": "PowerHibernateAC",
+          "displayName": "Hibernate after (plugged in)",
+          "description": "Minutes, Never or 0 for never, blank to leave unchanged",
+          "required": false,
+          "defaultValue": "Never",
+          "type": "Text"
+        },
+        {
+          "name": "PowerHibernateDC",
+          "displayName": "Hibernate after (on battery)",
+          "description": "Minutes, Never or 0 for never, blank to leave unchanged",
+          "required": false,
+          "defaultValue": "Never",
+          "type": "Text"
+        },
+        {
+          "name": "PowerUsbSuspendOff",
+          "displayName": "Turn off USB selective suspend",
+          "description": "Stop Windows powering down idle USB devices",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "PowerHibernationOff",
+          "displayName": "Turn off hibernation",
+          "description": "For the whole device, not just this plan (removes hiberfil.sys)",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "PowerFastStartupOff",
+          "displayName": "Turn off fast startup",
+          "description": "For the whole device; shutdown then fully shuts down",
+          "required": true,
+          "defaultValue": "false",
+          "type": "Boolean"
+        },
+        {
+          "name": "Script",
+          "displayName": "Script",
+          "description": "Script code to execute",
+          "required": true,
+          "defaultValue": "Write-Host \"Configure power plan\"\r\n\r\nImport-Module DeployR.Utility\r\n\r\n$ErrorActionPreference = \"Stop\"\r\n\r\n# Power settings belong to the running Windows, so this can't run in Windows PE\r\nif (Test-Path \"HKLM:\\System\\CurrentControlSet\\Control\\MiniNT\") {\r\n\tthrow \"This step only runs in the full OS. Put it after Reboot.\"\r\n}\r\n\r\n# Subgroup and setting GUIDs (powercfg has no aliases for some of these on devices without a lid)\r\n$settingIds = @{\r\n\tLidClose    = \"4f971e89-eebd-4455-a8de-9e59040e7347\", \"5ca83367-6e45-459f-a27b-476b1d01c936\"\r\n\tPowerButton = \"4f971e89-eebd-4455-a8de-9e59040e7347\", \"7648efa3-dd9c-4e3e-b566-50f929386280\"\r\n\tScreen      = \"7516b95f-f776-4464-8c53-06167f40cc99\", \"3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e\"\r\n\tSleep       = \"238c9fa8-0aad-41ed-83f4-97be242c8f20\", \"29f6c1db-86da-48c5-9fdb-f2b67b1f44da\"\r\n\tHibernate   = \"238c9fa8-0aad-41ed-83f4-97be242c8f20\", \"9d7815a6-7ee4-497e-8888-515a05f02364\"\r\n\tUsbSuspend  = \"2a737441-1930-4402-8d77-b2bebba308a3\", \"48e6b7a6-50f5-4782-a5d4-53bb8f07e226\"\r\n}\r\n\r\n# Drop-down value -> powercfg value and name for the lid and power button\r\n$buttonActions = @{\r\n\tDoNothing      = 0, \"Do nothing\"\r\n\tSleep          = 1, \"Sleep\"\r\n\tHibernate      = 2, \"Hibernate\"\r\n\tShutDown       = 3, \"Shut down\"\r\n\tTurnOffDisplay = 4, \"Turn off the display\"\r\n}\r\n\r\nfunction Invoke-PowerCfg {\r\n\tparam([string[]] $Arguments)\r\n\t# powercfg's messages on stderr are its answer; Windows PowerShell would otherwise stop on them\r\n\t$ErrorActionPreference = \"Continue\"\r\n\t$output = & powercfg.exe @Arguments 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { \"$_\" } } | Out-String\r\n\treturn [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output.Trim() }\r\n}\r\n\r\n# Group Policy and MDM power settings override a plan's own values\r\n$policyRoot = \"HKLM:\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\"\r\n$mdmPowerPolicies = \"HKLM:\\SOFTWARE\\Microsoft\\PolicyManager\\current\\device\\Power\"\r\n\r\n# Log what the step was given, so a blank option is easy to spot\r\n$optionNames = \"PowerPlan\", \"PowerPlanCustomGuid\", \"PowerActivate\", \"DeployRPowerPlan\", \"PowerLidCloseAC\", \"PowerLidCloseDC\", \"PowerButtonAC\", \"PowerButtonDC\",\r\n\t\"PowerScreenAC\", \"PowerScreenDC\", \"PowerSleepAC\", \"PowerSleepDC\", \"PowerHibernateAC\", \"PowerHibernateDC\",\r\n\t\"PowerUsbSuspendOff\", \"PowerHibernationOff\", \"PowerFastStartupOff\"\r\n$received = New-Object -TypeName 'System.Collections.Generic.List[System.String]'\r\nforeach ($name in $optionNames) {\r\n\t$received.Add(\"$name='$((Get-Item -Path \"tsenv:$name\" -ErrorAction SilentlyContinue).Value)'\")\r\n}\r\nWrite-Host \"Options: $($received -join ', ')\"\r\n\r\n#\r\n# Pick the plan\r\n#\r\n\r\n# GUID -> name of every plan on this device\r\n$plans = @{}\r\nforeach ($line in (Invoke-PowerCfg \"/list\").Output -split \"\\r?\\n\") {\r\n\tif ($line -match \"([0-9a-fA-F-]{36})\\s+\\((.+?)\\)\") {\r\n\t\t$plans[$Matches[1].ToLower()] = $Matches[2]\r\n\t}\r\n}\r\n\r\n# DeployR runs the task sequence on High performance and, when it ends, makes the plan in DeployRPowerPlan active\r\n# (the plan that was active when DeployR started, unless the task sequence set another), so that's the plan that\r\n# counts as active here\r\n$restorePlan = \"${TSEnv:DeployRPowerPlan}\".Trim().Trim(\"{\", \"}\").ToLower()\r\n\r\n$choice = ${TSEnv:PowerPlan}\r\nswitch ($choice) {\r\n\t{ [string]::IsNullOrWhiteSpace($_) -or $_ -eq \"Active\" } {\r\n\t\tif ($restorePlan -match \"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$\") {\r\n\t\t\t$planGuid = $restorePlan\r\n\t\t\tWrite-Host \"Active plan: the plan DeployR makes active when the task sequence ends (DeployRPowerPlan)\"\r\n\t\t} else {\r\n\t\t\t$active = (Invoke-PowerCfg \"/getactivescheme\").Output\r\n\t\t\tif ($active -notmatch \"([0-9a-fA-F-]{36})\") {\r\n\t\t\t\tthrow \"Unable to find the active power plan: $active\"\r\n\t\t\t}\r\n\t\t\t$planGuid = $Matches[1].ToLower()\r\n\t\t\tWrite-Warning \"DeployRPowerPlan isn't set, so the plan active now is used; DeployR normally uses High performance during the task sequence\"\r\n\t\t}\r\n\t}\r\n\t\"Custom\" {\r\n\t\t$planGuid = \"${TSEnv:PowerPlanCustomGuid}\".Trim().Trim(\"{\", \"}\").ToLower()\r\n\t\tif ($planGuid -notmatch \"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$\") {\r\n\t\t\tthrow \"Custom plan GUID '${TSEnv:PowerPlanCustomGuid}' is not a GUID.\"\r\n\t\t}\r\n\t}\r\n\tdefault {\r\n\t\t$planGuid = $choice.ToLower()\r\n\t}\r\n}\r\nif (-not $plans.ContainsKey($planGuid)) {\r\n\tthrow \"Power plan $planGuid isn't on this device (it has: $(($plans.Values | Sort-Object) -join ', ')). Ultimate Performance only exists on some editions and devices.\"\r\n}\r\n$planName = $plans[$planGuid]\r\nWrite-Host \"Modifying the $planName plan ($planGuid) in place\"\r\n\r\n# A policy that picks the active plan wins over this step's choice\r\n$policyPlan = (Get-ItemProperty -Path $policyRoot -Name ActivePowerScheme -ErrorAction SilentlyContinue).ActivePowerScheme\r\nif (-not [string]::IsNullOrWhiteSpace($policyPlan)) {\r\n\tWrite-Warning \"Group Policy makes $policyPlan the active plan, so Windows may switch away from the plan changed here.\"\r\n}\r\nif ((Test-Path -Path $mdmPowerPolicies) -and $null -ne (Get-Item -Path $mdmPowerPolicies).Property) {\r\n\tWrite-Warning \"MDM (for example Intune) power policies are set on this device and override plan settings they cover.\"\r\n}\r\n\r\n#\r\n# Change its settings\r\n#\r\n\r\n$skipped = 0\r\n$changed = 0\r\n$notStored = New-Object -TypeName 'System.Collections.Generic.List[System.String]'\r\n\r\n# Read a value back from a plan (hidden settings included); $null when it can't be read\r\nfunction Get-PlanValue($scheme, $setting, $power) {\r\n\t$result = Invoke-PowerCfg \"/qh\", $scheme, $settingIds[$setting][0], $settingIds[$setting][1]\r\n\tif ($result.Output -match \"Current $power Power Setting Index: 0x([0-9a-fA-F]+)\") {\r\n\t\treturn [Convert]::ToInt64($Matches[1], 16)\r\n\t}\r\n\treturn $null\r\n}\r\n\r\n# Set one value for plugged in (AC) or on battery (DC) and check it was stored; a setting this device doesn't have is\r\n# skipped with a warning\r\nfunction Set-PlanValue($label, $setting, $power, $value, $display) {\r\n\t$verb = if ($power -eq \"AC\") { \"/setacvalueindex\" } else { \"/setdcvalueindex\" }\r\n\t$powerLabel = if ($power -eq \"AC\") { \"plugged in\" } else { \"on battery\" }\r\n\t$result = Invoke-PowerCfg $verb, $planGuid, $settingIds[$setting][0], $settingIds[$setting][1], ([string]$value)\r\n\tif ($result.ExitCode -ne 0) {\r\n\t\tWrite-Warning \"$label ($powerLabel) not changed, this device doesn't support it: $($result.Output)\"\r\n\t\t$script:skipped++\r\n\t\treturn\r\n\t}\r\n\r\n\t$stored = Get-PlanValue $planGuid $setting $power\r\n\tif ($null -ne $stored -and $stored -ne [long]$value) {\r\n\t\tWrite-Warning \"$label ($powerLabel) was set to $display but the plan still holds $stored\"\r\n\t\t$script:notStored.Add(\"$label ($powerLabel)\")\r\n\t\treturn\r\n\t}\r\n\tWrite-Host \"$label ($powerLabel): $display\"\r\n\t$script:changed++\r\n\r\n\t# A policy for the same setting overrides the plan\r\n\t$policyValue = (Get-ItemProperty -Path \"$policyRoot\\$($settingIds[$setting][1])\" -Name \"$($power)SettingIndex\" -ErrorAction SilentlyContinue).\"$($power)SettingIndex\"\r\n\tif ($null -ne $policyValue) {\r\n\t\tWrite-Warning \"Group Policy sets $label ($powerLabel) to $policyValue, which overrides the plan\"\r\n\t}\r\n}\r\n\r\n# Lid and power button: a drop-down value, or Unchanged\r\nfunction Set-ButtonAction($label, $setting, $power, $choice) {\r\n\tif ([string]::IsNullOrWhiteSpace($choice) -or $choice -eq \"Unchanged\") {\r\n\t\treturn\r\n\t}\r\n\tif (-not $buttonActions.ContainsKey($choice)) {\r\n\t\tthrow \"$label has an unknown action '$choice'.\"\r\n\t}\r\n\tSet-PlanValue $label $setting $power $buttonActions[$choice][0] $buttonActions[$choice][1]\r\n}\r\n\r\n# Timeouts: minutes, Never or 0 for never, blank for unchanged\r\nfunction Set-Timeout($label, $setting, $power, $text) {\r\n\tif ([string]::IsNullOrWhiteSpace($text)) {\r\n\t\treturn\r\n\t}\r\n\t$text = $text.Trim()\r\n\tif ($text -ieq \"Never\" -or $text -eq \"0\") {\r\n\t\tSet-PlanValue $label $setting $power 0 \"Never\"\r\n\t} elseif ($text -match \"^\\d+$\") {\r\n\t\tSet-PlanValue $label $setting $power ([int]$text * 60) \"$text minute(s)\"\r\n\t} else {\r\n\t\tthrow \"$label must be a number of minutes, Never or 0 (got '$text').\"\r\n\t}\r\n}\r\n\r\nSet-ButtonAction \"Lid close action\" \"LidClose\" \"AC\" ${TSEnv:PowerLidCloseAC}\r\nSet-ButtonAction \"Lid close action\" \"LidClose\" \"DC\" ${TSEnv:PowerLidCloseDC}\r\nSet-ButtonAction \"Power button action\" \"PowerButton\" \"AC\" ${TSEnv:PowerButtonAC}\r\nSet-ButtonAction \"Power button action\" \"PowerButton\" \"DC\" ${TSEnv:PowerButtonDC}\r\nSet-Timeout \"Turn off the screen after\" \"Screen\" \"AC\" ${TSEnv:PowerScreenAC}\r\nSet-Timeout \"Turn off the screen after\" \"Screen\" \"DC\" ${TSEnv:PowerScreenDC}\r\nSet-Timeout \"Sleep after\" \"Sleep\" \"AC\" ${TSEnv:PowerSleepAC}\r\nSet-Timeout \"Sleep after\" \"Sleep\" \"DC\" ${TSEnv:PowerSleepDC}\r\nSet-Timeout \"Hibernate after\" \"Hibernate\" \"AC\" ${TSEnv:PowerHibernateAC}\r\nSet-Timeout \"Hibernate after\" \"Hibernate\" \"DC\" ${TSEnv:PowerHibernateDC}\r\nif (${TSEnv:PowerUsbSuspendOff} -ieq \"true\") {\r\n\tSet-PlanValue \"USB selective suspend\" \"UsbSuspend\" \"AC\" 0 \"Disabled\"\r\n\tSet-PlanValue \"USB selective suspend\" \"UsbSuspend\" \"DC\" 0 \"Disabled\"\r\n}\r\n\r\n# Make it the active plan. Switching now wouldn't last: DeployR makes the plan in DeployRPowerPlan active when the\r\n# task sequence ends, so hand it this plan instead (the task sequence keeps High performance until then)\r\nif (${TSEnv:PowerActivate} -ieq \"true\") {\r\n\t$tsenv:DeployRPowerPlan = $planGuid\r\n\t$restorePlan = $planGuid\r\n\tWrite-Host \"$planName becomes the active plan when the task sequence ends (DeployRPowerPlan)\"\r\n}\r\n\r\n# Re-apply the plan when it's active now, so its changes take effect straight away\r\n$active = (Invoke-PowerCfg \"/getactivescheme\").Output\r\nif ($active -match $planGuid) {\r\n\t$result = Invoke-PowerCfg \"/setactive\", $planGuid\r\n\tif ($result.ExitCode -ne 0) {\r\n\t\tthrow \"Unable to re-apply ${planName}: $($result.Output)\"\r\n\t}\r\n}\r\n\r\n# Show the settings of the plan that will be active after the task sequence\r\n$finalGuid = if ($plans.ContainsKey($restorePlan)) { $restorePlan } elseif ($active -match \"([0-9a-fA-F-]{36})\") { $Matches[1].ToLower() } else { \"\" }\r\nif ($finalGuid -ne \"\") {\r\n\tif ($finalGuid -ne $planGuid) {\r\n\t\tWrite-Warning \"DeployR makes $($plans[$finalGuid]) the active plan when the task sequence ends, not $planName (turn on Make it the active plan to change that)\"\r\n\t}\r\n\t$summary = New-Object -TypeName 'System.Collections.Generic.List[System.String]'\r\n\tforeach ($setting in \"Screen\", \"Sleep\", \"Hibernate\") {\r\n\t\tforeach ($power in \"AC\", \"DC\") {\r\n\t\t\t$seconds = Get-PlanValue $finalGuid $setting $power\r\n\t\t\t$text = if ($null -eq $seconds) { \"?\" } elseif ($seconds -eq 0) { \"never\" } else { \"$([math]::Round($seconds / 60)) min\" }\r\n\t\t\t$summary.Add(\"$setting $power $text\")\r\n\t\t}\r\n\t}\r\n\tWrite-Host \"In effect after the task sequence ($($plans[$finalGuid])): $($summary -join ', ')\"\r\n}\r\n\r\n#\r\n# Machine-wide settings (not part of any plan)\r\n#\r\n\r\nif (${TSEnv:PowerHibernationOff} -ieq \"true\") {\r\n\t$result = Invoke-PowerCfg \"/hibernate\", \"off\"\r\n\tif ($result.ExitCode -ne 0) {\r\n\t\tthrow \"Unable to turn hibernation off: $($result.Output)\"\r\n\t}\r\n\tWrite-Host \"Hibernation turned off\"\r\n}\r\nif (${TSEnv:PowerFastStartupOff} -ieq \"true\") {\r\n\tSet-ItemProperty -Path \"HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power\" -Name HiberbootEnabled -Value 0 -Type DWord\r\n\tWrite-Host \"Fast startup turned off\"\r\n}\r\n\r\nif ($notStored.Count -gt 0) {\r\n\tthrow \"These settings did not stick in the $planName plan: $($notStored -join ', ').\"\r\n}\r\nif ($changed -eq 0 -and $skipped -eq 0) {\r\n\tWrite-Warning \"No plan settings were chosen, so the $planName plan was not changed (check the Options line above).\"\r\n}\r\nif ($skipped -gt 0) {\r\n\tWrite-Host \"Done: $changed setting(s) changed, $skipped skipped because this device doesn't support them\"\r\n} else {\r\n\tWrite-Host \"Done: $changed setting(s) changed\"\r\n}\r\n$global:LASTEXITCODE = 0\r\n",
+          "type": "Script",
+          "hidden": true
+        }
+      ],
+      "createdDate": 1794534794,
+      "lastModifiedDate": 1794534794
+    }
+  ],
+  "createdDate": 1794534794,
+  "lastModifiedDate": 1794534794
+}
