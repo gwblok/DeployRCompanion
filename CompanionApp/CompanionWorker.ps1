@@ -37,6 +37,7 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-24 - Add review and import of steps created in the step builder, and a task-sequence inventory for Bootstrap.json.
     2026-12-20 - Add read-only review and ZIP packaging for GitHub step-definition contributions.
     2026-12-19 - Add the Events troubleshooting scope with a 1, 3, 7, or 30 day window.
     2026-12-19 - Add the PlatformR troubleshooting scope for license and infrastructure service checks.
@@ -102,7 +103,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Refresh', 'ContributionReview', 'ContributionExport', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'WinGetCheck', 'WinGetUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Troubleshooting', 'TaskSequenceRefreshScan', 'TaskSequenceRefreshApply', 'Session')]
+    [ValidateSet('Refresh', 'ContributionReview', 'ContributionExport', 'StepBuilderCheck', 'StepBuilderPublish', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'WinGetCheck', 'WinGetUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Troubleshooting', 'TaskSequenceRefreshScan', 'TaskSequenceRefreshApply', 'Session')]
     [string]$Action,
 
     [Parameter(Mandatory)]
@@ -400,7 +401,7 @@ function Get-CompanionBootReferenceFields {
 
 function Get-CompanionInventory {
     param(
-        [ValidateSet('steps', 'content', 'boot')][string]$Section,
+        [ValidateSet('steps', 'content', 'boot', 'tasks')][string]$Section,
         [string]$ContentId
     )
 
@@ -450,6 +451,19 @@ function Get-CompanionInventory {
                             versionNo = [int]$_.versionNo; status = [string]$_.status; tags = @($_.tags | Where-Object { $_ })
                             metadata = if ($ContentId) { $_ } else { @{} }
                         }
+                    })
+                }
+            }
+        }
+        'tasks' {
+            Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'TaskSequence' }) -Assign '$taskSequences' -Why 'Lists the task sequences that Bootstrap.json can start.' -Once 'list-TaskSequence'
+            foreach ($summary in @(Get-DeployRMetadata -Type TaskSequence -ErrorAction Stop | Where-Object { $_ } | Sort-Object name)) {
+                # The list omits versions, and TSID needs one.
+                $task = Get-DeployRMetadata -Type TaskSequence -Id ([string]$summary.id) -ErrorAction Stop
+                @{
+                    id = [string]$summary.id; name = [string]$summary.name; summary = ''; details = ''; references = @()
+                    versions = @($task.versions | Where-Object { $_ } | Sort-Object versionNo -Descending | ForEach-Object {
+                        @{ contentId = [string]$summary.id; name = [string]$summary.name; versionNo = [int]$_.versionNo; status = [string]$_.status; tags = @(); metadata = @{} }
                     })
                 }
             }
@@ -947,7 +961,7 @@ if ($Action -eq 'Session') {
         $errorMessage = $null
         $errorKind = $null
         try {
-            if ($command.action -notin @('Refresh', 'ContributionReview', 'ContributionExport', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'WinGetCheck', 'WinGetUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Troubleshooting', 'TaskSequenceRefreshScan', 'TaskSequenceRefreshApply')) { throw 'Invalid session operation.' }
+            if ($command.action -notin @('Refresh', 'ContributionReview', 'ContributionExport', 'StepBuilderCheck', 'StepBuilderPublish', 'SetupClient', 'ClientInfo', 'ServiceStatus', 'Connect', 'Inventory', 'RegenerateBootImage', 'DeleteContent', 'EditInventory', 'EditContent', 'Preflight', 'Import', 'OfficeStatus', 'OfficeCheck', 'OfficeUpload', 'ApplicationStatus', 'ApplicationCheck', 'ApplicationUpload', 'DashboardApplicationUpload', 'WinGetCheck', 'WinGetUpload', 'ProductStatus', 'ProductUpgrade', 'ProductCleanup', 'StifleRClientStatus', 'StifleRClientPrepare', 'StifleRClientCheck', 'StifleRClientUpload', 'WinPEDriverPrepare', 'WinPEDriverStatus', 'WinPEDriverCheck', 'WinPEDriverPublish', 'TransferInventory', 'TransferPrepare', 'TransferPreflight', 'TransferApply', 'TransferExport', 'BackupStatus', 'BackupCreate', 'FullBackupCreate', 'Troubleshooting', 'TaskSequenceRefreshScan', 'TaskSequenceRefreshApply')) { throw 'Invalid session operation.' }
             if ($command.resetConnection) { $connection.Clear() }
             $dashboardCredential = $null
             if ($command.dashboardCredentials) {
@@ -1174,6 +1188,26 @@ try {
             $result = if ($Action -eq 'ContributionReview') { $review.result }
             else { Save-StepContributionZip $review $request $WorkDirectory }
             $result | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $resultPath -Encoding utf8
+        }
+        { $_ -in @('StepBuilderCheck', 'StepBuilderPublish') } {
+            . (Join-Path $PSScriptRoot 'CompanionStepBuilder.ps1')
+            $server = Get-ServerUrl ([string]$request.server)
+            # Find file and syntax problems before signing in.
+            $null = Read-StepBuilderFile ([string]$request.sourceFile)
+            $clientInfo = Get-CompanionClientInfo -ModulePath ([string]$request.modulePath)
+            if (-not $PSBoundParameters.ContainsKey('ConnectionPasscode')) { $passcode = [Console]::In.ReadLine() }
+            Connect-CompanionServer -Server $server -ModulePath $clientInfo.modulePath -Passcode $passcode
+            $passcode = $null
+            $result = if ($Action -eq 'StepBuilderCheck') {
+                $plan = Get-StepBuilderPlan ([string]$request.sourceFile) $Session.stepDefinitions
+                Write-Activity 'The step definition is ready to review. No server changes made.'
+                @{ hash = $plan.hash; serverHash = $plan.serverHash; action = $plan.item.action; existingName = $plan.item.existingName; nameMatches = @($plan.item.nameMatches) }
+            }
+            else {
+                $importContext = 'importing the step definition'
+                Import-StepBuilderDefinition $request $Session.stepDefinitions
+            }
+            $result | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $resultPath -Encoding utf8
         }
         'SetupClient' {
             $server = Get-ServerUrl ([string]$request.server)

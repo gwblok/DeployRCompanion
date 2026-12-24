@@ -117,6 +117,7 @@ public sealed partial class MainWindow : Window
         InitializeAutomation();
         ApplyTheme();
         loading = false;
+        savedStep = StepSnapshot();
         UpdateStifleRActions();
         UpdateWinPEActions();
         Navigation.SelectedItem = Navigation.MenuItems.OfType<NavigationViewItem>().First(item => item.Tag is "home");
@@ -196,6 +197,8 @@ public sealed partial class MainWindow : Window
         }
         serverSection = nextServerSection;
         ServerStepExportBar.Visibility = serverSection == "steps" ? Visibility.Visible : Visibility.Collapsed;
+        UpdateBootstrapActions();
+        StepBuilderPane.Visibility = tag == "step-builder" ? Visibility.Visible : Visibility.Collapsed;
         ServerContentTypeFilter.Visibility = serverSection == "content" ? Visibility.Visible : Visibility.Collapsed;
         HomePane.Visibility = tag == "home" ? Visibility.Visible : Visibility.Collapsed;
         CatalogPane.Visibility = tag == "steps" ? Visibility.Visible : Visibility.Collapsed;
@@ -220,7 +223,7 @@ public sealed partial class MainWindow : Window
         ScriptsSource.Visibility = tag == "scripts" ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = placeholder?.Title ?? (tag switch
         {
-            "home" => "Home", "steps" => "Step definitions", "settings" => "Settings", "support" => "Support", "applications" => "Applications",
+            "home" => "Home", "steps" => "Step definitions", "step-builder" => "Step builder", "settings" => "Settings", "support" => "Support", "applications" => "Applications",
             "office" => "Office", "winget" => "Applications - WinGet", "scheduled" => "Scheduled Tasks",
             "product-updates" => "2Pint Software updates",
             "stifler-application" => "StifleR application",
@@ -238,6 +241,7 @@ public sealed partial class MainWindow : Window
             "server-boot" => "Windows x64 boot images", "server-edit" => "Bulk edit content", _ => "DeployR Companion"
         });
         PageSubtitle.Text = placeholder?.Description ?? (tag == "home" ? "Your server, updates, and automation at a glance."
+            : tag == "step-builder" ? "Create a custom step definition with its PowerShell script, then import it into DeployR."
             : tag == "stifler-application" ? "Package the StifleR Client with your settings and publish it as a DeployR application."
             : tag == "driver-packs" ? "Prepare and publish HP, Dell, or Panasonic WinPE drivers."
             : tag == "transfer" ? "Copy task sequences, content items, and step definitions between connected DeployR servers."
@@ -437,18 +441,23 @@ public sealed partial class MainWindow : Window
         if (!connected || serverSection != "boot" || ServerList.SelectedItem is not ServerInventoryItem item ||
             !Guid.TryParse(item.Id, out var id) || id == Guid.Empty)
             throw new InvalidOperationException("Connect and select a valid Windows x64 boot image first.");
-        var references = item.References.Select(reference => new { reference.Label, reference.Id, reference.Version }).ToArray();
         var assignments = string.Join("\n", item.References.Select(reference => $"{reference.Label}: {reference.DisplayText}"));
         var message = $"Server: {settings.Server}\nBoot image: {item.Name}\nID: {item.Id}\n\nAssigned content:\n{assignments}\n\n" +
             "Queue a full regeneration of this boot image? This changes the server. Generation continues on the server; refresh to monitor its status.";
         if (await AskAsync("Regenerate boot image?", message, "Regenerate") != ContentDialogResult.Primary) return;
+        await RequestBootRegenerationAsync(item, token);
+        Notify("Regeneration requested", $"DeployR accepted the request for {item.Name}. Refresh server to monitor its status.", InfoBarSeverity.Success);
+        ActivityDrawer.IsExpanded = true;
+    });
+
+    private async Task RequestBootRegenerationAsync(ServerInventoryItem item, CancellationToken token)
+    {
+        var references = item.References.Select(reference => new { reference.Label, reference.Id, reference.Version }).ToArray();
         await RunOperationAsync("RegenerateBootImage", new
         {
             settings.Server, settings.ModulePath, imageId = item.Id, name = item.Name, references, confirmed = true
         }, token);
-        Notify("Regeneration requested", $"DeployR accepted the request for {item.Name}. Refresh server to monitor its status.", InfoBarSeverity.Success);
-        ActivityDrawer.IsExpanded = true;
-    });
+    }
 
     private async void DeleteContent_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(async token =>
     {
@@ -1099,7 +1108,7 @@ public sealed partial class MainWindow : Window
             "OfficeStatus" or "OfficeCheck" or "OfficeUpload" or "ApplicationStatus" or "ApplicationCheck" or "ApplicationUpload" or
             "WinGetCheck" or "WinGetUpload" or "DashboardApplicationUpload" or "StifleRClientCheck" or "StifleRClientUpload" or
             "WinPEDriverStatus" or "WinPEDriverCheck" or "WinPEDriverPublish" or "TransferInventory" or "TransferPrepare" or
-            "ContributionReview" or "ContributionExport" or "TaskSequenceRefreshScan" or "TaskSequenceRefreshApply";
+            "ContributionReview" or "ContributionExport" or "StepBuilderCheck" or "StepBuilderPublish" or "TaskSequenceRefreshScan" or "TaskSequenceRefreshApply";
         if (serverAction)
         {
             ConnectionDot.Fill = new SolidColorBrush(Colors.Goldenrod);
@@ -1184,6 +1193,8 @@ public sealed partial class MainWindow : Window
         ServerContentTypeFilter.IsEnabled = !value;
         ServerRefreshButton.IsEnabled = !value;
         UpdateStepContributionActions();
+        UpdateBootstrapActions();
+        UpdateStepBuilderActions();
         DeleteContentButton.IsEnabled = !value && connected;
         BootRegenerateButton.IsEnabled = !value && connected;
         ContentVersions.IsEnabled = !value;
@@ -1827,7 +1838,7 @@ public sealed partial class MainWindow : Window
         try
         {
             if (busy && await AskAsync("Close DeployR Companion?", "Cancel the running operation and close? Already imported items and applied metadata changes will remain.", "Cancel operation & close", "Keep open") != ContentDialogResult.Primary) return;
-            if (!await ConfirmDiscardAutomationAsync()) return;
+            if (!await ConfirmDiscardAutomationAsync() || !await ConfirmDiscardStepAsync()) return;
             operationCancellation?.Cancel();
             CancelProductCheck();
             if (productCheckTask is not null) await productCheckTask;

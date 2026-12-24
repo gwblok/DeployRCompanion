@@ -99,6 +99,9 @@ internal static class PowerShellGuideCatalog
                 "Get-DeployRMetadata -Type ContentItem | Select-Object name, contentItemPurpose, contentItemType",
             "steps" =>
                 "Get-DeployRMetadata -Type StepDefinition | Select-Object id, name, readOnly",
+            "step-builder" =>
+                "Import-DeployRStepDefinition -SourceFile '<StepBuilder folder>\\<step>\\Import\\<step-guid>.json'\n" +
+                "Get-DeployRMetadata -Type StepDefinition | Where-Object readOnly -ne $true | Select-Object id, name, typeName",
             "applications" =>
                 "$item = Get-DeployRApplication | Where-Object name -eq 'Example application'\n" +
                 "if ($item) { $item.versions | Select-Object versionNo, status, description, tags }",
@@ -208,6 +211,7 @@ internal static class PowerShellGuideCatalog
         {
             "home" => "Home and server overview",
             "steps" => "Step definitions",
+            "step-builder" => "Step builder",
             "applications" => "Applications",
             "winget" => "WinGet applications",
             "office" => "Office",
@@ -275,6 +279,11 @@ internal static class PowerShellGuideCatalog
                            "# Review source definitions and referenced content before importing.",
             "Import" => "Import-DeployRStepDefinition -SourceFile '<reviewed-step-definition.json>'\n" +
                         "# Import referenced content separately when it is not already present.",
+            "StepBuilderCheck" => "Get-DeployRMetadata -Type StepDefinition | Select-Object id, name, readOnly",
+            "StepBuilderPublish" =>
+                (GetString(request, "expectedAction") == "Update"
+                    ? $"$definition = Get-Content -LiteralPath {Quote(GetString(request, "sourceFile"))} -Raw | ConvertFrom-Json\nSet-DeployRMetadata -Type StepDefinition -Object $definition"
+                    : $"Import-DeployRStepDefinition -SourceFile {Quote(GetString(request, "sourceFile"))}"),
             "TaskSequenceRefreshScan" =>
                 "Get-DeployRMetadata -Type TaskSequence | ForEach-Object {\n" +
                 "    Get-DeployRMetadata -Type TaskSequence -Id $_.id -Export\n}\n" +
