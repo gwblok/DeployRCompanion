@@ -37,7 +37,7 @@ Navigation uses fixed, non-collapsible section headings:
 
 | Section | Available | Coming soon |
 | --- | --- | --- |
-| Content Creation | Step definitions, Applications, Office, WinPE driver packs, StifleR Client application | Task sequences |
+| Content Creation | Step definitions, Step builder, Applications, Office, WinPE driver packs, StifleR Client application | Task sequences |
 | Your DeployR Server | Custom step definitions, Content items, x64 boot images, Bulk edit content | None |
 | Diagnostics | Troubleshooting: Prerequisites, Databases & certificates, Boot images & content, PlatformR Status, Event logs; Deployment analysis | None |
 | Automation | Scheduled Tasks | Scripts |
@@ -329,6 +329,35 @@ sequences.
 
 Read-only task sequences are skipped. Steps whose definition version no longer
 exists on the server are reported as warnings and left unchanged.
+
+### Step builder
+
+Use **Step builder** to create a custom step definition and its PowerShell script,
+and import it into DeployR.
+
+1. Enter the name, description, tags, and status. The type name follows the step
+   name until you change it. Leave new steps **In development** until tested.
+2. Add the options shown in the task sequence editor: text, multi-line text,
+   number, yes/no, drop-down list, or content item.
+3. Choose **Generate script**. The script reads every option into `$options`, checks
+   required values, and marks where to add your code. When you later change the
+   options, Companion replaces only its generated `#region Step options` block.
+   Scripts without that block are never changed.
+4. **Save files** works without a connection. **Save and import...** also checks the
+   script for syntax errors without running it, shows whether the step will be
+   created or updated, and asks for confirmation.
+
+Each step is saved in `<SourceRepo>\StepBuilder\<Name>-<GUID>`, or under
+`%ProgramData%\DeployRCompanion\StepBuilder` when SourceRepo is unavailable.
+The folder contains `StepDefinition.json` and the `.ps1` in the layout used for
+catalog contributions, and `Import\<GUID>.json`, the file DeployR imports.
+**Open...** loads a saved `StepDefinition.json` or an exported definition. It refuses
+built-in steps, steps with several versions, and options it cannot keep intact.
+
+Importing the same step again replaces its definition on the server, including
+changes made in DeployR. Existing task sequences keep their own copy of the old script
+until you update the step in them.
+Scripts are stored as readable text: do not put passwords in them.
 
 ### Create or update applications
 
@@ -792,6 +821,30 @@ server; use **Refresh server** to monitor its status until it completes.
 
 The details also include a selectable PowerShell 7 command for manual regeneration.
 It prompts for the passcode; omit `-Passcode` to use interactive sign-in.
+
+#### Edit Bootstrap.json
+
+`Bootstrap.json` holds the settings DeployR adds to each boot image it generates.
+On the DeployR server itself, open **x64 boot images** and choose
+**Edit Bootstrap.json...** to change
+`C:\Program Files\2Pint Software\DeployR\Client\Bootstrap.json`.
+
+- **Add a variable** searches the variables in the
+  [DeployR documentation](https://documentation.2pintsoftware.com/deployr/reference/task-sequence-variables),
+  with a short description of each. You can also type your own variable name.
+  Variables that DeployR sets itself are hidden until you ask for them, because
+  DeployR may replace their values.
+- `TSID` offers the server's task sequences and versions.
+- Other sections of the file are kept. If the file changed while you were editing,
+  nothing is saved.
+- The previous file is copied to `<DataRoot>\BootstrapBackups` before each save.
+- After saving, Companion offers to regenerate all x64 boot images. Existing images
+  keep the old settings until they are regenerated.
+
+Do not store passwords in this file. Boot images can be downloaded without signing in,
+so anyone who can reach the server can read it; the editor warns about such variables.
+If **Automatically update Bootstrap.json file** is on in the DeployR server settings,
+DeployR can also change this file.
 
 ### Activate versions and bulk-edit content metadata
 
@@ -1499,6 +1552,7 @@ The confirmation dialogs show the effective download location.
 | Imported step content | `<SourceRepo>\Content` | `%ProgramData%\DeployRCompanion\Downloads` |
 | Product upgrades | `<SourceRepo>\2Pint Software Updates` | `%ProgramData%\DeployRCompanion\2Pint Software Updates` |
 | Product ZIP drop folder | `%ProgramData%\DeployRCompanion\ProductZips` (always, SourceRepo does not move it) | `%ProgramData%\DeployRCompanion\ProductZips` |
+| Step builder | `<SourceRepo>\StepBuilder` | `%ProgramData%\DeployRCompanion\StepBuilder` |
 | WinPE driver packs | `<SourceRepo>\DriverPacks\X64\WinPE` | `%ProgramData%\DeployRCompanion\DriverPacks\X64\WinPE` |
 
 The catalog, client downloads and operation logs stay in ProgramData, and settings

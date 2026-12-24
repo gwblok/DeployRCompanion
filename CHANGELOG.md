@@ -2,6 +2,16 @@
 
 Brief project updates; each category's changelog has more detail.
 
+## 2026-12-24
+
+- **Edit `Bootstrap.json` from the x64 boot images page** when Companion runs on the DeployR
+  server. The editor lists the documented DeployR variables, accepts your own, backs up the
+  previous file, and offers to regenerate the boot images. See
+  [Edit Bootstrap.json](./CompanionApp/Readme.md#edit-bootstrapjson).
+- **Create custom step definitions in the new Step builder.** Define the options, generate the
+  PowerShell script that reads them, and import the step into DeployR after a syntax check and
+  review. See [Step builder](./CompanionApp/Readme.md#step-builder).
+
 ## 2026-12-17
 
 - **The app shows its version and tells you when a newer release is on GitHub.**

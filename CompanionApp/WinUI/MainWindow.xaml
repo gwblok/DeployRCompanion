@@ -56,6 +56,9 @@
                         <TextBlock Text="Step definitions" VerticalAlignment="Center" />
                     </StackPanel>
                 </NavigationViewItem>
+                <NavigationViewItem Content="Step builder" Tag="step-builder" AutomationProperties.AutomationId="StepBuilderNav">
+                    <NavigationViewItem.Icon><SymbolIcon Symbol="Edit" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem x:Name="ApplicationsNavigationItem" Content="Applications" SelectsOnInvoked="False"
                                     AutomationProperties.AutomationId="ApplicationsNav">
                     <NavigationViewItem.Icon><SymbolIcon Symbol="AllApps" /></NavigationViewItem.Icon>
@@ -1071,6 +1074,12 @@
                         </Grid>
                         <StackPanel Grid.Row="2" Spacing="8">
                             <TextBlock x:Name="ServerCount" TextWrapping="Wrap" AutomationProperties.AutomationId="ServerCount" />
+                            <Grid x:Name="ServerBootstrapBar" Visibility="Collapsed" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <TextBlock x:Name="BootstrapStatus" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="BootstrapStatus" />
+                                <Button x:Name="BootstrapEdit" Grid.Column="1" Content="Edit Bootstrap.json..." Click="BootstrapEdit_Click"
+                                        AutomationProperties.AutomationId="BootstrapEdit" />
+                            </Grid>
                             <StackPanel x:Name="ServerStepExportBar" Visibility="Collapsed" Spacing="8">
                                 <TextBlock x:Name="StepContributionStatus" TextWrapping="Wrap" AutomationProperties.AutomationId="StepContributionStatus" />
                                 <Grid ColumnSpacing="8">
@@ -1797,6 +1806,66 @@
                             <TextBlock x:Name="DeploymentLogFile" Visibility="Collapsed" TextWrapping="Wrap" IsTextSelectionEnabled="True"
                                        AutomationProperties.AutomationId="DeploymentLogFile" />
                             <local:DeploymentLogView x:Name="DeploymentLogResults" Visibility="Collapsed" />
+                        </StackPanel>
+                    </ScrollViewer>
+                    <ScrollViewer x:Name="StepBuilderPane" Visibility="Collapsed" HorizontalScrollMode="Disabled">
+                        <StackPanel Spacing="16" Padding="0,0,16,16">
+                            <TextBlock x:Name="StepBuilderStatus" TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="StepBuilderStatus" />
+                            <Grid ColumnSpacing="12" RowSpacing="12">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                                <TextBox x:Name="StepBuilderName" Header="Step name" MaxLength="100" TextChanged="StepBuilder_Changed"
+                                         AutomationProperties.AutomationId="StepBuilderName" />
+                                <TextBox x:Name="StepBuilderType" Grid.Column="1" Header="Type name" MaxLength="100" TextChanged="StepBuilder_Changed"
+                                         AutomationProperties.AutomationId="StepBuilderType" />
+                                <TextBox x:Name="StepBuilderDescription" Grid.Row="1" Grid.ColumnSpan="2" Header="Description" MaxLength="500" TextWrapping="Wrap"
+                                         TextChanged="StepBuilder_Changed" AutomationProperties.AutomationId="StepBuilderDescription" />
+                                <TextBox x:Name="StepBuilderTags" Grid.Row="2" Header="Tags (comma separated)" TextChanged="StepBuilder_Changed"
+                                         AutomationProperties.AutomationId="StepBuilderTags" />
+                                <ComboBox x:Name="StepBuilderState" Grid.Row="2" Grid.Column="1" Header="Status" SelectedIndex="0" HorizontalAlignment="Stretch"
+                                          SelectionChanged="StepBuilder_Changed" AutomationProperties.AutomationId="StepBuilderState">
+                                    <ComboBoxItem Content="In development" Tag="In_Development" /><ComboBoxItem Content="Active" Tag="Active" />
+                                </ComboBox>
+                                <TextBox x:Name="StepBuilderVersionNote" Grid.Row="3" Grid.ColumnSpan="2" Header="Version description" MaxLength="500" Text="Initial version"
+                                         TextChanged="StepBuilder_Changed" AutomationProperties.AutomationId="StepBuilderVersionNote" />
+                            </Grid>
+                            <TextBlock Text="Options" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                            <TextBlock Text="Each option is a field shown in the task sequence editor. Its value reaches the script as a task sequence variable."
+                                       TextWrapping="Wrap" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button x:Name="StepBuilderAddOption" Content="Add option..." Click="StepBuilderAddOption_Click" AutomationProperties.AutomationId="StepBuilderAddOption" />
+                                <Button x:Name="StepBuilderEditOption" Content="Edit..." Click="StepBuilderEditOption_Click" IsEnabled="False" AutomationProperties.AutomationId="StepBuilderEditOption" />
+                                <Button x:Name="StepBuilderRemoveOption" Content="Remove" Click="StepBuilderRemoveOption_Click" IsEnabled="False" AutomationProperties.AutomationId="StepBuilderRemoveOption" />
+                                <Button x:Name="StepBuilderMoveUp" Content="Move up" Click="StepBuilderMove_Click" IsEnabled="False" AutomationProperties.AutomationId="StepBuilderMoveUp" />
+                                <Button x:Name="StepBuilderMoveDown" Content="Move down" Click="StepBuilderMove_Click" IsEnabled="False" AutomationProperties.AutomationId="StepBuilderMoveDown" />
+                            </StackPanel>
+                            <TextBlock x:Name="StepBuilderNoOptions" Text="No options yet. A step without options runs its script as is." TextWrapping="Wrap" />
+                            <ListView x:Name="StepBuilderOptions" SelectionMode="Single" SelectionChanged="StepBuilderOptions_SelectionChanged"
+                                      AutomationProperties.Name="Step options" AutomationProperties.AutomationId="StepBuilderOptions">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Padding="0,6" Spacing="2">
+                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding Summary}" FontSize="12" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <TextBlock Text="PowerShell script" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                                <Button Grid.Column="1" Content="Generate script" Click="StepBuilderGenerate_Click" AutomationProperties.AutomationId="StepBuilderGenerate" />
+                            </Grid>
+                            <TextBox x:Name="StepBuilderScript" AcceptsReturn="True" TextWrapping="NoWrap" IsSpellCheckEnabled="False" FontFamily="Consolas"
+                                     MinHeight="260" MaxHeight="520" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                     TextChanged="StepBuilder_Changed" AutomationProperties.Name="PowerShell script" AutomationProperties.AutomationId="StepBuilderScript" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button x:Name="StepBuilderImport" Content="Save and import..." Click="StepBuilderImport_Click" IsEnabled="False"
+                                        Style="{ThemeResource AccentButtonStyle}" AutomationProperties.AutomationId="StepBuilderImport" />
+                                <Button Content="Save files" Click="StepBuilderSave_Click" AutomationProperties.AutomationId="StepBuilderSave" />
+                                <Button Content="Open..." Click="StepBuilderOpen_Click" AutomationProperties.AutomationId="StepBuilderOpen" />
+                                <Button Content="New step" Click="StepBuilderNew_Click" AutomationProperties.AutomationId="StepBuilderNew" />
+                            </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
                     <StackPanel x:Name="PlaceholderPane" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="16" MaxWidth="420">

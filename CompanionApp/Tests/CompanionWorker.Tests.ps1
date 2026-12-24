@@ -12,6 +12,7 @@
     Author: Copilot
     Created: 2026-12-10
     Change History:
+    2026-12-24 - Verify step builder review, import, update, stale reviews, and script syntax errors.
     2026-12-22 - Verify contribution ZIPs contain source folders with separate scripts and no content items.
     2026-12-20 - Verify contribution ZIP layout, catalog generation, shared dependencies, publication checks, and payload conflicts.
     2026-12-19 - Verify the StifleR endpoint offers an authenticated retry only for HTTPS authorization failures.
@@ -174,6 +175,11 @@ function Get-DeployRMetadata {
         if (-not $Id) { return }
         throw [Net.Http.HttpRequestException]::new('Fixture content not found.', $null, [Net.HttpStatusCode]::NotFound)
     }
+    if ($Type -eq 'TaskSequence') {
+        $sequence = [pscustomobject]@{ id = '7a4fd5d5-37b7-4aa7-9a32-0d7e34a1b0f1'; name = 'Fixture sequence' }
+        if ($Id) { $sequence | Add-Member versions @([pscustomobject]@{ versionNo = 1; status = 'Active' }, [pscustomobject]@{ versionNo = 2; status = 'In_Development' }) }
+        return $sequence
+    }
     if ($Type -ne 'StepDefinition') { throw 'Incorrect metadata type.' }
     if ($env:COMPANION_TEST_DENY_READ -eq 'true' -or (Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.expired")) { throw 'Read access denied by fixture.' }
     Add-Content $env:COMPANION_TEST_LOG 'read'
@@ -219,6 +225,7 @@ function Import-DeployRStepDefinition {
     if ($Force -or -not (Test-Path -LiteralPath $SourceFile)) { throw 'New steps must be created without forced fallback.' }
     if (-not $script:authenticated) { throw 'Step import lost authentication.' }
     Add-Content $env:COMPANION_TEST_LOG 'step'
+    if (Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.save-steps") { Copy-Item -LiteralPath $SourceFile -Destination "$env:COMPANION_TEST_LOG.steps" }
 }
 function Set-DeployRMetadata {
     [CmdletBinding()] param([string]$Type, [object]$Object)
@@ -234,6 +241,9 @@ function Set-DeployRMetadata {
     }
     $call = if ($Type -eq 'StepDefinition') { 'step-update' } else { 'content-update' }
     Add-Content $env:COMPANION_TEST_LOG $call
+    if ($Type -eq 'StepDefinition' -and (Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.save-steps")) {
+        $Object | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath "$env:COMPANION_TEST_LOG.steps"
+    }
 }
 function Invoke-DeployRRestMethod {
     [CmdletBinding()] param([string]$RelativeUri, [string]$Method, [hashtable]$Form)
@@ -1108,6 +1118,69 @@ function Invoke-DeployRRestMethod {
     $applied = Invoke-FixtureOperation -Name 'approved-name' -Action Import -Request $applyRequest -Session $policySession
     if ($applied.counts.Update -ne 0 -or $applied.counts.Create -ne 2) { throw 'A name-only collision must create under the incoming ID, never update the existing ID.' }
     Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.steps"
+
+    # Step builder: review, create, update, and refuse anything that changed after the review.
+    $builderSession = @{}
+    $builderId = 'b5b1c9a4-6f1e-4b0a-8a55-0f5d3c1f7a10'
+    $builderFile = Join-Path $root 'builder-step.json'
+    function Save-BuilderStep([string]$Name, [string]$Script) {
+        @{
+            id = $builderId; name = $Name; description = 'Fixture'; readOnly = $false; typeName = 'BuilderStep'; tags = @()
+            versions = @(@{ id = [guid]::NewGuid().ToString(); stepDefinitionId = $builderId; versionNo = 1; status = 'In_Development'
+                options = @(@{ name = 'Script'; type = 'Script'; hidden = $true; defaultValue = $Script }) })
+        } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $builderFile
+    }
+    function Assert-BuilderRejected([string]$Name, [string]$Action, [hashtable]$Request, [string]$Message) {
+        $before = @(Get-Content $env:COMPANION_TEST_LOG).Count
+        $caught = $false
+        try { Invoke-FixtureOperation -Name $Name -Action $Action -Request $Request -Session $builderSession | Out-Null }
+        catch {
+            if ($_.Exception.Message -notlike $Message) { throw }
+            $caught = $true
+        }
+        if (-not $caught) { throw "The step builder accepted '$Name'." }
+        Assert-NoFixtureWrites -Since $before
+    }
+    function Get-BuilderPublishRequest($Review) {
+        $builderRequest + @{ hash = $Review.hash; expectedAction = $Review.action; existingName = $Review.existingName
+            nameMatchIds = @($Review.nameMatches | ForEach-Object id); confirmed = $true }
+    }
+    $builderRequest = @{ server = $request.server; modulePath = $module; sourceFile = $builderFile }
+    'save' | Set-Content "$env:COMPANION_TEST_LOG.save-steps"
+    Save-BuilderStep 'Builder step' "if (`$true) { Write-Host 'open"
+    Assert-BuilderRejected 'builder-syntax' StepBuilderCheck $builderRequest '*PowerShell syntax errors*Line 1*'
+
+    @{ id = $otherId; name = 'Builder step' } | ConvertTo-Json | Set-Content "$env:COMPANION_TEST_LOG.steps"
+    Save-BuilderStep 'Builder step' "Write-Host 'one'"
+    $review = Invoke-FixtureOperation -Name 'builder-check' -Action StepBuilderCheck -Request $builderRequest -Session $builderSession
+    if ($review.action -ne 'Create' -or @($review.nameMatches).Count -ne 1 -or $review.nameMatches[0].id -ne $otherId) { throw 'The step builder review missed a same-name step.' }
+    $publish = Get-BuilderPublishRequest $review
+    $unconfirmed = $publish.Clone(); $unconfirmed.confirmed = $false
+    Assert-BuilderRejected 'builder-unconfirmed' StepBuilderPublish $unconfirmed '*Confirm the step definition*'
+    $unreviewed = $publish.Clone(); $unreviewed.nameMatchIds = @()
+    Assert-BuilderRejected 'builder-name' StepBuilderPublish $unreviewed '*changed since review*'
+    Save-BuilderStep 'Builder step' "Write-Host 'changed'"
+    Assert-BuilderRejected 'builder-stale' StepBuilderPublish $publish '*changed since review*'
+
+    $review = Invoke-FixtureOperation -Name 'builder-check-create' -Action StepBuilderCheck -Request $builderRequest -Session $builderSession
+    $publish = Get-BuilderPublishRequest $review
+    $before = @(Get-Content $env:COMPANION_TEST_LOG).Count
+    $created = Invoke-FixtureOperation -Name 'builder-create' -Action StepBuilderPublish -Request $publish -Session $builderSession
+    $calls = @(Get-Content $env:COMPANION_TEST_LOG | Select-Object -Skip $before)
+    if ($created.id -ne $builderId -or $created.action -ne 'Create' -or 'step' -notin $calls -or 'step-update' -in $calls) { throw "The step was not created once: $($calls -join ',')" }
+    Assert-TracedCommand 'builder-create' 'Import-DeployRStepDefinition -SourceFile *'
+    Assert-BuilderRejected 'builder-repeat' StepBuilderPublish $publish '*changed since review*'
+
+    Save-BuilderStep 'Renamed builder step' "Write-Host 'two'"
+    $review = Invoke-FixtureOperation -Name 'builder-check-update' -Action StepBuilderCheck -Request $builderRequest -Session $builderSession
+    if ($review.action -ne 'Update' -or $review.existingName -ne 'Builder step') { throw 'The step builder review did not identify the existing step.' }
+    $updated = Invoke-FixtureOperation -Name 'builder-update' -Action StepBuilderPublish -Request (Get-BuilderPublishRequest $review) -Session $builderSession
+    $saved = Get-Content "$env:COMPANION_TEST_LOG.steps" -Raw | ConvertFrom-Json
+    if ($updated.action -ne 'Update' -or $saved.name -ne 'Renamed builder step' -or $saved.versions[0].options[0].defaultValue -ne "Write-Host 'two'") { throw 'The step was not updated with the saved file.' }
+    Remove-Item -LiteralPath "$env:COMPANION_TEST_LOG.steps", "$env:COMPANION_TEST_LOG.save-steps"
+    $sequences = Invoke-FixtureOperation -Name 'inventory-tasks' -Action Inventory -Request @{ server = $request.server; modulePath = $module; section = 'tasks' } -Session $builderSession
+    if (@($sequences.items).Count -ne 1 -or (@($sequences.items[0].versions.versionNo) -join ',') -ne '2,1') { throw 'The task-sequence inventory did not include its versions.' }
+    Write-Host 'PASS: step builder syntax check, review, create, update, same-name approval, stale and unconfirmed requests, and task-sequence inventory'
 
     $scan = Invoke-FixtureOperation -Name 'scan-race' -Action Preflight -Request $oneStepRequest -Session $policySession
     @{ id = $stepIds[0]; name = 'First' } | ConvertTo-Json | Set-Content "$env:COMPANION_TEST_LOG.steps"
