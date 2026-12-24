@@ -801,14 +801,30 @@ server or publish anything to GitHub.
 
 #### Content items and boot images
 
+**Find unused content** scans the connected server without changing it. Companion looks for
+each content-item ID in every version of every task sequence, step definition, and content
+item, and in every boot image, then shows one result per item with the size of its versions:
+
+| Result | Meaning |
+| --- | --- |
+| Not used | No reference was found. |
+| Check first | No direct reference was found, but DeployR can still choose the item: by a tag (**Cache content** steps and deployment media), or by manufacturer and model for driver packs (**Inject drivers**). |
+| Used | At least one object refers to it. Select the item to see which ones. |
+| Built-in | Supplied with DeployR. |
+
+Use the list next to the button to show only one result. The scan stops if anything cannot be
+read, because a partial scan could report used content as unused. It cannot find IDs that come
+from outside the server, such as a web service, or that are stored inside content files, so
+review an item before deleting it. Results are cleared when the list is refreshed.
+
 Selecting a content item loads its available metadata and a collapsible section
 for every version, including installation details, attachment information, and
 tags. The view omits ReadOnly and Flags and shows repeated identifiers and version
 summary fields only once. Active versions open automatically; a single version opens even if inactive.
 Untagged items and versions display **None**.
 Choose **Delete content item** to review the connected server, item, and versions
-before requesting permanent deletion. Companion does not check task sequences, boot
-images, or other references; check them first. DeployR decides whether deletion is allowed; Companion does not
+before requesting permanent deletion. If you ran **Find unused content**, the confirmation
+shows that result; Companion does not check references again at that point, so check them first. DeployR decides whether deletion is allowed; Companion does not
 delete versions individually if the item deletion fails. Refresh and review again
 if the listed versions change before confirmation. Deletion requires server
 permissions and cannot be undone.

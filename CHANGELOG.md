@@ -4,6 +4,10 @@ Brief project updates; each category's changelog has more detail.
 
 ## 2026-12-24
 
+- **Find unused content on the Content items page.** A read-only scan shows which content items no
+  task sequence, step definition, boot image, or other content refers to, how much space they use,
+  and which ones DeployR could still choose by tag or driver model. See
+  [Content items and boot images](./CompanionApp/Readme.md#content-items-and-boot-images).
 - **Edit `Bootstrap.json` from the x64 boot images page** when Companion runs on the DeployR
   server. The editor lists the documented DeployR variables, accepts your own, backs up the
   previous file, and offers to regenerate the boot images. See

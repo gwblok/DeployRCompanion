@@ -151,6 +151,9 @@ public sealed class ServerInventoryItem
     public Dictionary<string, JsonElement> Metadata { get; set; } = [];
     public List<BootContentReference> References { get; set; } = [];
     public List<ContentEditTarget> Versions { get; set; } = [];
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ContentUsage? Usage { get; set; }
+    public string RowSummary => Usage is null ? Summary : $"{Summary} | {Usage.RowText}";
     public override string ToString() => Name;
 }
 

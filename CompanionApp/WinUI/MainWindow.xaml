@@ -970,7 +970,7 @@
                             <DataTemplate x:Key="ServerInventoryTemplate">
                                 <StackPanel Spacing="4" Margin="4,10">
                                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock Text="{Binding Summary}" FontSize="12" TextWrapping="Wrap"
+                                    <TextBlock Text="{Binding RowSummary}" FontSize="12" TextWrapping="Wrap"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
                             </DataTemplate>
@@ -1015,6 +1015,8 @@
                                         <TextBlock x:Name="ServerDetailName" Text="Select an item" Style="{ThemeResource SubtitleTextBlockStyle}" TextWrapping="Wrap" />
                                         <TextBlock x:Name="ServerDetailId" FontFamily="Consolas" FontSize="12" TextWrapping="Wrap" IsTextSelectionEnabled="True"
                                                    AutomationProperties.AutomationId="ServerDetailId" />
+                                        <TextBlock x:Name="ServerDetailUsage" Visibility="Collapsed" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                                   AutomationProperties.AutomationId="ServerDetailUsage" />
                                         <TextBlock x:Name="ServerDetailText" Text="Read-only information from your connected DeployR server."
                                                    TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="ServerDetailText" />
                                         <Button x:Name="DeleteContentButton" Content="Delete content item..." Visibility="Collapsed"
@@ -1074,6 +1076,17 @@
                         </Grid>
                         <StackPanel Grid.Row="2" Spacing="8">
                             <TextBlock x:Name="ServerCount" TextWrapping="Wrap" AutomationProperties.AutomationId="ServerCount" />
+                            <Grid x:Name="ServerUsageBar" Visibility="Collapsed" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <TextBlock x:Name="ContentUsageStatus" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="ContentUsageStatus" />
+                                <ComboBox x:Name="ContentUsageFilter" Grid.Column="1" SelectedIndex="0" IsEnabled="False" SelectionChanged="ContentUsageFilter_Changed"
+                                          AutomationProperties.Name="Content usage filter" AutomationProperties.AutomationId="ContentUsageFilter">
+                                    <ComboBoxItem Content="All content" Tag="All" /><ComboBoxItem Content="Not used" Tag="Unused" />
+                                    <ComboBoxItem Content="Check first" Tag="Check" /><ComboBoxItem Content="Used" Tag="Used" />
+                                </ComboBox>
+                                <Button x:Name="ContentUsageScanButton" Grid.Column="2" Content="Find unused content" Click="ContentUsageScan_Click"
+                                        AutomationProperties.AutomationId="ContentUsageScanButton" />
+                            </Grid>
                             <Grid x:Name="ServerBootstrapBar" Visibility="Collapsed" ColumnSpacing="8">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                 <TextBlock x:Name="BootstrapStatus" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="BootstrapStatus" />

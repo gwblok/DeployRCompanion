@@ -198,6 +198,7 @@ public sealed partial class MainWindow : Window
         serverSection = nextServerSection;
         ServerStepExportBar.Visibility = serverSection == "steps" ? Visibility.Visible : Visibility.Collapsed;
         UpdateBootstrapActions();
+        UpdateContentUsageActions();
         StepBuilderPane.Visibility = tag == "step-builder" ? Visibility.Visible : Visibility.Collapsed;
         ServerContentTypeFilter.Visibility = serverSection == "content" ? Visibility.Visible : Visibility.Collapsed;
         HomePane.Visibility = tag == "home" ? Visibility.Visible : Visibility.Collapsed;
@@ -309,6 +310,7 @@ public sealed partial class MainWindow : Window
         if (!connected || serverSection is null) throw new InvalidOperationException("Connect to DeployR before browsing server items.");
         serverItems = [];
         contributionRows = [];
+        SetContentUsage(null);
         FilterServerInventory();
         ServerCount.Text = "No server inventory loaded. If loading fails, use Refresh server to retry.";
         var result = await RunOperationAsync("Inventory",
@@ -330,7 +332,7 @@ public sealed partial class MainWindow : Window
         if (loading) return;
         var query = ServerSearchBox.Text.Trim();
         var type = serverSection == "content" ? (string)((ComboBoxItem)ServerContentTypeFilter.SelectedItem).Tag : "All";
-        var visible = serverItems.Where(item => ContentPurpose.Matches(item.Purpose, type) &&
+        var visible = serverItems.Where(item => ContentPurpose.Matches(item.Purpose, type) && MatchesUsageFilter(item) &&
             (item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             item.Summary.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             item.Id.Contains(query, StringComparison.OrdinalIgnoreCase))).ToList();
@@ -351,6 +353,7 @@ public sealed partial class MainWindow : Window
         ServerDetailName.Text = "Select an item";
         ServerDetailId.Text = "";
         ServerDetailText.Text = "Read-only information from your connected DeployR server.";
+        ServerDetailUsage.Visibility = Visibility.Collapsed;
         ServerReferences.ItemsSource = null;
         ContentVersions.ItemsSource = null;
         loadedContentItem = null;
@@ -359,7 +362,7 @@ public sealed partial class MainWindow : Window
         BootRegenerateCommandPanel.Visibility = Visibility.Collapsed;
         ServerCount.Text = visible.Count == 0
             ? (serverItems.Count == 0 ? "No items found on the server for this section."
-                : type == "All" ? "No items match your search." : "No items match your search or filters.")
+                : type == "All" && ContentUsageFilter.SelectedIndex == 0 ? "No items match your search." : "No items match your search or filters.")
             : $"{visible.Count} of {serverItems.Count} server item(s)";
     }
 
@@ -423,6 +426,7 @@ public sealed partial class MainWindow : Window
         ServerDetailStack.Spacing = serverSection == "content" ? 8 : 16;
         ServerDetailText.Text = serverSection == "content" && item.Metadata.Count > 0
             ? ContentMetadataFormatter.Format(item.Metadata, true) : item.Details;
+        ShowContentUsage(item);
         ServerReferences.ItemsSource = item.References;
         foreach (var version in item.Versions) version.IsInitiallyExpanded = item.Versions.Count == 1 || version.IsActive;
         ContentVersions.ItemsSource = item.Versions;
@@ -469,8 +473,10 @@ public sealed partial class MainWindow : Window
         var versions = item.Versions.OrderBy(version => version.VersionNo).ToList();
         var versionList = versions.Count == 0 ? "None" : string.Join(", ", versions.Select(version => $"v{version.VersionNo} ({version.Status})"));
         var message = $"Server: {settings.Server}\nContent item: {item.Name}\nID: {item.Id}\nVersions: {versionList}\n\n" +
+            (contentUsage?.GetValueOrDefault(item.Id) is { } usage
+                ? $"Usage scan at {contentUsageScannedAt.ToLocalTime():t}: {usage.Details}\n\n" : "") +
             "Request permanent deletion of this content item and all its versions? DeployR determines whether references permit deletion. " +
-            "Companion does not check task sequences, boot images, or other dependencies; check them first. This cannot be undone. " +
+            "Companion does not check task sequences, boot images, or other dependencies again at this point; check them first. This cannot be undone. " +
             "Companion will not delete versions individually if DeployR rejects the item deletion.";
         if (await AskAsync("Delete content item?", message, "Delete item") != ContentDialogResult.Primary) return;
         await RunOperationAsync("DeleteContent", new
@@ -483,7 +489,14 @@ public sealed partial class MainWindow : Window
         DeleteContentButton.Visibility = Visibility.Collapsed;
         Notify("Content item deleted", $"DeployR no longer lists {item.Name}.", InfoBarSeverity.Success);
         ActivityDrawer.IsExpanded = true;
+        // Removing an item cannot make the others used, so keep the scan for the next deletion.
+        var remainingUsage = contentUsage;
+        var usageFilter = ContentUsageFilter.SelectedIndex;
+        remainingUsage?.Remove(item.Id);
         await RefreshServerInventoryAsync(token);
+        SetContentUsage(remainingUsage);
+        ContentUsageFilter.SelectedIndex = usageFilter;
+        FilterServerInventory();
     });
 
     private async Task RefreshContentEditorAsync(CancellationToken token)
@@ -1068,6 +1081,7 @@ public sealed partial class MainWindow : Window
             }
             serverItems = [];
             contributionRows = [];
+            SetContentUsage(null);
             FilterServerInventory();
             contentEditTargets = [];
             FilterContentEditor();
@@ -1192,6 +1206,7 @@ public sealed partial class MainWindow : Window
         ServerSearchBox.IsEnabled = !value;
         ServerContentTypeFilter.IsEnabled = !value;
         ServerRefreshButton.IsEnabled = !value;
+        UpdateContentUsageActions();
         UpdateStepContributionActions();
         UpdateBootstrapActions();
         UpdateStepBuilderActions();

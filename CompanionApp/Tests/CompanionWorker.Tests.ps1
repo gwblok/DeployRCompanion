@@ -778,6 +778,55 @@ function Invoke-DeployRRestMethod {
     }
     Write-Host 'PASS: local-only diagnostics, x64 filtering, path boundaries, assigned versions and safe probe errors'
     & {
+        . (Join-Path (Split-Path $PSScriptRoot) 'CompanionContentUsage.ps1')
+        function Write-CommandTrace {}
+        function Write-Activity {}
+        function New-UsageItem([int]$Number, [string]$Name, [string]$Purpose = 'Other', [hashtable]$Extra = @{}, [object[]]$Versions = @(@{ versionNo = 1; contentSize = 100 })) {
+            @{ id = '{0:d8}-aaaa-4000-8000-000000000000' -f $Number; name = $Name; contentItemPurpose = $Purpose; versions = $Versions } + $Extra
+        }
+        function Get-UsageId([int]$Number) { '{0:d8}-aaaa-4000-8000-000000000000' -f $Number }
+        $server = @{
+            ContentItem = @(
+                New-UsageItem 1 'Unused app' Application @{ tags = @() } @(@{ versionNo = 1; contentSize = 100 }, @{ versionNo = 2; contentSize = 50 })
+                New-UsageItem 2 'Step content'; New-UsageItem 3 'App in list'; New-UsageItem 4 'In script'; New-UsageItem 5 'Step default'
+                New-UsageItem 6 'ARM boot drivers' DriverPack; New-UsageItem 7 'Tagged' Other @{ tags = @('Media') }
+                New-UsageItem 8 'Version tagged' Other @{} @(@{ versionNo = 1; tags = @('Cache') })
+                New-UsageItem 9 'Auto drivers' DriverPack @{} @(@{ versionNo = 1; driverManufacturer = 'HP'; driverModel = '8AB3' })
+                New-UsageItem 10 'Unmatched drivers' DriverPack; New-UsageItem 11 'Built-in' Other @{ readOnly = $true }
+                New-UsageItem 12 'Parent' Other @{ description = "Needs $(Get-UsageId 13)" }; New-UsageItem 13 'Child'
+            )
+            TaskSequence = @(@{ id = 'bbbbbbbb-0000-4000-8000-000000000001'; name = 'Win11'; versions = @(
+                @{ versionNo = 1; status = 'Deprecated'; steps = @(@{ isGroup = $true; groupMembers = @(@{ contentItems = @{ Files = "$((Get-UsageId 2).ToUpperInvariant()):1" } }) }) }
+                @{ versionNo = 2; steps = @(@{ settings = @{ Applications = @("$(Get-UsageId 3):1"); Script = "`$tsenvlist:Apps = @(`"$(Get-UsageId 4)`")" } }) }) })
+            StepDefinition = @(@{ id = 'cccccccc-0000-4000-8000-000000000001'; name = 'Custom step'; versions = @(@{ options = @(@{ type = 'Content'; defaultValue = "$(Get-UsageId 5):1" }) }) })
+            BootImage = @(@{ id = 'dddddddd-0000-4000-8000-000000000001'; name = 'ARM'; platform = 'Windows'; architecture = 'arm64'; driversContentItem = "$(Get-UsageId 6):1" })
+        }
+        $script:failType = ''
+        function Get-DeployRMetadata {
+            param($Type, $Id, [switch]$Export, $ErrorAction)
+            if ($Id -and $Type -eq $script:failType) { throw 'Fixture read failed.' }
+            if (-not $Id) { return @($server[$Type] | ForEach-Object { if ($Type -eq 'BootImage') { [pscustomobject]$_ } else { [pscustomobject]@{ id = $_.id; name = $_.name } } }) }
+            if (-not $Export) { throw 'The usage scan must read complete exports.' }
+            return ($server[$Type] | Where-Object { $_.id -eq $Id } | ConvertTo-Json -Depth 20)
+        }
+        $usage = @((Get-CompanionContentUsage).items)
+        $actual = @($usage | Sort-Object { $_.id } | ForEach-Object { $_.state }) -join ','
+        if ($actual -ne 'Unused,Used,Used,Used,Used,Used,Check,Check,Check,Unused,BuiltIn,Unused,Used') { throw "Content usage states are wrong: $actual" }
+        $byId = @{}; foreach ($item in $usage) { $byId[$item.id] = $item }
+        if ($byId[(Get-UsageId 1)].size -ne 150 -or ($byId[(Get-UsageId 2)].usedBy -join ';') -ne 'Task sequence: Win11' -or
+            ($byId[(Get-UsageId 5)].usedBy -join ';') -ne 'Step definition: Custom step' -or ($byId[(Get-UsageId 6)].usedBy -join ';') -ne 'Boot image: ARM' -or
+            ($byId[(Get-UsageId 13)].usedBy -join ';') -ne 'Content item: Parent' -or ($byId[(Get-UsageId 9)].reasons -join ';') -notlike '*HP 8AB3*') {
+            throw 'Content usage sizes, references, or reasons are wrong.'
+        }
+        foreach ($type in 'TaskSequence', 'StepDefinition', 'ContentItem') {
+            $script:failType = $type
+            $partial = $null
+            try { $partial = Get-CompanionContentUsage } catch { if ($_.Exception.Message -ne 'Fixture read failed.') { throw } }
+            if ($partial) { throw "A failed $type read returned a partial usage scan." }
+        }
+    }
+    Write-Host 'PASS: content usage across versions, scripts, boot images, tags and driver models; failed reads return nothing'
+    & {
         . (Join-Path (Split-Path $PSScriptRoot) 'CompanionTaskSequenceRefresh.ps1')
         function Write-CommandTrace {}
         function New-CommandTraceRaw {}

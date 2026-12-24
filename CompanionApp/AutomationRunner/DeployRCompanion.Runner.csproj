@@ -11,6 +11,7 @@
   <ItemGroup>
     <Compile Include="..\Automation\*.cs" Link="Automation\%(Filename)%(Extension)" />
     <Compile Include="..\WinUI\Models.cs" Link="Models.cs" />
+    <Compile Include="..\WinUI\ContentUsage.cs" Link="ContentUsage.cs" />
     <Compile Include="..\WinUI\ApplicationPackage.cs" Link="ApplicationPackage.cs" />
     <Compile Include="..\WinUI\OfficePackage.cs" Link="OfficePackage.cs" />
     <Compile Include="..\WinUI\WorkerSession.cs" Link="WorkerSession.cs" />
