@@ -40,6 +40,18 @@ internal static class BootstrapAndStepTests
         Rejects<IOException>(() => stale.Save(stale.Variables, backups), "changed after it was opened");
         Check(File.ReadAllText(path) == after && Directory.GetFiles(backups).Length == 1, "A stale editor changed Bootstrap.json.");
 
+        var current = BootstrapFile.Read(path);
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
+        {
+            var busy = false;
+            try { current.Save(current.Variables, backups); }
+            catch (IOException) { busy = true; }
+            Check(busy, "Bootstrap.json was replaced while another program was writing it.");
+        }
+        Check(File.ReadAllText(path) == after && Directory.GetFiles(root, "*.tmp").Length == 0, "A blocked save changed Bootstrap.json.");
+        Check(BootstrapFile.EditedValue(" prefix ", " prefix ", " prefix ", false) == " prefix " && BootstrapFile.EditedValue("a\nb", "a", "a", true) == "a\nb" &&
+            BootstrapFile.EditedValue("", "", " x ", false) == " x " && BootstrapFile.EditedValue("", "", " 5 ", true) == "5", "Text values were not kept as entered.");
+
         foreach (var (name, value) in new[]
         {
             ("DeployRHost", "http://example.test"), ("TSID", "not-a-guid"), ("ProgressTimeout", "soon"), ("_Architecture", "x64"), ("bad name", "1"), ("Debug", " ")
@@ -96,6 +108,10 @@ internal static class BootstrapAndStepTests
         var updated = opened.UpdateScript(opened.Script)!;
         Check(!updated.Contains("${TSEnv:Message}") && updated.Contains("Write-Host 'my code'"), "Updating the options lost user code or kept a removed option.");
         Check(opened.UpdateScript("Write-Host 'only mine'") is null, "A script without a generated block would have been replaced.");
+        opened.Options.Add(new("Marker", "Marker", "", "DropDownList", false, "", StepChoice.Parse(StepDefinitionDraft.OptionsEnd + "\n" + StepDefinitionDraft.OptionsStart)));
+        var marked = opened.UpdateScript(updated)!;
+        opened.Options.RemoveAt(opened.Options.Count - 1);
+        Check(marked.Contains("Marker") && opened.UpdateScript(marked) == updated, "A choice containing a block marker damaged the script.");
         opened.Name = "Renamed";
         Check(opened.Save(steps).Folder == saved.Folder && Directory.GetDirectories(steps).Length == 1, "Renaming a step created a second folder.");
 
@@ -104,6 +120,11 @@ internal static class BootstrapAndStepTests
             new("1bad", "Bad", "", "Text", false, "", []), new("Script", "Script", "", "Text", false, "", []), new("Days", "Days", "", "Number", false, "x", []),
             new("Mode", "Mode", "", "DropDownList", false, "", []), new("Mode", "Mode", "", "DropDownList", false, "c", StepChoice.Parse("a\nb"))
         }) Check(StepDefinitionDraft.ValidateOption(option) is not null, $"Invalid option {option.Name} was accepted.");
+        var purpose = Path.Combine(root, "purpose.json");
+        File.WriteAllText(purpose, File.ReadAllText(saved.ImportFile).Replace("\"contentItemPurpose\": \"Other\"", "\"contentItemPurpose\": \"DriverPack\""));
+        var restricted = StepDefinitionDraft.Load(purpose);
+        var content = JsonNode.Parse(restricted.ToJson(restricted.Script))!["versions"]![0]!["options"]!.AsArray().Single(option => option!["type"]!.GetValue<string>() == "Content")!;
+        Check(content["contentItemPurpose"]!.GetValue<string>() == "DriverPack", "Saving a step removed its content purpose.");
         var locked = Path.Combine(root, "locked.json");
         File.WriteAllText(locked, File.ReadAllText(saved.ImportFile).Replace("\"readOnly\": false", "\"readOnly\": true"));
         Rejects<InvalidDataException>(() => StepDefinitionDraft.Load(locked), "Built-in");

@@ -26,7 +26,7 @@ public sealed record StepChoice(string DisplayName, string Value)
 }
 
 public sealed record StepOption(string Name, string DisplayName, string Description, string Type, bool Required,
-    string DefaultValue, IReadOnlyList<StepChoice> Choices)
+    string DefaultValue, IReadOnlyList<StepChoice> Choices, string ContentPurpose = "Other")
 {
     public string Title => $"{DisplayName} ({Name})";
     public string Summary => string.Join(" | ", new[]
@@ -138,9 +138,11 @@ public sealed partial class StepDefinitionDraft
         var block = OptionsBlock();
         if (string.IsNullOrWhiteSpace(current)) return NewScript(block);
         var text = Normalize(current);
-        var start = text.IndexOf(OptionsStart, StringComparison.Ordinal);
-        var end = start < 0 ? -1 : text.IndexOf(OptionsEnd, start, StringComparison.Ordinal);
-        return end < 0 ? null : text[..start] + block + text[(end + OptionsEnd.Length)..];
+        // Only whole lines count: an option value can contain the same text inside the generated code.
+        var start = Regex.Match(text, $@"^[ \t]*{Regex.Escape(OptionsStart)}[ \t]*(?=\r?$)", RegexOptions.Multiline);
+        if (!start.Success) return null;
+        var end = new Regex($@"^[ \t]*{Regex.Escape(OptionsEnd)}[ \t]*(?=\r?$)", RegexOptions.Multiline).Match(text, start.Index + start.Length);
+        return end.Success ? text[..start.Index] + block + text[(end.Index + end.Length)..] : null;
     }
 
     public string NewScript() => NewScript(OptionsBlock());
@@ -204,7 +206,7 @@ public sealed partial class StepDefinitionDraft
         var options = new JsonArray();
         foreach (var option in Options)
         {
-            var node = OptionNode(option.Name, option.DisplayName.Trim(), option.Description.Trim(), option.Required, option.DefaultValue, option.Type, false);
+            var node = OptionNode(option.Name, option.DisplayName.Trim(), option.Description.Trim(), option.Required, option.DefaultValue, option.Type, false, option.ContentPurpose);
             if (option.Type == "DropDownList")
                 node["dropdownOptions"] = new JsonArray([.. option.Choices.Select(choice =>
                     (JsonNode)new JsonObject { ["displayName"] = choice.DisplayName, ["value"] = choice.Value })]);
@@ -225,10 +227,11 @@ public sealed partial class StepDefinitionDraft
         }.ToJsonString(WriteOptions);
     }
 
-    private static JsonObject OptionNode(string name, string displayName, string description, bool required, string value, string type, bool hidden) => new()
+    private static JsonObject OptionNode(string name, string displayName, string description, bool required, string value, string type, bool hidden,
+        string contentPurpose = "Other") => new()
     {
         ["name"] = name, ["displayName"] = displayName, ["description"] = description, ["required"] = required,
-        ["defaultValue"] = value, ["type"] = type, ["contentItemPurpose"] = "Other", ["hidden"] = hidden,
+        ["defaultValue"] = value, ["type"] = type, ["contentItemPurpose"] = contentPurpose, ["hidden"] = hidden,
         ["validations"] = new JsonArray(), ["dropdownOptions"] = new JsonArray()
     };
 
@@ -297,13 +300,15 @@ public sealed partial class StepDefinitionDraft
                 script = value;
                 continue;
             }
-            if (hidden || node?["validations"] is JsonArray { Count: > 0 } || StepOptionType.All.All(item => item.Id != type))
+            var purpose = Text(node?["contentItemPurpose"]);
+            if (hidden || node?["contentItemPurpose"] is not null && purpose.Length == 0 || node?["validations"] is JsonArray { Count: > 0 } || StepOptionType.All.All(item => item.Id != type))
                 throw new InvalidDataException($"The step builder cannot edit option '{name}' ({type}) without losing information. Edit this step in DeployR instead.");
             var choices = (node!["dropdownOptions"] as JsonArray ?? []).Select(choice =>
                 new StepChoice(Text(choice?["displayName"]), Text(choice?["value"]))).ToArray();
             options.Add(new StepOption(name, Text(node["displayName"]), Text(node["description"]), type,
                 node["required"] is JsonValue required && required.TryGetValue<bool>(out var isRequired) && isRequired,
-                type == "Boolean" && value.Length == 0 ? "false" : value, type == "DropDownList" ? choices : []));
+                type == "Boolean" && value.Length == 0 ? "false" : value, type == "DropDownList" ? choices : [],
+                purpose.Length == 0 ? "Other" : purpose));
         }
         if (string.IsNullOrWhiteSpace(script)) throw new InvalidDataException("The step definition has no 'Script' option.");
         if (ScriptNamePattern().IsMatch(script))

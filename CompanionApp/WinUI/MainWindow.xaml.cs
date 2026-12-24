@@ -117,6 +117,7 @@ public sealed partial class MainWindow : Window
         InitializeAutomation();
         ApplyTheme();
         loading = false;
+        savedStep = StepSnapshot();
         UpdateStifleRActions();
         UpdateWinPEActions();
         Navigation.SelectedItem = Navigation.MenuItems.OfType<NavigationViewItem>().First(item => item.Tag is "home");
@@ -1837,7 +1838,7 @@ public sealed partial class MainWindow : Window
         try
         {
             if (busy && await AskAsync("Close DeployR Companion?", "Cancel the running operation and close? Already imported items and applied metadata changes will remain.", "Cancel operation & close", "Keep open") != ContentDialogResult.Primary) return;
-            if (!await ConfirmDiscardAutomationAsync()) return;
+            if (!await ConfirmDiscardAutomationAsync() || !await ConfirmDiscardStepAsync()) return;
             operationCancellation?.Cancel();
             CancelProductCheck();
             if (productCheckTask is not null) await productCheckTask;

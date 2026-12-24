@@ -1142,7 +1142,7 @@ function Invoke-DeployRRestMethod {
         Assert-NoFixtureWrites -Since $before
     }
     function Get-BuilderPublishRequest($Review) {
-        $builderRequest + @{ hash = $Review.hash; expectedAction = $Review.action; existingName = $Review.existingName
+        $builderRequest + @{ hash = $Review.hash; serverHash = $Review.serverHash; expectedAction = $Review.action; existingName = $Review.existingName
             nameMatchIds = @($Review.nameMatches | ForEach-Object id); confirmed = $true }
     }
     $builderRequest = @{ server = $request.server; modulePath = $module; sourceFile = $builderFile }
@@ -1169,9 +1169,16 @@ function Invoke-DeployRRestMethod {
     $calls = @(Get-Content $env:COMPANION_TEST_LOG | Select-Object -Skip $before)
     if ($created.id -ne $builderId -or $created.action -ne 'Create' -or 'step' -notin $calls -or 'step-update' -in $calls) { throw "The step was not created once: $($calls -join ',')" }
     Assert-TracedCommand 'builder-create' 'Import-DeployRStepDefinition -SourceFile *'
+    # The mock returns this file for an export, standing in for the full definition on the server.
+    $builderExport = "$env:COMPANION_TEST_LOG.export-$builderId.json"
+    Copy-Item -LiteralPath $builderFile -Destination $builderExport
     Assert-BuilderRejected 'builder-repeat' StepBuilderPublish $publish '*changed since review*'
 
     Save-BuilderStep 'Renamed builder step' "Write-Host 'two'"
+    $review = Invoke-FixtureOperation -Name 'builder-check-outdated' -Action StepBuilderCheck -Request $builderRequest -Session $builderSession
+    (Get-Content $builderExport -Raw).Replace("Write-Host 'changed'", "Write-Host 'edited in DeployR'") | Set-Content $builderExport
+    if ((Get-Content $builderExport -Raw) -notlike '*edited in DeployR*') { throw 'The server edit fixture was not applied.' }
+    Assert-BuilderRejected 'builder-server-edit' StepBuilderPublish (Get-BuilderPublishRequest $review) '*changed since review*'
     $review = Invoke-FixtureOperation -Name 'builder-check-update' -Action StepBuilderCheck -Request $builderRequest -Session $builderSession
     if ($review.action -ne 'Update' -or $review.existingName -ne 'Builder step') { throw 'The step builder review did not identify the existing step.' }
     $updated = Invoke-FixtureOperation -Name 'builder-update' -Action StepBuilderPublish -Request (Get-BuilderPublishRequest $review) -Session $builderSession

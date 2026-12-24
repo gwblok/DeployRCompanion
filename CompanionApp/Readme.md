@@ -359,9 +359,11 @@ The folder contains `StepDefinition.json` and the `.ps1` in the layout used for
 catalog contributions, and `Import\<GUID>.json`, the file DeployR imports.
 **Open...** loads a saved `StepDefinition.json` or an exported definition. It refuses
 built-in steps, steps with several versions, and options it cannot keep intact.
+Companion asks before New, Open, or closing the app discards unsaved changes.
 
 Importing the same step again replaces its definition on the server, including
-changes made in DeployR. Existing task sequences keep their own copy of the old script
+changes made in DeployR. If the step changes on the server while you review the import,
+nothing is sent and you must review it again. Existing task sequences keep their own copy of the old script
 until you update the step in them.
 Scripts are stored as readable text: do not put passwords in them.
 

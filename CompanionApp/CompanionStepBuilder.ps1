@@ -44,7 +44,15 @@ function Get-StepBuilderPlan([string]$Path, [object[]]$Inventory) {
     $file = Read-StepBuilderFile $Path
     $item = New-ImportPlanItem -Type StepDefinition -Expected $file.definition -SourceFile $Path -Inventory $Inventory
     if (@($Inventory | Where-Object { [string]$_.id -eq $item.id -and $_.readOnly -eq $true }).Count) { throw 'A built-in step definition cannot be replaced.' }
-    @{ item = $item; hash = $file.hash }
+    # An update replaces the whole definition, so any change made on the server must be noticed, not only a new name.
+    $serverHash = ''
+    if ($item.action -eq 'Update') {
+        Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'StepDefinition'; Id = $item.id; Export = [switch]$true }) -Why 'Reads the current definition to detect changes made after your review.'
+        $current = (Get-DeployRMetadata -Type StepDefinition -Id $item.id -Export -ErrorAction Stop) -join "`n"
+        if ([string]::IsNullOrWhiteSpace($current)) { throw "The server did not return the current definition of '$($item.existingName)'." }
+        $serverHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($current)))
+    }
+    @{ item = $item; hash = $file.hash; serverHash = $serverHash }
 }
 
 function Import-StepBuilderDefinition($Request, [object[]]$Inventory) {
@@ -52,7 +60,7 @@ function Import-StepBuilderDefinition($Request, [object[]]$Inventory) {
     $plan = Get-StepBuilderPlan ([string]$Request.sourceFile) $Inventory
     $item = $plan.item
     if ($plan.hash -cne [string]$Request.hash -or $item.action -cne [string]$Request.expectedAction -or
-        $item.existingName -cne [string]$Request.existingName -or
+        $item.existingName -cne [string]$Request.existingName -or $plan.serverHash -cne [string]$Request.serverHash -or
         (@($item.nameMatches.id) -join ',') -cne (@($Request.nameMatchIds | Where-Object { $_ }) -join ',')) {
         throw 'The saved file or the server step definitions changed since review. Nothing was imported; review the step again.'
     }

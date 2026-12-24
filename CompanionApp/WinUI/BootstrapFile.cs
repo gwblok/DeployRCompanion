@@ -97,7 +97,10 @@ public sealed partial class BootstrapFile
     public string Save(IReadOnlyList<BootstrapVariable> variables, string backupFolder)
     {
         if (Validate(variables) is { } problem) throw new InvalidDataException(problem);
-        var current = File.ReadAllBytes(Path);
+        // Other programs, such as DeployR, cannot write to the file from this check until it is replaced.
+        using var guard = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        var current = new byte[guard.Length];
+        guard.ReadExactly(current);
         if (Convert.ToHexString(SHA256.HashData(current)) != hash)
             throw new IOException("Bootstrap.json changed after it was opened. Nothing was saved; open it again and repeat your changes.");
 
@@ -126,6 +129,13 @@ public sealed partial class BootstrapFile
         finally { File.Delete(temporary); }
         return backup;
     }
+
+    /// <summary>
+    /// Returns the value to save for a text field. An untouched field keeps its exact value, which the text box may show
+    /// differently; spaces around an edited documented value are typing mistakes, but can be intended in a custom one.
+    /// </summary>
+    public static string EditedValue(string original, string shown, string text, bool documented) =>
+        text == shown ? original : documented ? text.Trim() : text;
 
     private static bool IsTaskSequenceId(string value)
     {

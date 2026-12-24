@@ -230,7 +230,8 @@ public sealed partial class MainWindow
             return (combo, () => combo.SelectedIndex < 0 ? "" : choices[combo.SelectedIndex].Value);
         }
         var box = new TextBox { Text = value };
+        var shown = box.Text;
         box.TextChanged += (_, _) => changed();
-        return (box, () => box.Text.Trim());
+        return (box, () => BootstrapFile.EditedValue(value, shown, box.Text, info is not null));
     }
 }

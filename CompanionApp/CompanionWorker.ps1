@@ -1201,7 +1201,7 @@ try {
             $result = if ($Action -eq 'StepBuilderCheck') {
                 $plan = Get-StepBuilderPlan ([string]$request.sourceFile) $Session.stepDefinitions
                 Write-Activity 'The step definition is ready to review. No server changes made.'
-                @{ hash = $plan.hash; action = $plan.item.action; existingName = $plan.item.existingName; nameMatches = @($plan.item.nameMatches) }
+                @{ hash = $plan.hash; serverHash = $plan.serverHash; action = $plan.item.action; existingName = $plan.item.existingName; nameMatches = @($plan.item.nameMatches) }
             }
             else {
                 $importContext = 'importing the step definition'
