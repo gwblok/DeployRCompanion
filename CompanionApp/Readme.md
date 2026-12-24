@@ -335,6 +335,8 @@ exists on the server are reported as warnings and left unchanged.
 Use **Step builder** to create a custom step definition and its PowerShell script,
 and import it into DeployR.
 
+![Step builder with a step name, description, tags, status, and options](./media/step-builder.png)
+
 1. Enter the name, description, tags, and status. The type name follows the step
    name until you change it. Leave new steps **In development** until tested.
 2. Add the options shown in the task sequence editor: text, multi-line text,
@@ -346,6 +348,10 @@ and import it into DeployR.
 4. **Save files** works without a connection. **Save and import...** also checks the
    script for syntax errors without running it, shows whether the step will be
    created or updated, and asks for confirmation.
+
+- [Add an option](./media/step-builder-option.png)
+- [Generated PowerShell script](./media/step-builder-script.png)
+- [Import review](./media/step-builder-import.png)
 
 Each step is saved in `<SourceRepo>\StepBuilder\<Name>-<GUID>`, or under
 `%ProgramData%\DeployRCompanion\StepBuilder` when SourceRepo is unavailable.
@@ -828,6 +834,8 @@ It prompts for the passcode; omit `-Passcode` to use interactive sign-in.
 On the DeployR server itself, open **x64 boot images** and choose
 **Edit Bootstrap.json...** to change
 `C:\Program Files\2Pint Software\DeployR\Client\Bootstrap.json`.
+
+![Bootstrap.json editor with documented variables and a task sequence choice](./media/bootstrap-editor.png)
 
 - **Add a variable** searches the variables in the
   [DeployR documentation](https://documentation.2pintsoftware.com/deployr/reference/task-sequence-variables),
