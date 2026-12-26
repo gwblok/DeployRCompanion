@@ -1355,6 +1355,14 @@ keeps what you need to follow your deployments over time.
 4. Select a deployment to open its [Deployment analysis](#deployment-analysis), even
    after DeployR's own copy is gone.
 
+This example downloaded most of its content from peers. The peer figures are simulated.
+
+![Analysis of a saved deployment with 78% of its content from peers or cache](./media/osd-history-analysis-overview.png)
+
+![Share of each download that came from peers, the DeployR server, and the local cache](./media/osd-history-analysis-sources.png)
+
+![All downloads with their size, source, time, and speed](./media/osd-history-analysis-downloads.png)
+
 **Started by** shows the `DEPLOYRUSER` variable from the log. It is the signed-in user
 when the task sequence uses user authentication, and otherwise the method, such as
 `Passcode`. A log that cannot be read is reported and tried again next time.
