@@ -445,8 +445,8 @@ try {
     Set-TestState -Item $null
     $global:WinPEDriverTestState.items = @($hpItem, $dellItem, [pscustomobject]@{ id = [guid]::NewGuid().ToString(); name = 'Unrelated item' })
     $status = Get-WinPEDriverServerStatus
-    $hp, $dell, $panasonic = $status.packs
-    Assert-Test (($status.packs.make -join ',') -eq 'HP,Dell,Panasonic' -and $global:WinPEDriverTestState.lists -eq 1 -and
+    $hp, $dell, $panasonic, $lenovo = $status.packs
+    Assert-Test (($status.packs.make -join ',') -eq 'HP,Dell,Panasonic,Lenovo' -and $global:WinPEDriverTestState.lists -eq 1 -and
         $global:WinPEDriverTestState.writes.Count -eq 0) 'The status scan did not list content once, in make order, without writes.'
     Assert-Test ($hp.exists -and $hp.id -eq $hpItem.id -and $hp.latestVersion -eq 2 -and $hp.error -eq '' -and
         ($hp.versions.versionNo -join ',') -eq '2,1' -and $hp.versions[0].packVersion -eq '3.40' -and $hp.versions[0].status -eq 'Active' -and
@@ -456,6 +456,7 @@ try {
         $dell.versions[0].status -eq 'In_Development' -and $dell.versions[0].contentSize -eq 0 -and
         $dell.versions[0].description -eq 'Dell WinPE drivers imported by hand') 'A manually described Dell version was reported incorrectly.'
     Assert-Test (-not $panasonic.exists -and $panasonic.id -eq '' -and $panasonic.versions.Count -eq 0 -and $panasonic.error -eq '') 'A missing Panasonic item was not reported as absent.'
+    Assert-Test (-not $lenovo.exists -and $lenovo.name -eq 'Driver Pack - Lenovo - WinPE' -and $lenovo.error -eq '') 'A missing Lenovo item was not reported as absent.'
     $json = [Text.Json.JsonDocument]::Parse(($status | ConvertTo-Json -Depth 10))
     try {
         $packsJson = $json.RootElement.GetProperty('packs')
@@ -473,11 +474,64 @@ try {
     )
     Set-TestState -Item $null
     $global:WinPEDriverTestState.items = @($wrongPurpose, $dellItem, $dellCopy, $panasonicItem)
-    $hp, $dell, $panasonic = (Get-WinPEDriverServerStatus).packs
+    $hp, $dell, $panasonic, $lenovo = (Get-WinPEDriverServerStatus).packs
     Assert-Test ($hp.error -like '*not the expected folder-type DriverPack*' -and -not $hp.exists -and
         $dell.error -like '*Duplicate DeployR content items*' -and
         $panasonic.error -eq '' -and $panasonic.versions[0].packVersion -eq 'V6.00') 'A problem with one make hid or changed the status of the others.'
     Write-Host 'PASS: status scan reports wrong-type and duplicate items per make'
+
+    # Lenovo packages are never run here: only the process that extracts them is replaced.
+    $packages = @(Get-WinPEDriverLenovoPackages)
+    Assert-Test ($packages.Count -gt 0 -and @($packages.path | Sort-Object -Unique).Count -eq $packages.Count -and
+        @($packages | Where-Object { $_.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $_.path -cnotmatch '^(mobiles|thinkcentre_drivers)/[a-z0-9_-]+\.exe$' -or -not $_.models }).Count -eq 0) 'The Lenovo package list is invalid.'
+    $null = Assert-WinPEDriverVendorUri -Uri "https://download.lenovo.com/pccbbs/$($packages[0].path)" -Make Lenovo
+    Assert-Throws { Assert-WinPEDriverVendorUri -Uri 'https://support.lenovo.com/package.exe' -Make Lenovo } 'unapproved host'
+    & {
+        $lenovoFile = Join-Path $fixtureRoot 'lenovo.exe'
+        [IO.File]::WriteAllText($lenovoFile, 'not a program')
+        $lenovoHash = (Get-FileHash -LiteralPath $lenovoFile).Hash.ToLowerInvariant()
+        $run = @{ Calls = [Collections.Generic.List[string]]::new(); ExitCode = 0; Uris = [Collections.Generic.List[string]]::new() }
+        function Write-Activity { param([string]$Message) }
+        function Invoke-WinPEDriverExtractionProcess {
+            param([string]$Path, [string[]]$Arguments, [int]$TimeoutSeconds)
+            $run.Calls.Add($Arguments -join ' ')
+            if ($TimeoutSeconds -le 0 -or '/EXTRACT=YES' -notin $Arguments -or '/VERYSILENT' -notin $Arguments) { throw 'A Lenovo package was not run in extraction-only mode with a time limit.' }
+            $folder = @($Arguments | Where-Object { $_ -like '/DIR=*' })[0].Substring(5)
+            $null = New-Item -ItemType Directory -Path $folder
+            [IO.File]::WriteAllText((Join-Path $folder 'net.inf'), 'fixture INF')
+            return $run.ExitCode
+        }
+        function Invoke-WinPEDriverHttpGet {
+            param([string]$Uri, [string]$Make, [string]$DestinationPath)
+            $run.Uris.Add($Uri)
+            Copy-Item -LiteralPath $lenovoFile -Destination $DestinationPath
+        }
+        $global:WinPESignatureStatus = [Management.Automation.SignatureStatus]::Valid
+        $global:WinPEPublisher = 'Lenovo'
+        Assert-Throws { Expand-WinPEDriverLenovoPackage -Path $lenovoFile -Sha256 ('0' * 64) -DestinationPath (Join-Path $fixtureRoot 'lenovo-hash') } 'not the file that was reviewed'
+        $global:WinPEPublisher = 'Not Lenovo'
+        Assert-Throws { Expand-WinPEDriverLenovoPackage -Path $lenovoFile -Sha256 $lenovoHash -DestinationPath (Join-Path $fixtureRoot 'lenovo-publisher') } 'not validly signed by Lenovo'
+        $global:WinPEPublisher = 'Lenovo'
+        $global:WinPESignatureStatus = [Management.Automation.SignatureStatus]::HashMismatch
+        Assert-Throws { Expand-WinPEDriverLenovoPackage -Path $lenovoFile -Sha256 $lenovoHash -DestinationPath (Join-Path $fixtureRoot 'lenovo-status') } 'not validly signed by Lenovo'
+        Assert-Test ($run.Calls.Count -eq 0) 'An unverified Lenovo package was run.'
+        $global:WinPESignatureStatus = [Management.Automation.SignatureStatus]::Valid
+        function Get-WinPEDriverLenovoPackages {
+            [pscustomobject]@{ models = 'One'; path = 'mobiles/one.exe'; sha256 = $lenovoHash }
+            [pscustomobject]@{ models = 'Two'; path = 'mobiles/two.exe'; sha256 = $lenovoHash }
+        }
+        $lenovoRoot = Join-Path $fixtureRoot 'Lenovo\DriverPacks'
+        $null = New-Item -ItemType Directory -Path (Split-Path -Parent $lenovoRoot)
+        $prepared = Save-WinPEDriverPack -Make Lenovo -StorageRoot $lenovoRoot
+        Assert-Test (($run.Uris -join ',') -eq 'https://download.lenovo.com/pccbbs/mobiles/one.exe,https://download.lenovo.com/pccbbs/mobiles/two.exe' -and
+            $prepared.make -eq 'Lenovo' -and $prepared.version -eq $script:WinPEDriverLenovoListVersion -and
+            (Test-Path -LiteralPath (Join-Path $prepared.folder 'pack01\net.inf')) -and (Test-Path -LiteralPath (Join-Path $prepared.folder 'pack02\net.inf')) -and
+            @(Get-ChildItem -LiteralPath $prepared.folder -Recurse -Filter '*.exe').Count -eq 0) 'The Lenovo packages were not combined into one driver pack.'
+        $null = Assert-WinPEDriverVendorUri -Uri $prepared.sourceUrl -Make Lenovo
+        $run.ExitCode = 2
+        Assert-Throws { Save-WinPEDriverPack -Make Lenovo -StorageRoot $lenovoRoot } 'could not be extracted (exit code 2)'
+    }
+    Write-Host 'PASS: Lenovo packages are verified before they run, extracted with a time limit, and combined into one driver pack'
 
     function Get-WinPEDriverVendorSource {
         param([string]$Make, [string]$TemporaryDirectory)

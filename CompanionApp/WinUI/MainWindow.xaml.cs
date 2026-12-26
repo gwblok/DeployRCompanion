@@ -248,7 +248,7 @@ public sealed partial class MainWindow : Window
         PageSubtitle.Text = placeholder?.Description ?? (tag == "home" ? "Your server, updates, and automation at a glance."
             : tag == "step-builder" ? "Create a custom step definition with its PowerShell script, then import it into DeployR."
             : tag == "stifler-application" ? "Package the StifleR Client with your settings and publish it as a DeployR application."
-            : tag == "driver-packs" ? "Prepare and publish HP, Dell, or Panasonic WinPE drivers."
+            : tag == "driver-packs" ? "Prepare and publish HP, Dell, Panasonic, or Lenovo WinPE drivers."
             : tag == "transfer" ? "Copy task sequences, content items, and step definitions between connected DeployR servers."
             : tag == "full-backup" ? "Back up DeployR and optionally other local 2Pint products."
             : tag == "troubleshooting-prerequisites" ? "Check services, installed prerequisites, product releases, network, and StifleR integration."

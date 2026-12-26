@@ -1109,7 +1109,7 @@ try {
             $passcode = $null
             $result = Get-WinPEDriverServerStatus
             $result | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $resultPath -Encoding utf8
-            Write-Activity "Checked the HP, Dell and Panasonic WinPE driver packs on $server. No server changes made."
+            Write-Activity "Checked the HP, Dell, Panasonic and Lenovo WinPE driver packs on $server. No server changes made."
         }
         { $_ -in @('WinPEDriverCheck', 'WinPEDriverPublish') } {
             . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')

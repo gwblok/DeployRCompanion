@@ -317,7 +317,7 @@ internal static class PowerShellGuideCatalog
             "OfficeUpload" => UploadCommand(request, "Office"),
             "StifleRClientUpload" => UploadCommand(request, "StifleR Client"),
             "WinPEDriverStatus" =>
-                "Get-DeployRDriverPack | Where-Object name -in 'Driver Pack - HP - WinPE', 'Driver Pack - Dell - WinPE', 'Driver Pack - Panasonic - WinPE' |\n" +
+                "Get-DeployRDriverPack | Where-Object name -in 'Driver Pack - HP - WinPE', 'Driver Pack - Dell - WinPE', 'Driver Pack - Panasonic - WinPE', 'Driver Pack - Lenovo - WinPE' |\n" +
                 "    ForEach-Object { Get-DeployRDriverPackVersion -ContentItemId $_.id -Status Any } |\n" +
                 "    Select-Object name, versionNo, status, description, lastModifiedDate, contentSize\n" +
                 "# Read-only. Companion reads the pack version from descriptions it wrote when publishing.",

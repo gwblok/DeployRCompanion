@@ -36,7 +36,7 @@ public sealed partial class MainWindow
             "This Companion page is planned and currently has no actions. Use DeployR to create and manage task sequences.",
             "Official guide: creating a task sequence", "https://documentation.2pintsoftware.com/deployr/task-sequences/creating-a-task-sequence"),
         new("driver-packs", "WinPE driver packs",
-            "Connect to the intended server, select HP, Dell, or Panasonic, and download and prepare the current x64 WinPE package. Preparation does not change server content. Review the source and prepared files before publishing.",
+            "Connect to the intended server, select HP, Dell, Panasonic, or Lenovo, and download and prepare the current x64 WinPE package. Preparation does not change server content. Review the source and prepared files before publishing.",
             "Official guide: generating Windows PE boot images", "https://documentation.2pintsoftware.com/deployr/deployment-methods/generate-windows-pe-boot-images"),
         new("winpe-publish", "Publishing WinPE drivers",
             "Publishing creates or updates an Active driver-pack content version. If an item exists, choose append or overwrite during review. Overwriting can affect existing references. Publishing drivers does not rebuild or change boot images; review and regenerate the intended boot image separately.",

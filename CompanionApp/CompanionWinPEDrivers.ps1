@@ -5,7 +5,7 @@
     Prepares and publishes official x64 WinPE driver packs for DeployR Companion.
 .DESCRIPTION
     Discovers current HP, Dell, or Panasonic driver packs from vendor-owned HTTPS
-    sources, validates and extracts them into unique staging locations, then moves
+    sources, or combines a reviewed list of Lenovo packs, validates and extracts them into unique staging locations, then moves
     the unchanged drivers into a version/fingerprint-named durable folder. Publish
     helpers capture a precompressed WIM and write to the selected DeployR server.
     Run through the elevated Windows Companion worker with the Windows image
@@ -19,6 +19,7 @@
     Author: Copilot
     Created: 2026-12-15
     Change History:
+    2026-12-26 - Add Lenovo: combine a built-in list of its per-platform WinPE packs into one driver pack.
     2026-12-17 - Parse HP release dates without leading zeros and take the Panasonic version from the selected ZIP link.
     2026-12-17 - Report which HP, Dell and Panasonic WinPE driver packs and versions are already on the server, without changing it.
     2026-12-16 - Record the driver-pack publish commands for the app's PowerShell console.
@@ -33,8 +34,8 @@ if (-not (Get-Command Write-CommandTrace -ErrorAction SilentlyContinue)) { . (Jo
 
 
 function Get-WinPEDriverContentName {
-    param([Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic')][string]$Make)
-    $canonical = @('HP', 'Dell', 'Panasonic') | Where-Object { $_ -ieq $Make } | Select-Object -First 1
+    param([Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic', 'Lenovo')][string]$Make)
+    $canonical = @('HP', 'Dell', 'Panasonic', 'Lenovo') | Where-Object { $_ -ieq $Make } | Select-Object -First 1
     return "Driver Pack - $canonical - WinPE"
 }
 
@@ -77,10 +78,11 @@ function Get-WinPEDriverStateToken {
 }
 
 function Get-WinPEDriverAllowedHosts {
-    param([Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic')][string]$Make)
+    param([Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic', 'Lenovo')][string]$Make)
     switch ($Make) {
         'HP' { return @('ftp.ext.hp.com', 'ftp.hp.com') }
         'Dell' { return @('downloads.dell.com', 'dl.dell.com') }
+        'Lenovo' { return @('download.lenovo.com') }
         'Panasonic' {
             return @(
                 'global-pc-support.connect.panasonic.com'
@@ -94,7 +96,7 @@ function Get-WinPEDriverAllowedHosts {
 function Assert-WinPEDriverVendorUri {
     param(
         [Parameter(Mandatory)][string]$Uri,
-        [Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic')][string]$Make
+        [Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic', 'Lenovo')][string]$Make
     )
     $parsed = $null
     if (-not [uri]::TryCreate($Uri, [UriKind]::Absolute, [ref]$parsed) -or
@@ -111,7 +113,7 @@ function Assert-WinPEDriverVendorUri {
 function Invoke-WinPEDriverHttpGet {
     param(
         [Parameter(Mandatory)][string]$Uri,
-        [Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic')][string]$Make,
+        [Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic', 'Lenovo')][string]$Make,
         [string]$DestinationPath
     )
     $handler = [Net.Http.HttpClientHandler]::new()
@@ -271,12 +273,91 @@ function Get-WinPEDriverPanasonicSourceFromHtml {
     return [pscustomobject]@{ make = 'Panasonic'; version = $version; sourceUrl = $url; fileName = $leaf; format = 'ZIP' }
 }
 
+# Lenovo publishes one small WinPE pack per platform and no machine-readable list of them, so the packs are listed here.
+# To add one: use the direct link from its support page, add its SHA-256, and raise the list version.
+$script:WinPEDriverLenovoListVersion = '2026.12.26'
+
+function Get-WinPEDriverLenovoPackages {
+    @(
+        [pscustomobject]@{ models = 'ThinkPad P1 Gen 9, T1g Gen 9, X1 2-in-1 Gen 11, X1 Carbon Gen 14'; path = 'mobiles/tp_ptl_pe11_202606.exe'
+            sha256 = '09c2949f0fe24736870af949943ab0bb21c4b22cf1fcc1e13b3b84ba42a45f5b' }
+        [pscustomobject]@{ models = 'ThinkPad P1 Gen 7, X1 2-in-1 Gen 9, X1 Carbon Gen 12, X12 Detachable Gen 2'; path = 'mobiles/tp_mtl_pe11_202405.exe'
+            sha256 = '4b039e3f06214e30cc8508d9357fda4b1f01db9c8199299880a7097dc580118b' }
+        [pscustomobject]@{ models = 'ThinkPad P1 Gen 6, X1 Carbon Gen 11, X1 Nano Gen 3, X1 Yoga Gen 8'; path = 'mobiles/tp_rpl_pe11_202312.exe'
+            sha256 = 'f5086ecf4a4adf3ee47723ea933faa70af22ca1dc28fbd80602f3ae59a0f654f' }
+        [pscustomobject]@{ models = 'ThinkPad L14 Gen 7 (21X6, 21X7), L16 Gen 3 (21XC, 21XD)'; path = 'mobiles/tp_gpt_pe11_202604.exe'
+            sha256 = '77c2812b35569838f9ba70953b40f7185464114f214fe2b20744b40a440f2cc2' }
+        [pscustomobject]@{ models = 'ThinkPad L14 Gen 6 (21SE, 21SF), L16 Gen 2 (21RH, 21RJ)'; path = 'mobiles/tp_krk_pe11_202507.exe'
+            sha256 = 'b00419054f24f5c3f0d93c86fc17596348566b9994e7beb0e034553f5992f709' }
+        [pscustomobject]@{ models = 'ThinkPad L14 Gen 6 (21S8, 21S9), L16 Gen 2 (21SC, 21SD)'; path = 'mobiles/tp_hpt_pe11_202505.exe'
+            sha256 = '21004b378c0f2a38045014689d81823f3c854d43872f7a8100de45de1298b59c' }
+        [pscustomobject]@{ models = 'ThinkPad P16s Gen 5 (21XG, 21XH)'; path = 'mobiles/tp_p16sg5_amd_pe1164_202605.exe'
+            sha256 = '08c67b1b16c8f81100a33b0dfb3dbbdce9fb3809a76062867787c50efcbd8e4c' }
+        [pscustomobject]@{ models = 'ThinkPad P16v Gen 2 (21KX, 21KY)'; path = 'mobiles/tp_p16vg2_mt21kx_21kxy_winpe.exe'
+            sha256 = 'c7211d4f30f3b8245492c7faeb5eeb0f1bfb425e547cf55581e0797d59d2223c' }
+        [pscustomobject]@{ models = 'ThinkPad P14s Gen 5 (21ME, 21MF), T14 Gen 5 (21MC, 21MD)'; path = 'mobiles/tp_t14gen5_p14sgen5_mt21mc_21md_21me_21mf_pe11_202404.exe'
+            sha256 = '4d93f5de474f850448d3ec68d0e7479ad1a7715515a75c2a88e84c757346bf00' }
+        [pscustomobject]@{ models = 'ThinkPad P14s Gen 3 (21J5, 21J6), P16s Gen 1 (21CK, 21CL), T14 Gen 3 (21CF, 21CG), T16 Gen 1 (21CH, 21CJ)'; path = 'mobiles/tp_t14-p14s_g3-t16-p16s_g1_mt21cf-21cg-21j5-21j6-21ch-21cj-21ck-21cl_winpe_202209.exe'
+            sha256 = 'f49877e485a0b949414be314713950aeccd6c01db08725b24519529a2b51be24' }
+        [pscustomobject]@{ models = 'ThinkCentre M70 and M90 t/s/q Gen 5, Neo 50t Gen 5, Neo Ultra'; path = 'thinkcentre_drivers/tc_m70tsq_gen5-m90tsq_gen5-n50t_gen5-n_ultra_pe11_202404.exe'
+            sha256 = '182f2143443ecf6c09d3c49e2514d884ad62cefe39142fb0790b907a8bf23bc8' }
+        [pscustomobject]@{ models = 'ThinkCentre M70, M80, and M90 t/s/q Gen 4, Neo 50t Gen 4'; path = 'thinkcentre_drivers/tc_m70tsq_gen4-m80tsq_gen4-m90tsq_gen4-n50t_gen4_pe11_202305.exe'
+            sha256 = '93a1ed3c6721913dfa6fea091a689fccfe1727d9fbb84b4c7fc7c6269b9958df' }
+        [pscustomobject]@{ models = 'ThinkCentre M70, M80, and M90 t/s/q Gen 3, ThinkStation P360 Tiny'; path = 'thinkcentre_drivers/tc_m70tsq_gen3-m80tsq_gen3-m90tsq_gen3-p360tiny_pe1064_pe11_202204.exe'
+            sha256 = 'f61b92a5d106b432a31556a32bdaead50cd6072ed6a02ff65f8dbe7057122546' }
+    )
+}
+
+function Test-WinPEDriverLenovoPackage {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Sha256)
+    $name = [IO.Path]::GetFileName($Path)
+    if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash -ne $Sha256) {
+        throw "The Lenovo package $name is not the file that was reviewed for Companion's list. It was not run."
+    }
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
+    $publisher = if ($signature.SignerCertificate) {
+        $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+    } else { '' }
+    if ($signature.Status -ne [Management.Automation.SignatureStatus]::Valid -or $publisher -cne 'Lenovo') {
+        throw "The Lenovo package $name is not validly signed by Lenovo. Publisher: '$publisher'; status: $($signature.Status)."
+    }
+}
+
+function Expand-WinPEDriverLenovoPackage {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Sha256, [Parameter(Mandatory)][string]$DestinationPath)
+    Test-WinPEDriverLenovoPackage -Path $Path -Sha256 $Sha256
+    # EXTRACT=YES only unpacks the drivers. The time limit keeps an unexpected window from blocking the worker.
+    $exitCode = Invoke-WinPEDriverExtractionProcess -Path $Path -TimeoutSeconds 180 `
+        -Arguments @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$DestinationPath", '/EXTRACT=YES')
+    if ($exitCode -ne 0) { throw "The Lenovo package $([IO.Path]::GetFileName($Path)) could not be extracted (exit code $exitCode)." }
+    Assert-WinPEDriverTree -Folder $DestinationPath | Out-Null
+}
+
+function Save-WinPEDriverLenovoPackages {
+    param([Parameter(Mandatory)][string]$TemporaryDirectory, [Parameter(Mandatory)][string]$DestinationPath)
+    $packages = @(Get-WinPEDriverLenovoPackages)
+    $null = New-Item -ItemType Directory -Path $DestinationPath -ErrorAction Stop
+    for ($index = 0; $index -lt $packages.Count; $index++) {
+        $package = $packages[$index]
+        Write-Activity "Lenovo pack $($index + 1) of $($packages.Count): $($package.models)"
+        # Short names keep the driver paths well below the Windows path limit.
+        $name = 'pack{0:d2}' -f ($index + 1)
+        $download = Join-Path $TemporaryDirectory "$name.exe"
+        $null = Invoke-WinPEDriverHttpGet -Uri "https://download.lenovo.com/pccbbs/$($package.path)" -Make Lenovo -DestinationPath $download
+        Expand-WinPEDriverLenovoPackage -Path $download -Sha256 $package.sha256 -DestinationPath (Join-Path $DestinationPath $name)
+    }
+}
+
 function Get-WinPEDriverVendorSource {
     param(
-        [Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic')][string]$Make,
+        [Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic', 'Lenovo')][string]$Make,
         [Parameter(Mandatory)][string]$TemporaryDirectory
     )
     switch ($Make) {
+        'Lenovo' {
+            return [pscustomobject]@{ make = 'Lenovo'; version = $script:WinPEDriverLenovoListVersion; format = 'LenovoList'
+                sourceUrl = 'https://download.lenovo.com/pccbbs/'; fileName = '' }
+        }
         'HP' {
             $page = Invoke-WinPEDriverHttpGet -Uri 'https://ftp.ext.hp.com/pub/caps-softpaq/cmit/HP_WinPE_DriverPack.html' -Make HP
             return Get-WinPEDriverHpSourceFromHtml -Html $page
@@ -518,26 +599,28 @@ function Complete-WinPEDriverHpExtraction {
     }
 }
 
-function Expand-WinPEDriverHpSoftPaq {
-    param([Parameter(Mandatory)][string]$SoftPaqPath, [Parameter(Mandatory)][string]$DestinationPath)
-    Test-WinPEDriverHpSignature -SoftPaqPath $SoftPaqPath
-    $null = New-Item -ItemType Directory -Path $DestinationPath -ErrorAction Stop
+function Invoke-WinPEDriverExtractionProcess {
+    # Runs a package whose signature was already verified. TimeoutSeconds 0 waits until it ends.
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string[]]$Arguments, [int]$TimeoutSeconds = 0)
     $start = [Diagnostics.ProcessStartInfo]::new()
-    $start.FileName = $SoftPaqPath
+    $start.FileName = $Path
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
-    foreach ($argument in @('/s', '/e', '/f', $DestinationPath)) { $start.ArgumentList.Add($argument) }
+    foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
     $process = [Diagnostics.Process]::new()
     $process.StartInfo = $start
-    # KILL_ON_JOB_CLOSE also terminates SoftPaq child processes if the worker is cancelled.
+    # KILL_ON_JOB_CLOSE also terminates the package's child processes if the worker is cancelled.
     Initialize-WinPEDriverProcessJobType
     $job = [CompanionWinPEDriverProcessJob]::CreateKillOnCloseJob()
     try {
-        if (-not $process.Start()) { throw 'The verified HP SoftPaq could not be started in extraction-only mode.' }
+        if (-not $process.Start()) { throw "The verified package $([IO.Path]::GetFileName($Path)) could not be started in extraction-only mode." }
         try {
             [CompanionWinPEDriverProcessJob]::Assign($job, $process)
-            $process.WaitForExit()
-            $exitCode = $process.ExitCode
+            if ($TimeoutSeconds -le 0) { $process.WaitForExit() }
+            elseif (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+                throw "The package $([IO.Path]::GetFileName($Path)) did not finish extracting within $TimeoutSeconds seconds."
+            }
+            return $process.ExitCode
         }
         catch {
             if (-not $process.HasExited) { $process.Kill($true); $process.WaitForExit() }
@@ -548,6 +631,13 @@ function Expand-WinPEDriverHpSoftPaq {
         $job.Dispose()
         $process.Dispose()
     }
+}
+
+function Expand-WinPEDriverHpSoftPaq {
+    param([Parameter(Mandatory)][string]$SoftPaqPath, [Parameter(Mandatory)][string]$DestinationPath)
+    Test-WinPEDriverHpSignature -SoftPaqPath $SoftPaqPath
+    $null = New-Item -ItemType Directory -Path $DestinationPath -ErrorAction Stop
+    $exitCode = Invoke-WinPEDriverExtractionProcess -Path $SoftPaqPath -Arguments @('/s', '/e', '/f', $DestinationPath)
     Complete-WinPEDriverHpExtraction -ExitCode $exitCode -DestinationPath $DestinationPath
 }
 
@@ -600,7 +690,7 @@ function New-WinPEDriverPublishTemporaryDirectory {
     $winPeRoot = Split-Path -Parent $makeRoot
     $architectureRoot = Split-Path -Parent $winPeRoot
     $storageRoot = Split-Path -Parent $architectureRoot
-    if ([IO.Path]::GetFileName($makeRoot) -notin @('HP', 'Dell', 'Panasonic') -or
+    if ([IO.Path]::GetFileName($makeRoot) -notin @('HP', 'Dell', 'Panasonic', 'Lenovo') -or
         [IO.Path]::GetFileName($winPeRoot) -cne 'WinPE' -or
         [IO.Path]::GetFileName($architectureRoot) -cne 'X64') {
         throw 'The prepared WinPE folder is not beneath DriverPacks\X64\WinPE\<make>.'
@@ -661,11 +751,11 @@ function Ensure-WinPEDriverDirectory {
 
 function Save-WinPEDriverPack {
     param(
-        [Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic')][string]$Make,
+        [Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic', 'Lenovo')][string]$Make,
         [Parameter(Mandatory)][string]$StorageRoot
     )
-    $Make = @('HP', 'Dell', 'Panasonic') | Where-Object { $_ -ieq $Make } | Select-Object -First 1
-    if (-not $Make) { throw 'Supported WinPE driver-pack makes are HP, Dell, and Panasonic.' }
+    $Make = @('HP', 'Dell', 'Panasonic', 'Lenovo') | Where-Object { $_ -ieq $Make } | Select-Object -First 1
+    if (-not $Make) { throw 'Supported WinPE driver-pack makes are HP, Dell, Panasonic, and Lenovo.' }
     $storage = Assert-WinPEDriverStorageRoot -StorageRoot $StorageRoot
     $null = Ensure-WinPEDriverDirectory -Path $storage
     $tempRoot = Ensure-WinPEDriverDirectory -Path (Join-Path (Split-Path -Parent $storage) 'Temp')
@@ -674,10 +764,14 @@ function Save-WinPEDriverPack {
     $preserveTemp = $true
     try {
         $source = Get-WinPEDriverVendorSource -Make $Make -TemporaryDirectory $operationTemp
-        $downloadPath = Join-Path $operationTemp $source.fileName
-        $finalUrl = Invoke-WinPEDriverHttpGet -Uri $source.sourceUrl -Make $Make -DestinationPath $downloadPath
+        $finalUrl = $source.sourceUrl
+        if ($source.format -ne 'LenovoList') {
+            $downloadPath = Join-Path $operationTemp $source.fileName
+            $finalUrl = Invoke-WinPEDriverHttpGet -Uri $source.sourceUrl -Make $Make -DestinationPath $downloadPath
+        }
         $extractPath = Join-Path $operationTemp 'Extracted'
         switch ($source.format) {
+            'LenovoList' { Save-WinPEDriverLenovoPackages -TemporaryDirectory $operationTemp -DestinationPath $extractPath }
             'SoftPaq' { Expand-WinPEDriverHpSoftPaq -SoftPaqPath $downloadPath -DestinationPath $extractPath }
             'CAB' {
                 Expand-WinPEDriverCab -CabPath $downloadPath -DestinationPath $extractPath | Out-Null
@@ -735,12 +829,12 @@ function Assert-WinPEDriverDeployRItem {
 
 function Get-WinPEDriverCurrentState {
     param(
-        [Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic')][string]$Make,
+        [Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic', 'Lenovo')][string]$Make,
         # The status scan lists content items once for all makes. Publishing omits this so it always reads the current list.
         [AllowEmptyCollection()][object[]]$Inventory
     )
-    $Make = @('HP', 'Dell', 'Panasonic') | Where-Object { $_ -ieq $Make } | Select-Object -First 1
-    if (-not $Make) { throw 'Supported WinPE driver-pack makes are HP, Dell, and Panasonic.' }
+    $Make = @('HP', 'Dell', 'Panasonic', 'Lenovo') | Where-Object { $_ -ieq $Make } | Select-Object -First 1
+    if (-not $Make) { throw 'Supported WinPE driver-pack makes are HP, Dell, Panasonic, and Lenovo.' }
     $name = Get-WinPEDriverContentName -Make $Make
     if ($PSBoundParameters.ContainsKey('Inventory')) {
         $matches = @($Inventory | Where-Object { [string]$_.name -ieq $name })
@@ -781,7 +875,7 @@ function Get-WinPEDriverCurrentState {
 }
 
 function Get-WinPEDriverPublishCheck {
-    param([Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic')][string]$Make)
+    param([Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic', 'Lenovo')][string]$Make)
     $state = Get-WinPEDriverCurrentState -Make $Make
     return @{ make = $Make; id = $state.id; latestVersion = $state.latestVersion; versions = @($state.versions); stateToken = $state.stateToken }
 }
@@ -819,9 +913,9 @@ function ConvertTo-WinPEDriverIsoDate {
 
 function Get-WinPEDriverServerStatus {
     # Read-only. Each make is checked separately so one bad item does not hide the others.
-    Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem' }) -Assign '$inventory' -Why 'Lists every content item once to look for the HP, Dell and Panasonic WinPE driver packs.' -Once 'list-ContentItem'
+    Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = 'ContentItem' }) -Assign '$inventory' -Why 'Lists every content item once to look for the HP, Dell, Panasonic and Lenovo WinPE driver packs.' -Once 'list-ContentItem'
     $inventory = @(Get-DeployRMetadata -Type ContentItem -ErrorAction Stop | Where-Object { $null -ne $_ })
-    $packs = foreach ($make in @('HP', 'Dell', 'Panasonic')) {
+    $packs = foreach ($make in @('HP', 'Dell', 'Panasonic', 'Lenovo')) {
         $name = Get-WinPEDriverContentName -Make $make
         try {
             $state = Get-WinPEDriverCurrentState -Make $make -Inventory $inventory
@@ -849,7 +943,7 @@ function Get-WinPEDriverServerStatus {
 
 function Invoke-WinPEDriverPublish {
     param(
-        [Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic')][string]$Make,
+        [Parameter(Mandatory)][ValidateSet('HP', 'Dell', 'Panasonic', 'Lenovo')][string]$Make,
         [Parameter(Mandatory)][string]$Folder,
         [Parameter(Mandatory)][string]$Fingerprint,
         [Parameter(Mandatory)][string]$Version,
@@ -860,8 +954,8 @@ function Invoke-WinPEDriverPublish {
         [Parameter(Mandatory)][bool]$CreateNewVersion,
         [Parameter(Mandatory)][string]$ImagePath
     )
-    $Make = @('HP', 'Dell', 'Panasonic') | Where-Object { $_ -ieq $Make } | Select-Object -First 1
-    if (-not $Make) { throw 'Supported WinPE driver-pack makes are HP, Dell, and Panasonic.' }
+    $Make = @('HP', 'Dell', 'Panasonic', 'Lenovo') | Where-Object { $_ -ieq $Make } | Select-Object -First 1
+    if (-not $Make) { throw 'Supported WinPE driver-pack makes are HP, Dell, Panasonic, and Lenovo.' }
     if ($Fingerprint -notmatch '^[a-fA-F0-9]{64}$') { throw 'The prepared WinPE fingerprint is invalid.' }
     if ($Version.Length -gt 80 -or $Version -notmatch '^[A-Za-z0-9._ -]+$') { throw 'The prepared WinPE pack version is invalid.' }
     $null = Assert-WinPEDriverVendorUri -Uri $SourceUrl -Make $Make

@@ -368,7 +368,7 @@
                                             Click="WinPEServerRefresh_Click" AutomationProperties.AutomationId="WinPEServerRefresh" />
                                 </Grid>
                                 <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                     <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="16"
                                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                                         <StackPanel Spacing="6">
@@ -402,6 +402,17 @@
                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="WinPEServerPanasonicVersions" />
                                         </StackPanel>
                                     </Border>
+                                    <Border Grid.Column="3" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="16"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Text="LENOVO" Style="{ThemeResource CaptionTextBlockStyle}" />
+                                            <TextBlock x:Name="WinPEServerLenovo" Text="Connect to check" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.AutomationId="WinPEServerLenovo" />
+                                            <TextBlock x:Name="WinPEServerLenovoDetail" Text="Driver Pack - Lenovo - WinPE" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="WinPEServerLenovoDetail" />
+                                            <TextBlock x:Name="WinPEServerLenovoVersions" TextWrapping="Wrap" FontSize="12" IsTextSelectionEnabled="True"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="WinPEServerLenovoVersions" />
+                                        </StackPanel>
+                                    </Border>
                                 </Grid>
                             </StackPanel>
                             <Border CornerRadius="10" Padding="20" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
@@ -412,12 +423,13 @@
                                                TextWrapping="Wrap" />
                                     <ComboBox x:Name="WinPEMake" Header="Manufacturer" SelectedIndex="0" MinWidth="240"
                                               SelectionChanged="WinPEMake_Changed" AutomationProperties.AutomationId="WinPEMake">
-                                        <ComboBoxItem Content="HP" /><ComboBoxItem Content="Dell" /><ComboBoxItem Content="Panasonic" />
+                                        <ComboBoxItem Content="HP" /><ComboBoxItem Content="Dell" /><ComboBoxItem Content="Panasonic" /><ComboBoxItem Content="Lenovo" />
                                     </ComboBox>
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <HyperlinkButton Content="HP source" NavigateUri="https://ftp.ext.hp.com/pub/caps-softpaq/cmit/HP_WinPE_DriverPack.html" />
                                         <HyperlinkButton Content="Dell source" NavigateUri="https://www.dell.com/support/kbdoc/en-us/000211541/winpe-11-driver-pack" />
                                         <HyperlinkButton Content="Panasonic source" NavigateUri="https://global-pc-support.connect.panasonic.com/dldocs/085604" />
+                                        <HyperlinkButton Content="Lenovo support" NavigateUri="https://support.lenovo.com" />
                                     </StackPanel>
                                     <Button x:Name="WinPEPrepare" Content="Download and prepare drivers" Click="WinPEPrepare_Click"
                                             AutomationProperties.AutomationId="WinPEPrepare" />
