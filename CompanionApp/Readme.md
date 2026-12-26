@@ -1341,7 +1341,7 @@ them from **Log files**.
 DeployR's `Logs` folder can be cleaned at any time. **Diagnostics → OSD history**
 keeps what you need to follow your deployments over time.
 
-![OSD history with totals and the list of saved deployments](./media/osd-history.png)
+![OSD history with totals and the list of saved deployments, using sample data](./media/osd-history.png)
 
 1. On the DeployR server, select **Collect now**. For each computer log ZIP that is
    not saved yet, Companion copies `DeployR.log`, `DeployR-StepResults.json`, and
