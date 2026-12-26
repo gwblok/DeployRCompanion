@@ -39,7 +39,7 @@ Navigation uses fixed, non-collapsible section headings:
 | --- | --- | --- |
 | Content Creation | Step definitions, Step builder, Applications, Office, WinPE driver packs, StifleR Client application | Task sequences |
 | Your DeployR Server | Custom step definitions, Content items, x64 boot images, Bulk edit content | None |
-| Diagnostics | Troubleshooting: Prerequisites, Databases & certificates, Boot images & content, PlatformR Status, Event logs; Deployment analysis | None |
+| Diagnostics | Troubleshooting: Prerequisites, Databases & certificates, Boot images & content, PlatformR Status, Event logs; Deployment analysis; OSD history | None |
 | Automation | Scheduled Tasks | Scripts |
 | Server Maintenance | Server backup, Server transfer and local export | None |
 | 2Pint Software | Local installed/release versions, confirmed product upgrades from release feeds or ZIP files, and cleanup of old installers | None |
@@ -309,6 +309,11 @@ changed, no writes are made and you must scan
 again. The server does not provide an atomic scan-and-import transaction;
 changes made during the subsequent writes can still cause failure. New-item
 creation never falls back to overwriting an item that appeared in the meantime.
+
+After the import, Companion reads every created or updated item back from the server.
+The completion message lists the names it confirmed. If the server does not return an
+item, or returns another name or no matching version, the message is a warning that
+names the item, so you can check it in DeployR.
 
 ### Refresh task sequences
 
@@ -812,6 +817,8 @@ item, and in every boot image, then shows one result per item with the size of i
 | Used | At least one object refers to it. Select the item to see which ones. |
 | Built-in | Supplied with DeployR. |
 
+![Content items page after a scan, with each item marked as used, not used, or to check first](./media/unused-content.png)
+
 Use the list next to the button to show only one result. The scan stops if anything cannot be
 read, because a partial scan could report used content as unused. It cannot find IDs that come
 from outside the server, such as a web service, or that are stored inside content files, so
@@ -1307,6 +1314,8 @@ details are not shown. Device details use only the documented
 [task sequence variables](https://documentation.2pintsoftware.com/deployr/reference/task-sequence-variables),
 so they appear for any task sequence. Times are shown in the device's time zone
 (from the `TIMEZONE` variable), or this PC's time if the log does not record it.
+When Windows PE starts with a clock that is ahead and is set back during the deployment,
+Companion moves the earlier log times by the same amount so durations stay correct.
 
 Companion also flags:
 
@@ -1326,6 +1335,39 @@ file name. If only some log files are available, Companion shows the sections it
 can build from them. Analysis runs locally without a DeployR connection and does
 not change the files; it extracts files to your temp folder only when you open
 them from **Log files**.
+
+### OSD history
+
+DeployR's `Logs` folder can be cleaned at any time. **Diagnostics → OSD history**
+keeps what you need to follow your deployments over time.
+
+![OSD history with totals and the list of saved deployments](./media/osd-history.png)
+
+1. On the DeployR server, select **Collect now**. For each computer log ZIP that is
+   not saved yet, Companion copies `DeployR.log`, `DeployR-StepResults.json`, and
+   `DeployR-DownloadStats.json` to `%ProgramData%\DeployRCompanion\OSDHistory` and
+   saves a JSON summary next to it. DeployR's own logs are never changed.
+2. Choose a period, or search by computer, task sequence, result, user, or model. The
+   totals show the deployments, how many succeeded, failed, or have no final result,
+   the average run time of the successful ones, and the amount downloaded.
+3. Use **Columns** to choose what the list shows. Cache downloads, model, restarts, and
+   failed step are available but hidden at first. The choice is saved immediately.
+4. Select a deployment to open its [Deployment analysis](#deployment-analysis), even
+   after DeployR's own copy is gone.
+
+**Started by** shows the `DEPLOYRUSER` variable from the log. It is the signed-in user
+when the task sequence uses user authentication, and otherwise the method, such as
+`Passcode`. A log that cannot be read is reported and tried again next time.
+
+**Settings → OSD history** controls collection and cleanup:
+
+![OSD history settings with collection at startup and a limit by time](./media/osd-history-settings.png)
+
+- **Collect deployment logs when Companion starts** is off by default. Companion does
+  not collect while it is closed.
+- **Limit the history by** time (12 months by default), size in MB, or not at all. The
+  limit is applied each time logs are collected. With a size limit, the oldest
+  deployments are removed first and the newest one is always kept.
 
 ## 2Pint Software
 
@@ -1375,6 +1417,13 @@ does copy files; see [Upgrade from a ZIP file](#upgrade-from-a-zip-file).
    3010/1641 stop remaining installers and report a manual reboot requirement;
    the service for that installer is not started before the reboot.
    Failures stop the sequence; completed upgrades are not rolled back.
+   If an installer fails, for example because a program uses its files, Companion names
+   the programs that Windows Installer reported and offers **Retry installer**. Close
+   them, then retry. Companion checks the installed versions again and continues with
+   only the products that are still missing. If the available release changed in the
+   meantime, it stops so you can review the upgrade again.
+
+   ![Dialog naming the program that blocked an installer, with a button to retry](./media/product-upgrade-retry.png)
 6. After every selected upgrade succeeds without a reboot requirement, Companion
    removes installer files older than the two newest versions of the upgraded
    products, without another prompt. The upgrade confirmation says so. See
@@ -1578,6 +1627,7 @@ The confirmation dialogs show the effective download location.
 | Imported step content | `<SourceRepo>\Content` | `%ProgramData%\DeployRCompanion\Downloads` |
 | Product upgrades | `<SourceRepo>\2Pint Software Updates` | `%ProgramData%\DeployRCompanion\2Pint Software Updates` |
 | Product ZIP drop folder | `%ProgramData%\DeployRCompanion\ProductZips` (always, SourceRepo does not move it) | `%ProgramData%\DeployRCompanion\ProductZips` |
+| OSD history | `%ProgramData%\DeployRCompanion\OSDHistory` (always, SourceRepo does not move it) | `%ProgramData%\DeployRCompanion\OSDHistory` |
 | Step builder | `<SourceRepo>\StepBuilder` | `%ProgramData%\DeployRCompanion\StepBuilder` |
 | WinPE driver packs | `<SourceRepo>\DriverPacks\X64\WinPE` | `%ProgramData%\DeployRCompanion\DriverPacks\X64\WinPE` |
 
@@ -1596,7 +1646,7 @@ outside a scheduled run directory are not deleted by run-history retention.
 the app does not save these edits. Unsaved values can be used during the current
 session but are discarded on exit. This includes adding/removing server profiles
 and choosing a default. Office settings remain a separate exception: all four
-Office profiles save automatically as they change. Application options and
+Office profiles save automatically as they change, as does the choice of OSD history columns. Application options and
 step-definition searches/selections reset each launch, even after **Save settings**.
 
 #### Multiple DeployR servers

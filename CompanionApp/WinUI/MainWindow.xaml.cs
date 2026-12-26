@@ -101,6 +101,7 @@ public sealed partial class MainWindow : Window
         ModuleBox.Text = settings.ModulePath;
         ThemeBox.SelectedIndex = settings.Theme switch { "Light" => 1, "Dark" => 2, _ => 0 };
         OverwriteBox.IsChecked = settings.AlwaysOverwrite;
+        InitializeOsdHistory();
         SavePasscodeBox.IsChecked = settings.SavePasscode;
         try { PasscodeBox.Password = store.RestorePasscode(settings); }
         catch (Exception exception) when (exception is CryptographicException or FormatException)
@@ -141,6 +142,7 @@ public sealed partial class MainWindow : Window
             await ExecuteAsync(token => ConnectToDeployRAsync(token));
         if (HomePane.Visibility == Visibility.Visible)
             await ExecuteAsync(token => RefreshHomeAsync(token), clearFeedback: false);
+        if (settings.OsdHistory.CollectAtStartup) await CollectOsdHistoryAsync(quiet: true);
     }
 
     private void StifleRNavigationIcon_Opened(SvgImageSource sender, SvgImageSourceOpenedEventArgs args) =>
@@ -216,6 +218,7 @@ public sealed partial class MainWindow : Window
         FullBackupPane.Visibility = tag == "full-backup" ? Visibility.Visible : Visibility.Collapsed;
         TroubleshootingPane.Visibility = TroubleshootingScope(tag) is not null ? Visibility.Visible : Visibility.Collapsed;
         DeploymentLogPane.Visibility = NavigationPageTag(tag) == "deployment-logs" ? Visibility.Visible : Visibility.Collapsed;
+        OsdHistoryPane.Visibility = tag == "osd-history" ? Visibility.Visible : Visibility.Collapsed;
         ShowDeploymentLogPage(tag);
         UpdateTroubleshootingActions(tag);
         ServerPane.Visibility = serverSection is not null and not "edit" ? Visibility.Visible : Visibility.Collapsed;
@@ -237,6 +240,7 @@ public sealed partial class MainWindow : Window
             "troubleshooting-platformr" => "Troubleshooting - PlatformR Status",
             "troubleshooting-events" => "Troubleshooting - Event logs",
             "deployment-logs" => "Deployment analysis",
+            "osd-history" => "OSD history",
             _ when IsDeploymentLogTag(tag) => $"Deployment analysis - {DeploymentLogTitle(tag)}",
             "server-steps" => "Your custom step definitions", "server-content" => "Your content items",
             "server-boot" => "Windows x64 boot images", "server-edit" => "Bulk edit content", _ => "DeployR Companion"
@@ -253,6 +257,7 @@ public sealed partial class MainWindow : Window
             : tag == "troubleshooting-platformr" ? "Check PlatformR license expiry, node usage, online services, and every infrastructure service."
             : tag == "troubleshooting-events" ? "Group recent 2Pint, .NET, application crash, and service-control events, with guidance for known issues."
             : tag == "deployment-logs" ? "Choose a computer's deployment logs from this DeployR server, or open a copied log file."
+            : tag == "osd-history" ? "Results, run times, and downloads of the deployments saved from this DeployR server."
             : IsDeploymentLogTag(tag) ? "Deployment timing, step failures, and content downloads from this computer's logs."
             : tag == "product-updates" ? "Compare installed and available versions, then review upgrades on this DeployR server."
             : tag == "scheduled" ? "View saved tasks, check their results, or create a new application update task."
@@ -296,6 +301,8 @@ public sealed partial class MainWindow : Window
         }
         else if (tag == "full-backup")
             await ExecuteAsync(RefreshBackupStatusAsync);
+        else if (tag == "osd-history")
+            await ShowOsdHistoryAsync();
         else if (tag == "deployment-logs")
         {
             if (DeploymentLogsNavigationItem.MenuItems.Count > 0) DeploymentLogsNavigationItem.IsExpanded = true;
@@ -684,6 +691,7 @@ public sealed partial class MainWindow : Window
         settings.ModulePath = ModuleBox.Text.Trim();
         settings.Theme = (string)((ComboBoxItem)ThemeBox.SelectedItem).Content;
         settings.AlwaysOverwrite = OverwriteBox.IsChecked == true;
+        CaptureOsdHistorySettings();
         settings.SavePasscode = SavePasscodeBox.IsChecked == true;
         settings.AutoConnect = AutoConnectBox.IsEnabled && AutoConnectBox.IsChecked == true;
         UpdateOfficeSettings(CaptureOfficeSettings());
@@ -1184,6 +1192,7 @@ public sealed partial class MainWindow : Window
         FullBackupPane.IsEnabled = !value;
         UpdateBackupActions();
         UpdateTroubleshootingActions();
+        UpdateOsdHistoryActions();
         DeploymentLogOpen.IsEnabled = !value;
         DeploymentLogRefresh.IsEnabled = !value;
         DeploymentLogList.IsEnabled = !value;
@@ -1368,11 +1377,18 @@ public sealed partial class MainWindow : Window
         var folders = imported["sourceFolders"]?.AsArray().Select(node => node?.GetValue<string>()).OfType<string>().ToArray() ?? [];
         var notes = imported["sourceNotes"]?.AsArray().Count ?? 0;
         if (folders.Length > 0) summary += $"\nSample content source: {string.Join("; ", folders)}";
-        if (notes > 0)
+        var confirmed = Names(imported["confirmed"]);
+        var unconfirmed = Names(imported["unconfirmed"]);
+        if (confirmed.Length > 0) summary += $"\nConfirmed on the server: {string.Join(", ", confirmed)}";
+        if (unconfirmed.Length > 0)
+            Notify("Import finished - check the server", $"{summary}\nCould not be confirmed on the server: {string.Join("; ", unconfirmed)}", InfoBarSeverity.Warning);
+        else if (notes > 0)
             Notify("Import complete - review sample files", $"{summary}\n{notes} sample file(s) differ from your SourceRepo copy and were not replaced. See the activity log.", InfoBarSeverity.Warning);
         else Notify("Import complete", summary, InfoBarSeverity.Success);
         ActivityDrawer.IsExpanded = true;
     });
+
+    private static string[] Names(JsonNode? list) => list?.AsArray().Select(node => node?.GetValue<string>()).OfType<string>().ToArray() ?? [];
 
     private void NotifyCancelledScan() => Notify("Import cancelled", "No server changes were made.", InfoBarSeverity.Informational);
 

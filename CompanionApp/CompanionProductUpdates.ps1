@@ -514,6 +514,17 @@ function Invoke-TwoPintMsi {
     return $process.ExitCode
 }
 
+function Get-TwoPintFilesInUse {
+    param([string]$LogPath)
+    # Windows Installer names the programs that hold its files, in the language-neutral Restart Manager entries or as message 1603.
+    if (-not (Test-Path -LiteralPath $LogPath -PathType Leaf)) { return }
+    $names = foreach ($line in Get-Content -LiteralPath $LogPath -ErrorAction SilentlyContinue) {
+        if ($line -match "RESTART MANAGER: .*friendly name '([^']+)'.*holds file") { $Matches[1] }
+        elseif ($line -match 'held in use by the following process:? Name: ([^,]+),') { $Matches[1].Trim() }
+    }
+    return @($names | Sort-Object -Unique)
+}
+
 function Start-TwoPintUpgradedService {
     param([string]$Name)
     try {
@@ -591,7 +602,15 @@ function Invoke-TwoPintUpgrade {
                     if ($code -in @(3010, 1641)) {
                         return @{ rebootRequired = $true; completed = @($completed); message = "$($step.Name) requires a reboot. Remaining upgrades have not run. Reboot manually, then refresh versions."; logs = $WorkDirectory }
                     }
-                    if ($code -ne 0) { throw "$($step.Name) failed with installer exit code $code. Remaining upgrades were stopped. Log: $log" }
+                    if ($code -ne 0) {
+                        $inUse = @(Get-TwoPintFilesInUse $log)
+                        $cause = if ($inUse.Count) { " These programs were using its files: $($inUse -join ', ')." }
+                            elseif ($code -eq 1618) { ' Another installation is already running.' }
+                            else { '' }
+                        $failure = [InvalidOperationException]::new("$($step.Name) failed with installer exit code $code.$cause Remaining upgrades were stopped. Log: $log")
+                        $failure.Data['CompanionErrorKind'] = 'InstallerFailed'
+                        throw $failure
+                    }
                     $installedFromRun = $true
                     if ($step.ServiceName) {
                         Start-TwoPintUpgradedService $step.ServiceName

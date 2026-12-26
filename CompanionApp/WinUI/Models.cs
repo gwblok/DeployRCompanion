@@ -40,6 +40,7 @@ public sealed class CompanionSettings
         new() { NameSuffix = "variant 1" }, new() { NameSuffix = "variant 2" }, new() { NameSuffix = "variant 3" }
     ];
     public int SelectedOfficeProfile { get; set; }
+    public OsdHistorySettings OsdHistory { get; set; } = new();
 }
 
 public sealed class ServerProfile

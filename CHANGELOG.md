@@ -2,6 +2,22 @@
 
 Brief project updates; each category's changelog has more detail.
 
+## 2026-12-26
+
+- **Follow your deployments in the new OSD history page.** Companion saves the logs of finished
+  deployments and shows how many succeeded or failed, with the run time, downloads, and who started
+  each one. Limit the history by months or size in Settings. See
+  [OSD history](./CompanionApp/Readme.md#osd-history).
+- **Retry a 2Pint Software installer that failed.** Companion names the programs that were using its
+  files, then continues with only what is still missing. See
+  [2Pint Software updates](./CompanionApp/Readme.md#2pint-software-updates).
+- **Step definition imports are confirmed.** Companion reads the imported items back from the server
+  and lists them, or warns about the ones it could not confirm.
+- **Fixed negative or wrong run times in Deployment analysis** when Windows PE starts with a wrong
+  clock that is set back during the deployment.
+- **Fixed unreadable characters in error details** when the PowerShell worker stops: color codes are
+  removed and accented letters are shown correctly.
+
 ## 2026-12-24
 
 - **Find unused content on the Content items page.** A read-only scan shows which content items no

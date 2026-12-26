@@ -322,7 +322,15 @@ try {
     Reset-Installed
     $request = New-UpgradeRequest
     $fixture.ExitCode = 1603
-    Assert-Throws { Invoke-TwoPintUpgrade $request } '*exit code 1603*'
+    $kind = ''
+    try { Invoke-TwoPintUpgrade $request } catch { $kind = [string]$_.Exception.Data['CompanionErrorKind']; $installerError = $_.Exception.Message }
+    Assert ($kind -eq 'InstallerFailed' -and $installerError -like '*exit code 1603*') 'A failed installer was not reported as one that can be retried.'
+    $inUseLog = Join-Path $root 'in-use.msi.log'
+    @("MSI (s) (A0:1C) [10:00:00:000]: RESTART MANAGER: Detected that application with id 4242, friendly name 'Windows PowerShell', of type RmConsole and status 1 holds file[s] in use."
+        'Info 1603. The file C:\x.dll is being held in use by the following process: Name: mmc, Id: 7, Window Title: x.'
+        "MSI (s) (A0:1C) [10:00:00:000]: RESTART MANAGER: Detected that application with id 4243, friendly name 'Windows PowerShell', of type RmConsole and status 1 holds file[s] in use.") |
+        Set-Content -LiteralPath $inUseLog -Encoding unicode
+    Assert ((@(Get-TwoPintFilesInUse $inUseLog) -join ',') -eq 'mmc,Windows PowerShell' -and @(Get-TwoPintFilesInUse "$inUseLog.missing").Count -eq 0) 'Programs that hold installer files were not identified.'
     Assert ($fixture.Calls.Count -eq 1) 'A failed StifleR install did not stop subsequent installs.'
     Reset-Installed
     $request = New-UpgradeRequest

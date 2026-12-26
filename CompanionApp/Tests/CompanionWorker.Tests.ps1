@@ -182,7 +182,8 @@ function Get-DeployRMetadata {
     }
     if ($Type -ne 'StepDefinition') { throw 'Incorrect metadata type.' }
     if ($env:COMPANION_TEST_DENY_READ -eq 'true' -or (Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.expired")) { throw 'Read access denied by fixture.' }
-    Add-Content $env:COMPANION_TEST_LOG 'read'
+    # Only the check after an import reads one definition by ID.
+    Add-Content $env:COMPANION_TEST_LOG $(if ($Id) { 'confirm' } else { 'read' })
     if (Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.steps") {
         return (Get-Content -LiteralPath "$env:COMPANION_TEST_LOG.steps" -Raw | ConvertFrom-Json)
     }
@@ -270,13 +271,16 @@ function Invoke-DeployRRestMethod {
     $request | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $run 'request.json')
     [Console]::SetIn([IO.StringReader]::new("test-passcode`n"))
     & $worker -Action Import -WorkDirectory $run
-    if ((@(Get-Content $env:COMPANION_TEST_LOG) -join ',') -ne 'connect,read,content,step,step') {
+    if ((@(Get-Content $env:COMPANION_TEST_LOG) -join ',') -ne 'connect,read,content,step,step,confirm,confirm') {
         throw 'Content should be imported once, before both step definitions.'
     }
     $result = Get-Content (Join-Path $run 'result.json') -Raw | ConvertFrom-Json
     if (-not (Test-Path -LiteralPath (Join-Path $result.downloadRoot "$contentFolder\1\$contentId.wim")) -or
         -not (Test-Path -LiteralPath (Join-Path $result.downloadRoot "$contentFolder\1\notes.txt"))) {
         throw 'Every file in a multi-file content folder must be downloaded.'
+    }
+    if (@($result.confirmed).Count -ne 0 -or @($result.unconfirmed).Count -ne 3 -or $result.unconfirmed[1] -notlike 'First: *did not return it*') {
+        throw 'Imported items that the server does not return were not reported.'
     }
     Write-Host 'PASS: shared content download (multi-entry GitHub folders) and import ordering'
 
@@ -293,7 +297,7 @@ function Invoke-DeployRRestMethod {
         $callsBeforeComparison = @(Get-Content -LiteralPath $env:COMPANION_TEST_LOG).Count
         & $worker -Action Import -WorkDirectory $comparisonRun -Session @{} -ConnectionPasscode 'test-passcode'
         $calls = @(Get-Content -LiteralPath $env:COMPANION_TEST_LOG | Select-Object -Skip $callsBeforeComparison)
-        if (($calls -join ',') -ne 'connect,read,step,step') { throw "Existing content was changed for $scenario`: $($calls -join ',')" }
+        if (($calls -join ',') -ne 'connect,read,step,step,confirm,confirm') { throw "Existing content was changed for $scenario`: $($calls -join ',')" }
         if ((Get-Content (Join-Path $comparisonRun 'activity.log') -Raw) -notlike '*Keeping existing content item*never overwritten*') {
             throw 'Keeping existing content was not reported.'
         }
@@ -1117,7 +1121,8 @@ function Invoke-DeployRRestMethod {
     $before = @(Get-Content $env:COMPANION_TEST_LOG).Count
     $applied = Invoke-FixtureOperation -Name 'approved-guid' -Action Import -Request $applyRequest -Session $policySession
     $calls = @(Get-Content $env:COMPANION_TEST_LOG | Select-Object -Skip $before)
-    if (($calls -join ',') -ne 'read,content,step-update,step' -or $applied.counts.Update -ne 1) { throw 'An approved existing step must update directly, never try to create first.' }
+    if (($calls -join ',') -ne 'read,content,step-update,step,confirm,confirm' -or $applied.counts.Update -ne 1) { throw 'An approved existing step must update directly, never try to create first.' }
+    if (($applied.confirmed -join ',') -ne 'First' -or @($applied.unconfirmed).Count -ne 2) { throw "An updated step was not confirmed on the server: $($applied.unconfirmed -join '; ')" }
     Write-Host 'PASS: read-only scan, mandatory GUID approval, direct updates, and shared authentication across scan/apply'
 
     $oneStepRequest = $request.Clone()
@@ -1430,7 +1435,7 @@ $global:CompanionTestFixtures = $Fixtures
         }
     }
     $sessionCalls = @(Get-Content $env:COMPANION_TEST_LOG | Select-Object -Skip $callsBeforeSession)
-    if (($sessionCalls -join ',') -ne 'connect,read,read,read,content,step,step,read,content,step,step,read,read,connect,read') {
+    if (($sessionCalls -join ',') -ne 'connect,read,read,read,content,step,step,confirm,confirm,read,content,step,step,confirm,confirm,read,read,connect,read') {
         throw "Repeated operations did not reuse authentication: $($sessionCalls -join ',')"
     }
     $sessionProcess.StandardInput.Close()

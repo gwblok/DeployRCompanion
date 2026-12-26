@@ -2239,6 +2239,7 @@ try {
             $counts = @{ Create = 0; Update = 0; Reuse = 0; Skip = 0 }
             $sourceNotes = [Collections.Generic.List[string]]::new()
             $sourceFolders = [Collections.Generic.List[string]]::new()
+            $written = [Collections.Generic.List[object]]::new()
             foreach ($item in $plan.items) {
                 $itemAction = $actions[$item.key]
                 if ($item.type -eq 'ContentItem' -and $item.id -notin $requiredContent) { $itemAction = 'Skip' }
@@ -2284,8 +2285,29 @@ try {
                     Write-CommandTrace -Command 'Import-DeployRStepDefinition' -Parameters ([ordered]@{ SourceFile = $item.sourceFile }) -Why "Creates the step definition '$($item.name)' from the downloaded file."
                     Import-DeployRStepDefinition -SourceFile $item.sourceFile -ErrorAction Stop | Out-Null
                 }
+                $written.Add($item)
+            }
+            $confirmed = [Collections.Generic.List[string]]::new()
+            $unconfirmed = [Collections.Generic.List[string]]::new()
+            foreach ($item in $written) {
+                # The write already succeeded, so a failed check is reported without calling the import a failure.
+                try {
+                    Write-CommandTrace -Command 'Get-DeployRMetadata' -Parameters ([ordered]@{ Type = $item.type; Id = $item.id }) -Why 'Reads each imported item back to confirm that it is on the server.' -Once 'import-confirm'
+                    $saved = @(Get-DeployRMetadata -Type $item.type -Id $item.id -ErrorAction Stop | Where-Object { [string]$_.id -eq [string]$item.id })
+                    if ($saved.Count -ne 1) { throw 'the server did not return it' }
+                    if ([string]$saved[0].name -cne [string]$item.name) { throw "the server shows the name '$($saved[0].name)'" }
+                    $missing = @($item.expected.versions | Where-Object { $_ -and [string]$_.versionNo -notin @($saved[0].versions | ForEach-Object { [string]$_.versionNo }) })
+                    if ($missing.Count) { throw "version $($missing.versionNo -join ', ') is missing" }
+                    $confirmed.Add([string]$item.name)
+                    Write-Activity "Confirmed on the server: $($item.type) $($item.name) ($($item.id))."
+                }
+                catch {
+                    $unconfirmed.Add("$($item.name): $($_.Exception.Message)")
+                    Write-Activity "WARNING: Could not confirm $($item.type) $($item.name) ($($item.id)): $($_.Exception.Message)"
+                }
             }
             @{
+                confirmed = @($confirmed); unconfirmed = @($unconfirmed)
                 downloadRoot = $downloadRoot; server = $server; checkedAt = [DateTimeOffset]::UtcNow.ToString('o'); counts = $counts
                 sourceFolders = @($sourceFolders); sourceNotes = @($sourceNotes)
             } | ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding utf8
