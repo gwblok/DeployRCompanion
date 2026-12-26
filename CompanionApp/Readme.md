@@ -676,7 +676,12 @@ and prepare drivers** finds that.
    remain failures.
 2. Review the package version, source, and prepared folder, then choose
    **Review and publish**. The item is named `Driver Pack - {make} - WinPE`,
-   with manufacturer `{make}` and model `WinPE`.
+   with manufacturer `{make}` and model `WinPE`. The item gets a description for
+   that manufacturer, and the item and the uploaded version get the tags `{make}`,
+   `WinPE`, and `x64`. Existing tags are kept, and so is an item description that
+   Companion didn't write. Machine types are not added as tags, because DeployR's
+   **Inject drivers** step can choose a driver pack by a tag that matches the
+   computer, and these packs are only for Windows PE.
 3. If the item exists, choose whether to append a version or overwrite the
    displayed latest version. Confirm the final summary. The uploaded version is
    set to **Active**, so it can be used immediately.

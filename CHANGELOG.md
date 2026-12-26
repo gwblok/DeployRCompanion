@@ -12,7 +12,8 @@ Brief project updates; each category's changelog has more detail.
   files, then continues with only what is still missing. See
   [2Pint Software updates](./CompanionApp/Readme.md#2pint-software-updates).
 - **Lenovo WinPE driver packs.** Companion combines a built-in list of official packs for recent
-  ThinkPad, ThinkCentre, and ThinkStation models into one driver pack. See
+  ThinkPad, ThinkCentre, and ThinkStation models into one driver pack. Published packs of every
+  manufacturer now get a description and tags. See
   [WinPE driver packs](./CompanionApp/Readme.md#winpe-driver-packs).
 - **Step definition imports are confirmed.** Companion reads the imported items back from the server
   and lists them, or warns about the ones it could not confirm.
