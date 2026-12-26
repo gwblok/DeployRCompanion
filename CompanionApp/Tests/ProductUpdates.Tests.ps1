@@ -38,7 +38,7 @@ $fixture = @{
     ZipFolder = ''; OnlineFails = $false; Downloads = 0; MsiVersions = @{}; ThreePartRegistry = $false
     ChecksumBom = $false; ChecksumString = $false; ChecksumDuplicate = $false; ChecksumWrongFile = $false
     Services = @{}; ServiceStarts = [Collections.Generic.List[string]]::new()
-    ServiceSettings = [Collections.Generic.List[string]]::new(); FailService = ''; StopEarlierService = $false
+    ServiceSettings = [Collections.Generic.List[string]]::new(); FailService = ''; StopEarlierService = $false; FailProduct = ''
 }
 
 function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
@@ -80,6 +80,7 @@ function Reset-Installed {
     $fixture.ServiceSettings.Clear()
     $fixture.FailService = ''
     $fixture.StopEarlierService = $false
+    $fixture.FailProduct = ''
     $fixture.MsiVersions = @{}
     $fixture.ZipFolder = ''
 }
@@ -162,6 +163,7 @@ function Invoke-TwoPintMsi {
     if ($fixture.StopEarlierService -and $metadata.ProductName -eq 'DeployR') {
         $fixture.Services['StifleRServer'].Status = 'Stopped'
     }
+    if ($fixture.FailProduct -eq $metadata.ProductName) { return 1603 }
     if ($fixture.ExitCode -eq 0 -and $fixture.VerifyInstall) {
         foreach ($app in $fixture.Installed | Where-Object { $_.Name -like "*$($metadata.ProductName)" }) {
             # Windows Installer registrations often drop a trailing .0 from the four-part MSI version.
@@ -322,7 +324,15 @@ try {
     Reset-Installed
     $request = New-UpgradeRequest
     $fixture.ExitCode = 1603
-    Assert-Throws { Invoke-TwoPintUpgrade $request } '*exit code 1603*'
+    $kind = ''
+    try { Invoke-TwoPintUpgrade $request } catch { $kind = [string]$_.Exception.Data['CompanionErrorKind']; $installerError = $_.Exception.Message }
+    Assert ($kind -eq 'InstallerFailed' -and $installerError -like '*exit code 1603*') 'A failed installer was not reported as one that can be retried.'
+    $inUseLog = Join-Path $root 'in-use.msi.log'
+    @("MSI (s) (A0:1C) [10:00:00:000]: RESTART MANAGER: Detected that application with id 4242, friendly name 'Windows PowerShell', of type RmConsole and status 1 holds file[s] in use."
+        'Info 1603. The file C:\x.dll is being held in use by the following process: Name: mmc, Id: 7, Window Title: x.'
+        "MSI (s) (A0:1C) [10:00:00:000]: RESTART MANAGER: Detected that application with id 4243, friendly name 'Windows PowerShell', of type RmConsole and status 1 holds file[s] in use.") |
+        Set-Content -LiteralPath $inUseLog -Encoding unicode
+    Assert ((@(Get-TwoPintFilesInUse $inUseLog) -join ',') -eq 'mmc,Windows PowerShell' -and @(Get-TwoPintFilesInUse "$inUseLog.missing").Count -eq 0) 'Programs that hold installer files were not identified.'
     Assert ($fixture.Calls.Count -eq 1) 'A failed StifleR install did not stop subsequent installs.'
     Reset-Installed
     $request = New-UpgradeRequest
@@ -507,6 +517,55 @@ try {
     $result = Invoke-TwoPintUpgrade $request
     Assert (-not $result.rebootRequired -and ($fixture.Calls -join ',') -eq 'StifleR Server,StifleR Dashboards,DeployR' -and $fixture.Downloads -eq 2) 'A mixed online/local upgrade did not download only the online product.'
     Assert (@(Get-TwoPintProductStatus $fixture.Server $false $fixture.ZipFolder | Where-Object CanUpgrade).Count -eq 0) 'A mixed upgrade was not verified.'
+
+    # A retry finishes a bundle whose base product is already current, and rechecks services from earlier attempts.
+    $progressPath = Join-Path $root 'upgrade-progress.json'
+    foreach ($source in 'Online release', 'Local ZIP') {
+        Reset-Installed
+        if ($source -eq 'Local ZIP') {
+            $fixture.ZipFolder = Join-Path $root 'zips-retry'
+            $null = New-LocalZip $fixture.ZipFolder 'StifleR-1.0.2.0.zip' 'StifleRServer'
+        }
+        Remove-Item -LiteralPath $progressPath -ErrorAction SilentlyContinue
+        $request = New-UpgradeRequest
+        $fixture.FailProduct = 'StifleR Dashboards'
+        Assert-Throws { Invoke-TwoPintUpgrade $request } 'StifleR Dashboards failed*'
+        $progress = Get-Content -LiteralPath $progressPath -Raw | ConvertFrom-Json
+        Assert (@($progress.products).Count -eq 0 -and ($progress.services -join ',') -eq 'StifleRServer') 'A partly installed bundle was recorded as finished.'
+        $row = @(Get-TwoPintProductStatus $fixture.Server $false $fixture.ZipFolder)[0]
+        Assert (-not $row.CanUpgrade) 'A normal check offered a bundle whose base product is current.'
+        $row = @(Get-TwoPintProductStatus $fixture.Server $false $fixture.ZipFolder -ResumeIds 'StifleRServer')[0]
+        Assert ($row.CanUpgrade -and $row.AvailableVersion -eq '1.0.2.0' -and $row.Source -eq $source) "A retry does not offer the unfinished bundle from the $source."
+        $fixture.FailProduct = ''
+        $fixture.StopEarlierService = $true
+        $fixture.Calls.Clear()
+        ($request.expected | Where-Object id -EQ 'StifleRServer').installedState = $row.InstalledState
+        $request.resume = $true
+        $request.upgradedServices = @($progress.services)
+        $null = Invoke-TwoPintUpgrade $request
+        Assert (($fixture.Calls -join ',') -eq 'StifleR Dashboards,DeployR') "The retry ran the wrong installers: $($fixture.Calls -join ',')"
+        Assert ($fixture.Services['StifleRServer'].Status -eq 'Running' -and $fixture.Services['DeployRService'].Status -eq 'Running') 'The retry left a service from an earlier attempt stopped.'
+        Assert (@($fixture.Installed | Where-Object Version -NE '1.0.2.0').Count -eq 0) 'The retry left a component behind.'
+    }
+    Reset-Installed
+    $request = New-UpgradeRequest
+    $fixture.FailProduct = 'DeployR'
+    Assert-Throws { Invoke-TwoPintUpgrade $request } 'DeployR failed*'
+    $progress = Get-Content -LiteralPath $progressPath -Raw | ConvertFrom-Json
+    Assert (($progress.products -join ',') -eq 'StifleRServer') 'A finished product was not recorded.'
+    # Installed by hand between the attempts: nothing is left to run, and that is not an error.
+    foreach ($app in $fixture.Installed) { $app.Version = '1.0.2.0' }
+    $fixture.Calls.Clear()
+    $fixture.FailProduct = ''
+    $row = @(Get-TwoPintProductStatus $fixture.Server $false -ResumeIds 'DeployR') | Where-Object Id -EQ 'DeployR'
+    $request.expected = @($request.expected | Where-Object id -EQ 'DeployR')
+    $request.expected[0].installedState = $row.InstalledState
+    $request.resume = $true
+    $null = Invoke-TwoPintUpgrade $request
+    Assert ($fixture.Calls.Count -eq 0) 'A retry reinstalled a current product.'
+    $request.upgradedServices = @('Spooler')
+    Assert-Throws { Invoke-TwoPintUpgrade $request } '*Invalid service*'
+    Write-Host 'PASS: retries finish partly installed bundles and recheck services from earlier attempts'
 
     # A failed install plan or first installer removes its staging run; a reboot or a completed install keeps it.
     $failedStaging = Join-Path $root 'downloads-failed'

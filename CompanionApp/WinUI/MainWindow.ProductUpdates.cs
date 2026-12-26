@@ -277,21 +277,27 @@ public sealed partial class MainWindow
             SetConnection(null, "Disconnected for product maintenance - reconnect after upgrading");
             ClearProductUpdates();
             using var updates = CreateProductWorker();
-            var outcome = await updates.RunAsync("ProductUpgrade", new
+            // The worker re-reads the ZIP folder and only proceeds if the source and fingerprint still match what was reviewed here.
+            var expected = selected.Select(UpgradeTarget).ToArray();
+            var services = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var resume = false;
+            WorkerResult outcome;
+            while (true)
             {
-                server = settings.Server, includePreview = ProductPreview.IsChecked == true, downloadPath,
-                zipFolder = ProductZipFolder,
-                lockPath = ProductLockPath,
-                // The worker re-reads the ZIP folder and only proceeds if the source and fingerprint still match what was reviewed here.
-                expected = selected.Select(row => new
+                outcome = await updates.RunAsync("ProductUpgrade", new
                 {
-                    id = row.Id, version = row.AvailableVersion, row.Channel, row.InstalledState,
-                    source = row.Source, zipFingerprint = row.LocalZip?.Fingerprint ?? ""
-                }).ToArray()
-            }, "", true, new Progress<string>(text => ActivityBox.Text = text), CancellationToken.None);
-            productRunDirectory = outcome.RunDirectory;
-            if (!outcome.Completion.Success)
-                throw new InvalidOperationException($"{outcome.Completion.ErrorMessage}\nLogs: {outcome.RunDirectory}. Review the logs before retrying; completed upgrades are not rolled back.");
+                    server = settings.Server, includePreview = ProductPreview.IsChecked == true, downloadPath,
+                    zipFolder = ProductZipFolder, lockPath = ProductLockPath, expected, resume, upgradedServices = services
+                }, "", true, new Progress<string>(text => ActivityBox.Text = text), CancellationToken.None);
+                productRunDirectory = outcome.RunDirectory;
+                if (outcome.Completion.Success) break;
+                var failure = new InvalidOperationException($"{outcome.Completion.ErrorMessage}\nLogs: {outcome.RunDirectory}. Review the logs before retrying; completed upgrades are not rolled back.");
+                if (outcome.Completion.ErrorKind != ProductUpgradeRetry.InstallerFailed || !await AskRetryInstallerAsync(outcome.Completion.ErrorMessage)) throw failure;
+                var progress = ProductUpgradeProgress.Read(outcome.RunDirectory);
+                services.UnionWith(progress.Services);
+                expected = await RemainingUpgradesAsync(updates, expected.Where(target => !progress.Products.Contains(target.Id)).ToArray());
+                resume = true;
+            }
             var reboot = outcome.Result!["rebootRequired"]?.GetValue<bool>()
                 ?? throw new InvalidDataException("The upgrade did not return its reboot status.");
             var message = outcome.Result["message"]?.GetValue<string>()
@@ -313,6 +319,30 @@ public sealed partial class MainWindow
             VersionText.Text = "Product maintenance finished. Reconnect to reload the DeployR client/module.";
         }
     });
+
+    private static ProductUpgradeTarget UpgradeTarget(ProductUpdateRow row) => new(row.Id, row.Name, row.AvailableVersion, row.Channel,
+        row.InstalledState, row.Source, row.LocalZip?.Fingerprint ?? "", row.CanUpgrade, row.Error);
+
+    private async Task<bool> AskRetryInstallerAsync(string? error) => await AskAsync("The installer did not finish",
+        $"{error}\n\nClose the programs that use 2Pint Software, such as consoles, dashboards, and PowerShell windows with the DeployR module loaded. Then retry the installer. " +
+        "Companion checks the installed versions again and runs only what is still missing.", "Retry installer", "Stop") == ContentDialogResult.Primary;
+
+    private async Task<ProductUpgradeTarget[]> RemainingUpgradesAsync(WorkerSession updates, ProductUpgradeTarget[] unfinished)
+    {
+        // No Downloads import here: only the release that was reviewed may be installed.
+        var outcome = await updates.RunAsync("ProductStatus",
+            new
+            {
+                server = settings.Server, includePreview = ProductPreview.IsChecked == true, zipFolder = ProductZipFolder,
+                resumeIds = unfinished.Select(target => target.Id).ToArray()
+            },
+            "", true, new Progress<string>(text => ActivityBox.Text = text), CancellationToken.None);
+        if (!outcome.Completion.Success)
+            throw new InvalidOperationException($"{outcome.Completion.ErrorMessage}\nLogs: {outcome.RunDirectory}");
+        var rows = outcome.Result!["products"]?.Deserialize<List<ProductUpdateRow>>(CompanionJson.Options)
+            ?? throw new InvalidDataException("Product status did not return an installed/release inventory.");
+        return ProductUpgradeRetry.Remaining(unfinished, rows.Select(UpgradeTarget).ToArray());
+    }
 
     private async void ProductLogs_Click(object sender, RoutedEventArgs args) => await ExecuteAsync(_ =>
     {

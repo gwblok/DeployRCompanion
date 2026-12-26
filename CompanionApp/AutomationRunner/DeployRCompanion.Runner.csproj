@@ -11,9 +11,12 @@
   <ItemGroup>
     <Compile Include="..\Automation\*.cs" Link="Automation\%(Filename)%(Extension)" />
     <Compile Include="..\WinUI\Models.cs" Link="Models.cs" />
+    <Compile Include="..\WinUI\ContentUsage.cs" Link="ContentUsage.cs" />
     <Compile Include="..\WinUI\ApplicationPackage.cs" Link="ApplicationPackage.cs" />
     <Compile Include="..\WinUI\OfficePackage.cs" Link="OfficePackage.cs" />
     <Compile Include="..\WinUI\WorkerSession.cs" Link="WorkerSession.cs" />
+    <Compile Include="..\WinUI\WorkerOutput.cs" Link="WorkerOutput.cs" />
+    <Compile Include="..\WinUI\OsdHistorySettings.cs" Link="OsdHistorySettings.cs" />
     <Compile Include="..\WinUI\CommandTrace.cs" Link="CommandTrace.cs" />
     <Compile Include="..\WinUI\DeployRRegistryConnectionReader.cs" Link="DeployRRegistryConnectionReader.cs" />
     <Content Include="..\CompanionWorker.ps1" Link="Worker\CompanionWorker.ps1" CopyToPublishDirectory="PreserveNewest" />

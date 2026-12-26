@@ -182,7 +182,8 @@ function Get-DeployRMetadata {
     }
     if ($Type -ne 'StepDefinition') { throw 'Incorrect metadata type.' }
     if ($env:COMPANION_TEST_DENY_READ -eq 'true' -or (Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.expired")) { throw 'Read access denied by fixture.' }
-    Add-Content $env:COMPANION_TEST_LOG 'read'
+    # Only the check after an import reads one definition by ID.
+    Add-Content $env:COMPANION_TEST_LOG $(if ($Id) { 'confirm' } else { 'read' })
     if (Test-Path -LiteralPath "$env:COMPANION_TEST_LOG.steps") {
         return (Get-Content -LiteralPath "$env:COMPANION_TEST_LOG.steps" -Raw | ConvertFrom-Json)
     }
@@ -270,13 +271,16 @@ function Invoke-DeployRRestMethod {
     $request | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $run 'request.json')
     [Console]::SetIn([IO.StringReader]::new("test-passcode`n"))
     & $worker -Action Import -WorkDirectory $run
-    if ((@(Get-Content $env:COMPANION_TEST_LOG) -join ',') -ne 'connect,read,content,step,step') {
+    if ((@(Get-Content $env:COMPANION_TEST_LOG) -join ',') -ne 'connect,read,content,step,step,confirm,confirm') {
         throw 'Content should be imported once, before both step definitions.'
     }
     $result = Get-Content (Join-Path $run 'result.json') -Raw | ConvertFrom-Json
     if (-not (Test-Path -LiteralPath (Join-Path $result.downloadRoot "$contentFolder\1\$contentId.wim")) -or
         -not (Test-Path -LiteralPath (Join-Path $result.downloadRoot "$contentFolder\1\notes.txt"))) {
         throw 'Every file in a multi-file content folder must be downloaded.'
+    }
+    if (@($result.confirmed).Count -ne 0 -or @($result.unconfirmed).Count -ne 3 -or $result.unconfirmed[1] -notlike 'First: *did not return it*') {
+        throw 'Imported items that the server does not return were not reported.'
     }
     Write-Host 'PASS: shared content download (multi-entry GitHub folders) and import ordering'
 
@@ -293,7 +297,7 @@ function Invoke-DeployRRestMethod {
         $callsBeforeComparison = @(Get-Content -LiteralPath $env:COMPANION_TEST_LOG).Count
         & $worker -Action Import -WorkDirectory $comparisonRun -Session @{} -ConnectionPasscode 'test-passcode'
         $calls = @(Get-Content -LiteralPath $env:COMPANION_TEST_LOG | Select-Object -Skip $callsBeforeComparison)
-        if (($calls -join ',') -ne 'connect,read,step,step') { throw "Existing content was changed for $scenario`: $($calls -join ',')" }
+        if (($calls -join ',') -ne 'connect,read,step,step,confirm,confirm') { throw "Existing content was changed for $scenario`: $($calls -join ',')" }
         if ((Get-Content (Join-Path $comparisonRun 'activity.log') -Raw) -notlike '*Keeping existing content item*never overwritten*') {
             throw 'Keeping existing content was not reported.'
         }
@@ -778,6 +782,56 @@ function Invoke-DeployRRestMethod {
     }
     Write-Host 'PASS: local-only diagnostics, x64 filtering, path boundaries, assigned versions and safe probe errors'
     & {
+        . (Join-Path (Split-Path $PSScriptRoot) 'CompanionContentUsage.ps1')
+        function Write-CommandTrace {}
+        function Write-Activity {}
+        function New-UsageItem([int]$Number, [string]$Name, [string]$Purpose = 'Other', [hashtable]$Extra = @{}, [object[]]$Versions = @(@{ versionNo = 1; contentSize = 100 })) {
+            @{ id = '{0:d8}-aaaa-4000-8000-000000000000' -f $Number; name = $Name; contentItemPurpose = $Purpose; versions = $Versions } + $Extra
+        }
+        function Get-UsageId([int]$Number) { '{0:d8}-aaaa-4000-8000-000000000000' -f $Number }
+        $server = @{
+            ContentItem = @(
+                New-UsageItem 1 'Unused app' Application @{ tags = @() } @(@{ versionNo = 1; contentSize = 100 }, @{ versionNo = 2; contentSize = 50 })
+                New-UsageItem 2 'Step content'; New-UsageItem 3 'App in list'; New-UsageItem 4 'In script'; New-UsageItem 5 'Step default'
+                New-UsageItem 6 'ARM boot drivers' DriverPack; New-UsageItem 7 'Tagged' Other @{ tags = @('Media') }
+                New-UsageItem 8 'Version tagged' Other @{} @(@{ versionNo = 1; tags = @('Cache') })
+                New-UsageItem 14 'Auto drivers alias' Drivers @{} @(@{ versionNo = 1; driverManufacturer = 'HP'; driverModel = '8AB3' })
+                New-UsageItem 9 'Auto drivers' DriverPack @{} @(@{ versionNo = 1; driverManufacturer = 'HP'; driverModel = '8AB3' })
+                New-UsageItem 10 'Unmatched drivers' DriverPack; New-UsageItem 11 'Built-in' Other @{ readOnly = $true }
+                New-UsageItem 12 'Parent' Other @{ description = "Needs $(Get-UsageId 13)" }; New-UsageItem 13 'Child'
+            )
+            TaskSequence = @(@{ id = 'bbbbbbbb-0000-4000-8000-000000000001'; name = 'Win11'; versions = @(
+                @{ versionNo = 1; status = 'Deprecated'; steps = @(@{ isGroup = $true; groupMembers = @(@{ contentItems = @{ Files = "$((Get-UsageId 2).ToUpperInvariant()):1" } }) }) }
+                @{ versionNo = 2; steps = @(@{ settings = @{ Applications = @("$(Get-UsageId 3):1"); Script = "`$tsenvlist:Apps = @(`"$(Get-UsageId 4)`")" } }) }) })
+            StepDefinition = @(@{ id = 'cccccccc-0000-4000-8000-000000000001'; name = 'Custom step'; versions = @(@{ options = @(@{ type = 'Content'; defaultValue = "$(Get-UsageId 5):1" }) }) })
+            BootImage = @(@{ id = 'dddddddd-0000-4000-8000-000000000001'; name = 'ARM'; platform = 'Windows'; architecture = 'arm64'; driversContentItem = "$(Get-UsageId 6):1" })
+        }
+        $script:failType = ''
+        function Get-DeployRMetadata {
+            param($Type, $Id, [switch]$Export, $ErrorAction)
+            if ($Id -and $Type -eq $script:failType) { throw 'Fixture read failed.' }
+            if (-not $Id) { return @($server[$Type] | ForEach-Object { if ($Type -eq 'BootImage') { [pscustomobject]$_ } else { [pscustomobject]@{ id = $_.id; name = $_.name } } }) }
+            if (-not $Export) { throw 'The usage scan must read complete exports.' }
+            return ($server[$Type] | Where-Object { $_.id -eq $Id } | ConvertTo-Json -Depth 20)
+        }
+        $usage = @((Get-CompanionContentUsage).items)
+        $actual = @($usage | Sort-Object { $_.id } | ForEach-Object { $_.state }) -join ','
+        if ($actual -ne 'Unused,Used,Used,Used,Used,Used,Check,Check,Check,Unused,BuiltIn,Unused,Used,Check') { throw "Content usage states are wrong: $actual" }
+        $byId = @{}; foreach ($item in $usage) { $byId[$item.id] = $item }
+        if ($byId[(Get-UsageId 1)].size -ne 150 -or ($byId[(Get-UsageId 2)].usedBy -join ';') -ne 'Task sequence: Win11' -or
+            ($byId[(Get-UsageId 5)].usedBy -join ';') -ne 'Step definition: Custom step' -or ($byId[(Get-UsageId 6)].usedBy -join ';') -ne 'Boot image: ARM' -or
+            ($byId[(Get-UsageId 13)].usedBy -join ';') -ne 'Content item: Parent' -or ($byId[(Get-UsageId 9)].reasons -join ';') -notlike '*HP 8AB3*') {
+            throw 'Content usage sizes, references, or reasons are wrong.'
+        }
+        foreach ($type in 'TaskSequence', 'StepDefinition', 'ContentItem') {
+            $script:failType = $type
+            $partial = $null
+            try { $partial = Get-CompanionContentUsage } catch { if ($_.Exception.Message -ne 'Fixture read failed.') { throw } }
+            if ($partial) { throw "A failed $type read returned a partial usage scan." }
+        }
+    }
+    Write-Host 'PASS: content usage across versions, scripts, boot images, tags and driver models; failed reads return nothing'
+    & {
         . (Join-Path (Split-Path $PSScriptRoot) 'CompanionTaskSequenceRefresh.ps1')
         function Write-CommandTrace {}
         function New-CommandTraceRaw {}
@@ -1068,7 +1122,8 @@ function Invoke-DeployRRestMethod {
     $before = @(Get-Content $env:COMPANION_TEST_LOG).Count
     $applied = Invoke-FixtureOperation -Name 'approved-guid' -Action Import -Request $applyRequest -Session $policySession
     $calls = @(Get-Content $env:COMPANION_TEST_LOG | Select-Object -Skip $before)
-    if (($calls -join ',') -ne 'read,content,step-update,step' -or $applied.counts.Update -ne 1) { throw 'An approved existing step must update directly, never try to create first.' }
+    if (($calls -join ',') -ne 'read,content,step-update,step,confirm,confirm' -or $applied.counts.Update -ne 1) { throw 'An approved existing step must update directly, never try to create first.' }
+    if (($applied.confirmed -join ',') -ne 'First' -or @($applied.unconfirmed).Count -ne 2) { throw "An updated step was not confirmed on the server: $($applied.unconfirmed -join '; ')" }
     Write-Host 'PASS: read-only scan, mandatory GUID approval, direct updates, and shared authentication across scan/apply'
 
     $oneStepRequest = $request.Clone()
@@ -1381,7 +1436,7 @@ $global:CompanionTestFixtures = $Fixtures
         }
     }
     $sessionCalls = @(Get-Content $env:COMPANION_TEST_LOG | Select-Object -Skip $callsBeforeSession)
-    if (($sessionCalls -join ',') -ne 'connect,read,read,read,content,step,step,read,content,step,step,read,read,connect,read') {
+    if (($sessionCalls -join ',') -ne 'connect,read,read,read,content,step,step,confirm,confirm,read,content,step,step,confirm,confirm,read,read,connect,read') {
         throw "Repeated operations did not reuse authentication: $($sessionCalls -join ',')"
     }
     $sessionProcess.StandardInput.Close()

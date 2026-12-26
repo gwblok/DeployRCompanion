@@ -136,6 +136,9 @@
                 <NavigationViewItem x:Name="DeploymentLogsNavigationItem" Content="Deployment analysis" Tag="deployment-logs" AutomationProperties.AutomationId="DeploymentLogsNav">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D2;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem Content="OSD history" Tag="osd-history" AutomationProperties.AutomationId="OsdHistoryNav">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE81C;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItemSeparator />
                 <NavigationViewItemHeader Content="AUTOMATION" />
                 <NavigationViewItem Content="Scheduled Tasks" Tag="scheduled" AutomationProperties.AutomationId="ScheduledTasksNav">
@@ -365,7 +368,7 @@
                                             Click="WinPEServerRefresh_Click" AutomationProperties.AutomationId="WinPEServerRefresh" />
                                 </Grid>
                                 <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                     <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="16"
                                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                                         <StackPanel Spacing="6">
@@ -399,6 +402,17 @@
                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="WinPEServerPanasonicVersions" />
                                         </StackPanel>
                                     </Border>
+                                    <Border Grid.Column="3" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="16"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Text="LENOVO" Style="{ThemeResource CaptionTextBlockStyle}" />
+                                            <TextBlock x:Name="WinPEServerLenovo" Text="Connect to check" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.AutomationId="WinPEServerLenovo" />
+                                            <TextBlock x:Name="WinPEServerLenovoDetail" Text="Driver Pack - Lenovo - WinPE" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="WinPEServerLenovoDetail" />
+                                            <TextBlock x:Name="WinPEServerLenovoVersions" TextWrapping="Wrap" FontSize="12" IsTextSelectionEnabled="True"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="WinPEServerLenovoVersions" />
+                                        </StackPanel>
+                                    </Border>
                                 </Grid>
                             </StackPanel>
                             <Border CornerRadius="10" Padding="20" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
@@ -409,12 +423,13 @@
                                                TextWrapping="Wrap" />
                                     <ComboBox x:Name="WinPEMake" Header="Manufacturer" SelectedIndex="0" MinWidth="240"
                                               SelectionChanged="WinPEMake_Changed" AutomationProperties.AutomationId="WinPEMake">
-                                        <ComboBoxItem Content="HP" /><ComboBoxItem Content="Dell" /><ComboBoxItem Content="Panasonic" />
+                                        <ComboBoxItem Content="HP" /><ComboBoxItem Content="Dell" /><ComboBoxItem Content="Panasonic" /><ComboBoxItem Content="Lenovo" />
                                     </ComboBox>
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <HyperlinkButton Content="HP source" NavigateUri="https://ftp.ext.hp.com/pub/caps-softpaq/cmit/HP_WinPE_DriverPack.html" />
                                         <HyperlinkButton Content="Dell source" NavigateUri="https://www.dell.com/support/kbdoc/en-us/000211541/winpe-11-driver-pack" />
                                         <HyperlinkButton Content="Panasonic source" NavigateUri="https://global-pc-support.connect.panasonic.com/dldocs/085604" />
+                                        <HyperlinkButton Content="Lenovo support" NavigateUri="https://support.lenovo.com" />
                                     </StackPanel>
                                     <Button x:Name="WinPEPrepare" Content="Download and prepare drivers" Click="WinPEPrepare_Click"
                                             AutomationProperties.AutomationId="WinPEPrepare" />
@@ -970,7 +985,7 @@
                             <DataTemplate x:Key="ServerInventoryTemplate">
                                 <StackPanel Spacing="4" Margin="4,10">
                                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock Text="{Binding Summary}" FontSize="12" TextWrapping="Wrap"
+                                    <TextBlock Text="{Binding RowSummary}" FontSize="12" TextWrapping="Wrap"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
                             </DataTemplate>
@@ -1015,6 +1030,8 @@
                                         <TextBlock x:Name="ServerDetailName" Text="Select an item" Style="{ThemeResource SubtitleTextBlockStyle}" TextWrapping="Wrap" />
                                         <TextBlock x:Name="ServerDetailId" FontFamily="Consolas" FontSize="12" TextWrapping="Wrap" IsTextSelectionEnabled="True"
                                                    AutomationProperties.AutomationId="ServerDetailId" />
+                                        <TextBlock x:Name="ServerDetailUsage" Visibility="Collapsed" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                                   AutomationProperties.AutomationId="ServerDetailUsage" />
                                         <TextBlock x:Name="ServerDetailText" Text="Read-only information from your connected DeployR server."
                                                    TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="ServerDetailText" />
                                         <Button x:Name="DeleteContentButton" Content="Delete content item..." Visibility="Collapsed"
@@ -1074,6 +1091,17 @@
                         </Grid>
                         <StackPanel Grid.Row="2" Spacing="8">
                             <TextBlock x:Name="ServerCount" TextWrapping="Wrap" AutomationProperties.AutomationId="ServerCount" />
+                            <Grid x:Name="ServerUsageBar" Visibility="Collapsed" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <TextBlock x:Name="ContentUsageStatus" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="ContentUsageStatus" />
+                                <ComboBox x:Name="ContentUsageFilter" Grid.Column="1" SelectedIndex="0" IsEnabled="False" SelectionChanged="ContentUsageFilter_Changed"
+                                          AutomationProperties.Name="Content usage filter" AutomationProperties.AutomationId="ContentUsageFilter">
+                                    <ComboBoxItem Content="All content" Tag="All" /><ComboBoxItem Content="Not used" Tag="Unused" />
+                                    <ComboBoxItem Content="Check first" Tag="Check" /><ComboBoxItem Content="Used" Tag="Used" />
+                                </ComboBox>
+                                <Button x:Name="ContentUsageScanButton" Grid.Column="2" Content="Find unused content" Click="ContentUsageScan_Click"
+                                        AutomationProperties.AutomationId="ContentUsageScanButton" />
+                            </Grid>
                             <Grid x:Name="ServerBootstrapBar" Visibility="Collapsed" ColumnSpacing="8">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                 <TextBlock x:Name="BootstrapStatus" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="BootstrapStatus" />
@@ -1566,6 +1594,19 @@
                                            TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                             <StackPanel Spacing="8">
+                                <TextBlock Text="OSD history" FontWeight="SemiBold" />
+                                <CheckBox x:Name="OsdCollectAtStartup" Content="Collect deployment logs when Companion starts" AutomationProperties.AutomationId="OsdCollectAtStartup" />
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <ComboBox x:Name="OsdRetention" Header="Limit the history by" SelectedIndex="0" MinWidth="180" SelectionChanged="OsdRetention_Changed"
+                                              AutomationProperties.AutomationId="OsdRetention">
+                                        <ComboBoxItem Content="Time" Tag="Months" /><ComboBoxItem Content="Size" Tag="Size" /><ComboBoxItem Content="Keep everything" Tag="All" />
+                                    </ComboBox>
+                                    <TextBox x:Name="OsdRetentionValue" Header="Months" Width="120" AutomationProperties.AutomationId="OsdRetentionValue" />
+                                </StackPanel>
+                                <TextBlock Text="Copies of deployment logs are saved under OSDHistory in the data folder. The limit is applied each time logs are collected and removes only those copies, never DeployR's own logs."
+                                           TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <StackPanel Spacing="8">
                                 <StackPanel Orientation="Horizontal" Spacing="20">
                                     <TextBlock Text="Passcode (optional)" VerticalAlignment="Center" />
                                     <Button Tag="settings-passcode" Click="ContextHelp_Click" Padding="6" MinWidth="32" MinHeight="32"
@@ -1808,6 +1849,46 @@
                             <local:DeploymentLogView x:Name="DeploymentLogResults" Visibility="Collapsed" />
                         </StackPanel>
                     </ScrollViewer>
+                    <Grid x:Name="OsdHistoryPane" Visibility="Collapsed" AutomationProperties.AutomationId="OsdHistoryPane">
+                        <ListView x:Name="OsdHistoryList" SelectionMode="Single" SelectionChanged="OsdHistoryList_SelectionChanged"
+                                  ContainerContentChanging="OsdHistoryList_ContainerContentChanging" Padding="0,0,16,12"
+                                  AutomationProperties.Name="Saved deployments" AutomationProperties.AutomationId="OsdHistoryList">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
+                                <DataTemplate><ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False" /></DataTemplate>
+                            </ListView.ItemTemplate>
+                            <ListView.Header>
+                                <StackPanel Spacing="12" Padding="0,0,0,8">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button x:Name="OsdCollect" Content="Collect now" Click="OsdCollect_Click" Style="{ThemeResource AccentButtonStyle}"
+                                                AutomationProperties.AutomationId="OsdCollect" />
+                                        <ComboBox x:Name="OsdPeriod" SelectedIndex="1" SelectionChanged="OsdFilter_Changed"
+                                                  AutomationProperties.Name="Period" AutomationProperties.AutomationId="OsdPeriod">
+                                            <ComboBoxItem Content="Last 7 days" Tag="7" /><ComboBoxItem Content="Last 30 days" Tag="30" />
+                                            <ComboBoxItem Content="Last 90 days" Tag="90" /><ComboBoxItem Content="Last 12 months" Tag="365" />
+                                            <ComboBoxItem Content="All time" Tag="0" />
+                                        </ComboBox>
+                                        <TextBox x:Name="OsdSearch" Width="260" PlaceholderText="Search computer, task sequence, user" TextChanged="OsdFilter_Changed"
+                                                 AutomationProperties.Name="Search OSD history" AutomationProperties.AutomationId="OsdSearch" />
+                                        <DropDownButton Content="Columns" AutomationProperties.AutomationId="OsdColumns">
+                                            <DropDownButton.Flyout><Flyout><StackPanel x:Name="OsdColumnChoices" /></Flyout></DropDownButton.Flyout>
+                                        </DropDownButton>
+                                        <Button Content="Open folder" Click="OsdOpenFolder_Click" AutomationProperties.AutomationId="OsdOpenFolder" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="OsdHistoryStatus" TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="OsdHistoryStatus" />
+                                    <ScrollViewer HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Hidden">
+                                        <StackPanel x:Name="OsdTiles" Orientation="Horizontal" Spacing="10" />
+                                    </ScrollViewer>
+                                    <TextBlock x:Name="OsdCount" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="OsdCount" />
+                                    <Grid x:Name="OsdHeader" Padding="16,0,12,0" />
+                                </StackPanel>
+                            </ListView.Header>
+                        </ListView>
+                    </Grid>
                     <ScrollViewer x:Name="StepBuilderPane" Visibility="Collapsed" HorizontalScrollMode="Disabled">
                         <StackPanel Spacing="16" Padding="0,0,16,16">
                             <TextBlock x:Name="StepBuilderStatus" TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="StepBuilderStatus" />

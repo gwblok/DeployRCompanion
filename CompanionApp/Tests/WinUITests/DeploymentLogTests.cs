@@ -3,7 +3,7 @@ using DeployRCompanion;
 
 internal static class DeploymentLogTests
 {
-    private const string Steps = """
+    internal const string Steps = """
         {"RunId":"run-1","TaskSequenceName":"Test sequence","ComputerName":"PC01","Status":"Success","Steps":[
         {"StepName":"Windows PE","State":"Success","StartTime":"2026-12-01T10:00:00Z","EndTime":"2026-12-01T10:10:00Z","ReturnCode":0},
         {"StepName":"Optional","State":"Skipped","StartTime":"2026-12-01T10:00:00Z","EndTime":"2026-12-01T10:00:00Z","ReturnCode":0},
@@ -16,7 +16,7 @@ internal static class DeploymentLogTests
         {"StepName":"Install updates","State":"Success","StartTime":"2026-12-01T10:12:30Z","EndTime":"2026-12-01T10:30:00Z","ReturnCode":0}]}
         """;
 
-    private const string Downloads = """
+    internal const string Downloads = """
         {"RunId":"RUN-1","ComputerName":"PC01","Contents":[
         {"ContentName":"OS","StepName":"Apply OS","Url":"https://server.test/Content/os/1/install.wim","StartTime":"2026-12-01T10:01:00Z","EndTime":"2026-12-01T10:04:20Z","ElapsedSeconds":200,"SpeedMbps":200,"TotalBytes":5000000000,"SourceBytes":500000000,"CacheBytes":500000000,"PeerBytes":4000000000,"Retries":0},
         {"ContentName":"Agent","StepName":"Agent","StartTime":"2026-12-01T10:08:00Z","EndTime":"2026-12-01T10:09:02Z","ElapsedSeconds":62,"SpeedMbps":38.7,"TotalBytes":300000000,"SourceBytes":300000000,"Retries":0},
@@ -225,6 +225,41 @@ internal static class DeploymentLogTests
         Check(firmware.State == "Success" && firmware.Interrupted && firmware.Runs == 2 && firmware.ActiveSeconds == 114 &&
             interrupted.Restarts == 1 && interrupted.UnexpectedRestarts == 1 && interrupted.RestartSeconds == 120 && interrupted.Outcome == "Success",
             "A restart in the middle of a step was not handled.");
+
+        // Windows PE starts one hour ahead, then DeployR corrects the clock.
+        var corrected = DeployRLog.Parse(string.Concat(
+            Entry("16:00:00", "Setting DEPLOYRROOT = 'C:\\_2P' (Public), was ''"),
+            Entry("16:01:00", "Checking connectivity"),
+            Entry("15:01:00", "Connectivity check succeeded on try #0"),
+            Entry("15:00:58", "Written by another thread"),
+            Entry("15:03:00", "========== Task Sequence Start =========="),
+            Entry("15:20:00", "Task sequence completed successfully.")));
+        Check(corrected.TotalSeconds == 1200 && corrected.PreparationSeconds == 180 && corrected.FirstEntry.Hour == 15 &&
+            corrected.Entries.Select(entry => entry.Index).SequenceEqual(Enumerable.Range(0, 6)),
+            $"A clock corrected during the deployment gives a wrong duration: {corrected.TotalSeconds}.");
+
+        // Downloads carry the clock of their moment: one before the change, one after it, and one whose time occurred twice.
+        var shifted = DeploymentLogAnalysis.Parse(null, """
+            {"Contents":[
+              {"ContentName":"Before","StepName":"First","StartTime":"2026-12-18T16:01:10Z","EndTime":"2026-12-18T16:01:40Z","ElapsedSeconds":30,"TotalBytes":1,"SourceBytes":1},
+              {"ContentName":"After","StepName":"Second","StartTime":"2026-12-18T15:10:00Z","EndTime":"2026-12-18T15:11:00Z","ElapsedSeconds":60,"TotalBytes":1,"SourceBytes":1},
+              {"ContentName":"Twice","StepName":"Second","StartTime":"2026-12-18T16:01:10Z","EndTime":"2026-12-18T16:01:40Z","ElapsedSeconds":30,"TotalBytes":1,"SourceBytes":1}]}
+            """, string.Concat(
+            Entry("16:00:00", "Setting DEPLOYRROOT = 'C:\\_2P' (Public), was ''"),
+            Entry("16:01:00", "Initializing step Name=First ID=00000000-0000-0000-0000-000000000001"),
+            Entry("16:01:00", "Executing Lab TS - First"),
+            Entry("16:01:50", "---------- Step Start ----------"),
+            Entry("16:02:00", "Clock is about to change"),
+            Entry("15:02:00", "Step result: Success"),
+            Entry("15:02:00", "---------- Step End ----------"),
+            Entry("15:05:00", "Initializing step Name=Second ID=00000000-0000-0000-0000-000000000002"),
+            Entry("15:05:00", "Executing Lab TS - Second"),
+            Entry("16:03:00", "---------- Step Start ----------"),
+            Entry("16:04:00", "Step result: Success"),
+            Entry("16:04:00", "---------- Step End ----------"),
+            Entry("16:04:00", "Task sequence completed successfully.")));
+        Check(string.Join(",", shifted.Downloads.Select(item => $"{item.ContentName} {item.StartTime:HH:mm:ss}")) == "Before 15:01:10,After 15:10:00,Twice 16:01:10" &&
+            shifted.DownloadSeconds == 120, $"Downloads were not moved with the clock: {string.Join(",", shifted.Downloads.Select(item => $"{item.ContentName} {item.StartTime:HH:mm:ss}"))}, {shifted.DownloadSeconds}.");
     }
 
     private static void CheckInvalid(Action action, string message)

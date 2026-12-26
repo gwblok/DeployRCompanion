@@ -95,7 +95,9 @@ public sealed class WorkerSession(string workerPath, string dataRoot, bool conta
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            StandardInputEncoding = new UTF8Encoding(false)
+            StandardInputEncoding = new UTF8Encoding(false),
+            StandardOutputEncoding = WorkerOutput.ConsoleEncoding,
+            StandardErrorEncoding = WorkerOutput.ConsoleEncoding
         };
         foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-File", workerPath, "-Action", "Session", "-WorkDirectory", dataRoot })
             info.ArgumentList.Add(argument);
@@ -127,7 +129,7 @@ public sealed class WorkerSession(string workerPath, string dataRoot, bool conta
         if (args.Data is null) return;
         lock (outputLock)
         {
-            diagnostics.AppendLine(args.Data);
+            diagnostics.AppendLine(WorkerOutput.Plain(args.Data));
             if (diagnostics.Length > 32768) diagnostics.Remove(0, diagnostics.Length - 32768);
         }
     }

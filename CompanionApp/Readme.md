@@ -1,4 +1,4 @@
-﻿# DeployR Companion App
+# DeployR Companion App
 
 Create applications, manage content, and import community step definitions into
 a local or remote DeployR server from Windows. DeployR Companion is a native
@@ -39,7 +39,7 @@ Navigation uses fixed, non-collapsible section headings:
 | --- | --- | --- |
 | Content Creation | Step definitions, Step builder, Applications, Office, WinPE driver packs, StifleR Client application | Task sequences |
 | Your DeployR Server | Custom step definitions, Content items, x64 boot images, Bulk edit content | None |
-| Diagnostics | Troubleshooting: Prerequisites, Databases & certificates, Boot images & content, PlatformR Status, Event logs; Deployment analysis | None |
+| Diagnostics | Troubleshooting: Prerequisites, Databases & certificates, Boot images & content, PlatformR Status, Event logs; Deployment analysis; OSD history | None |
 | Automation | Scheduled Tasks | Scripts |
 | Server Maintenance | Server backup, Server transfer and local export | None |
 | 2Pint Software | Local installed/release versions, confirmed product upgrades from release feeds or ZIP files, and cleanup of old installers | None |
@@ -309,6 +309,11 @@ changed, no writes are made and you must scan
 again. The server does not provide an atomic scan-and-import transaction;
 changes made during the subsequent writes can still cause failure. New-item
 creation never falls back to overwriting an item that appeared in the meantime.
+
+After the import, Companion reads every created or updated item back from the server.
+The completion message lists the names it confirmed. If the server does not return an
+item, or returns another name or no matching version, the message is a warning that
+names the item, so you can check it in DeployR.
 
 ### Refresh task sequences
 
@@ -636,12 +641,12 @@ before retrying; the downloaded files remain in the working folder.
 ![WinPE driver pack preparation and publishing controls](./media/winpe-driver-packs.png)
 
 Run Companion as administrator and connect to the selected local or remote
-DeployR server. The **WinPE driver packs** page prepares x64 HP, Dell, or
-Panasonic drivers from the respective official source. It creates folder-type
+DeployR server. The **WinPE driver packs** page prepares x64 HP, Dell,
+Panasonic, or Lenovo drivers from the respective official source. It creates folder-type
 DriverPack content; it does not modify or rebuild boot images. Remote publishing
 requires the connected identity to have content write permission.
 
-**Already on the DeployR server** shows an HP, Dell, and Panasonic card before
+**Already on the DeployR server** shows an HP, Dell, Panasonic, and Lenovo card before
 you download anything. Companion checks the connected server when you open the
 page, connect, choose **Refresh server status**, or publish a pack. The check is
 read-only and does not need administrator rights. Each card shows:
@@ -671,10 +676,41 @@ and prepare drivers** finds that.
    remain failures.
 2. Review the package version, source, and prepared folder, then choose
    **Review and publish**. The item is named `Driver Pack - {make} - WinPE`,
-   with manufacturer `{make}` and model `WinPE`.
+   with manufacturer `{make}` and model `WinPE`. The item gets a description for
+   that manufacturer, and the item and the uploaded version get the tags `{make}`,
+   `WinPE`, and `x64`. Existing tags are kept, and so is an item description that
+   Companion didn't write. Machine types are not added as tags, because DeployR's
+   **Inject drivers** step can choose a driver pack by a tag that matches the
+   computer, and these packs are only for Windows PE.
 3. If the item exists, choose whether to append a version or overwrite the
    displayed latest version. Confirm the final summary. The uploaded version is
    set to **Active**, so it can be used immediately.
+
+![WinPE driver packs page with Lenovo selected](./media/winpe-driver-packs-lenovo.png)
+
+Lenovo publishes one small WinPE pack per platform instead of a general one, and no
+list that Companion can read. Companion has a built-in list and combines these packs
+into one `Driver Pack - Lenovo - WinPE` item:
+
+- ThinkPad P1 Gen 9, T1g Gen 9, X1 2-in-1 Gen 11, X1 Carbon Gen 14
+- ThinkPad P1 Gen 7, X1 2-in-1 Gen 9, X1 Carbon Gen 12, X12 Detachable Gen 2
+- ThinkPad P1 Gen 6, X1 Carbon Gen 11, X1 Nano Gen 3, X1 Yoga Gen 8
+- ThinkPad L14 Gen 7 (21X6, 21X7), L16 Gen 3 (21XC, 21XD)
+- ThinkPad L14 Gen 6 (21SE, 21SF), L16 Gen 2 (21RH, 21RJ)
+- ThinkPad L14 Gen 6 (21S8, 21S9), L16 Gen 2 (21SC, 21SD)
+- ThinkPad P16s Gen 5 (21XG, 21XH)
+- ThinkPad P16v Gen 2 (21KX, 21KY)
+- ThinkPad P14s Gen 5 (21ME, 21MF), T14 Gen 5 (21MC, 21MD)
+- ThinkPad P14s Gen 3 (21J5, 21J6), P16s Gen 1 (21CK, 21CL), T14 Gen 3 (21CF, 21CG), T16 Gen 1 (21CH, 21CJ)
+- ThinkCentre M70 and M90 t/s/q Gen 5, Neo 50t Gen 5, Neo Ultra
+- ThinkCentre M70, M80, and M90 t/s/q Gen 4, Neo 50t Gen 4
+- ThinkCentre M70, M80, and M90 t/s/q Gen 3, ThinkStation P360 Tiny
+
+Each package must match its recorded SHA-256 and be signed by Lenovo before it is run
+in extraction-only mode; driver installation is not run. If one package cannot be
+downloaded, verified, or extracted, preparation stops. The pack version is the date of
+the list. To add a platform, extend `Get-WinPEDriverLenovoPackages` in
+`CompanionWinPEDrivers.ps1`.
 
 When running on the selected server, files are staged in `SourceRepo\Temp` and
 retained under `SourceRepo\DriverPacks\X64\WinPE\<make>`. If SourceRepo is
@@ -690,7 +726,8 @@ overwritten version will use its replacement content.
 
 Sources: [HP](https://ftp.ext.hp.com/pub/caps-softpaq/cmit/HP_WinPE_DriverPack.html),
 [Dell](https://www.dell.com/support/kbdoc/en-us/000211541/winpe-11-driver-pack),
-and [Panasonic](https://global-pc-support.connect.panasonic.com/dldocs/085604).
+[Panasonic](https://global-pc-support.connect.panasonic.com/dldocs/085604),
+and [Lenovo](https://support.lenovo.com).
 
 The StifleR application navigation entry uses the
 [official StifleR icon](https://2pintsoftware.com/_SiteFiles/CMS/d0f260fe-6623-44e2-9e60-57c2fcd31820-stifler-icon-400.svg),
@@ -801,14 +838,32 @@ server or publish anything to GitHub.
 
 #### Content items and boot images
 
+**Find unused content** scans the connected server without changing it. Companion looks for
+each content-item ID in every version of every task sequence, step definition, and content
+item, and in every boot image, then shows one result per item with the size of its versions:
+
+| Result | Meaning |
+| --- | --- |
+| Not used | No reference was found. |
+| Check first | No direct reference was found, but DeployR can still choose the item: by a tag (**Cache content** steps and deployment media), or by manufacturer and model for driver packs (**Inject drivers**). |
+| Used | At least one object refers to it. Select the item to see which ones. |
+| Built-in | Supplied with DeployR. |
+
+![Content items page after a scan, with each item marked as used, not used, or to check first](./media/unused-content.png)
+
+Use the list next to the button to show only one result. The scan stops if anything cannot be
+read, because a partial scan could report used content as unused. It cannot find IDs that come
+from outside the server, such as a web service, or that are stored inside content files, so
+review an item before deleting it. Results are cleared when the list is refreshed.
+
 Selecting a content item loads its available metadata and a collapsible section
 for every version, including installation details, attachment information, and
 tags. The view omits ReadOnly and Flags and shows repeated identifiers and version
 summary fields only once. Active versions open automatically; a single version opens even if inactive.
 Untagged items and versions display **None**.
 Choose **Delete content item** to review the connected server, item, and versions
-before requesting permanent deletion. Companion does not check task sequences, boot
-images, or other references; check them first. DeployR decides whether deletion is allowed; Companion does not
+before requesting permanent deletion. If you ran **Find unused content**, the confirmation
+shows that result; Companion does not check references again at that point, so check them first. DeployR decides whether deletion is allowed; Companion does not
 delete versions individually if the item deletion fails. Refresh and review again
 if the listed versions change before confirmation. Deletion requires server
 permissions and cannot be undone.
@@ -1291,6 +1346,8 @@ details are not shown. Device details use only the documented
 [task sequence variables](https://documentation.2pintsoftware.com/deployr/reference/task-sequence-variables),
 so they appear for any task sequence. Times are shown in the device's time zone
 (from the `TIMEZONE` variable), or this PC's time if the log does not record it.
+When Windows PE starts with a clock that is ahead and is set back during the deployment,
+Companion moves the earlier log and download times by the same amount so durations stay correct.
 
 Companion also flags:
 
@@ -1310,6 +1367,48 @@ file name. If only some log files are available, Companion shows the sections it
 can build from them. Analysis runs locally without a DeployR connection and does
 not change the files; it extracts files to your temp folder only when you open
 them from **Log files**.
+
+### OSD history
+
+DeployR's `Logs` folder can be cleaned at any time. **Diagnostics → OSD history**
+keeps what you need to follow your deployments over time.
+
+![OSD history with totals and the list of saved deployments, using sample data](./media/osd-history.png)
+
+1. On the DeployR server, select **Collect now**. For each computer log ZIP that is
+   not saved yet, Companion copies `DeployR.log`, `DeployR-StepResults.json`, and
+   `DeployR-DownloadStats.json` to `%ProgramData%\DeployRCompanion\OSDHistory` and
+   saves a JSON summary next to it. DeployR's own logs are never changed.
+2. Choose a period, or search by computer, task sequence, result, user, or model. The
+   totals show the deployments, how many succeeded, failed, or have no final result,
+   the average run time of the successful ones, and the amount downloaded.
+3. Use **Columns** to choose what the list shows. Cache downloads, model, restarts, and
+   failed step are available but hidden at first. The choice is saved immediately.
+4. Select a deployment to open its [Deployment analysis](#deployment-analysis), even
+   after DeployR's own copy is gone.
+
+This example downloaded most of its content from peers. The peer figures are simulated.
+
+![Analysis of a saved deployment with 78% of its content from peers or cache](./media/osd-history-analysis-overview.png)
+
+![Share of each download that came from peers, the DeployR server, and the local cache](./media/osd-history-analysis-sources.png)
+
+![All downloads with their size, source, time, and speed](./media/osd-history-analysis-downloads.png)
+
+**Started by** shows the `DEPLOYRUSER` variable from the log. It is the signed-in user
+when the task sequence uses user authentication, and otherwise the method, such as
+`Passcode`. A log that cannot be read is reported and tried again next time.
+
+**Settings → OSD history** controls collection and cleanup:
+
+![OSD history settings with collection at startup and a limit by time](./media/osd-history-settings.png)
+
+- **Collect deployment logs when Companion starts** is off by default. Companion does
+  not collect while it is closed.
+- **Limit the history by** time (12 months by default), size in MB, or not at all. The
+  limit is applied each time logs are collected; **Collect now** uses the limit shown in
+  Settings, even if you have not saved it. With a size limit, the oldest
+  deployments are removed first and the newest one is always kept.
 
 ## 2Pint Software
 
@@ -1359,6 +1458,14 @@ does copy files; see [Upgrade from a ZIP file](#upgrade-from-a-zip-file).
    3010/1641 stop remaining installers and report a manual reboot requirement;
    the service for that installer is not started before the reboot.
    Failures stop the sequence; completed upgrades are not rolled back.
+   If an installer fails, for example because a program uses its files, Companion names
+   the programs that Windows Installer reported and offers **Retry installer**. Close
+   them, then retry. Companion checks the installed versions again and continues with
+   only what is still missing, including the other components of a partly upgraded
+   product, and rechecks every upgraded service. If the available release changed in the
+   meantime, it stops so you can review the upgrade again.
+
+   ![Dialog naming the program that blocked an installer, with a button to retry](./media/product-upgrade-retry.png)
 6. After every selected upgrade succeeds without a reboot requirement, Companion
    removes installer files older than the two newest versions of the upgraded
    products, without another prompt. The upgrade confirmation says so. See
@@ -1562,6 +1669,7 @@ The confirmation dialogs show the effective download location.
 | Imported step content | `<SourceRepo>\Content` | `%ProgramData%\DeployRCompanion\Downloads` |
 | Product upgrades | `<SourceRepo>\2Pint Software Updates` | `%ProgramData%\DeployRCompanion\2Pint Software Updates` |
 | Product ZIP drop folder | `%ProgramData%\DeployRCompanion\ProductZips` (always, SourceRepo does not move it) | `%ProgramData%\DeployRCompanion\ProductZips` |
+| OSD history | `%ProgramData%\DeployRCompanion\OSDHistory` (always, SourceRepo does not move it) | `%ProgramData%\DeployRCompanion\OSDHistory` |
 | Step builder | `<SourceRepo>\StepBuilder` | `%ProgramData%\DeployRCompanion\StepBuilder` |
 | WinPE driver packs | `<SourceRepo>\DriverPacks\X64\WinPE` | `%ProgramData%\DeployRCompanion\DriverPacks\X64\WinPE` |
 
@@ -1580,7 +1688,7 @@ outside a scheduled run directory are not deleted by run-history retention.
 the app does not save these edits. Unsaved values can be used during the current
 session but are discarded on exit. This includes adding/removing server profiles
 and choosing a default. Office settings remain a separate exception: all four
-Office profiles save automatically as they change. Application options and
+Office profiles save automatically as they change, as does the choice of OSD history columns. Application options and
 step-definition searches/selections reset each launch, even after **Save settings**.
 
 #### Multiple DeployR servers

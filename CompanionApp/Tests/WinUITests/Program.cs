@@ -38,6 +38,8 @@ if (args.Contains("--check-app-download"))
 DeploymentLogTests.Run();
 if (args.Contains("--deployment-logs")) return;
 BootstrapAndStepTests.Run();
+ContentUsageTests.Run();
+OsdHistoryTests.Run(DeploymentLogTests.Steps, DeploymentLogTests.Downloads);
 if (args.Contains("--bootstrap-and-steps")) return;
 
 var root = Path.Combine(Path.GetTempPath(), $"DeployRCompanionNativeTests-{Guid.NewGuid():N}");

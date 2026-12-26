@@ -192,6 +192,12 @@ internal static class PowerShellGuideCatalog
                 "if (Test-Path -LiteralPath $steps) { (Get-Content -LiteralPath $steps -Raw | ConvertFrom-Json).Steps | Select-Object StepName, State, StartTime, EndTime, ReturnCode }\n" +
                 "if (Test-Path -LiteralPath $downloads) { (Get-Content -LiteralPath $downloads -Raw | ConvertFrom-Json).Contents | Select-Object ContentName, TotalBytes, ElapsedSeconds, SpeedMbps, Retries }\n" +
                 "if (-not ((Test-Path -LiteralPath $log) -or (Test-Path -LiteralPath $steps) -or (Test-Path -LiteralPath $downloads))) { throw 'No DeployR deployment logs found.' }",
+            "osd-history" =>
+                "# Companion saves one JSON summary and one log ZIP for each collected deployment.\n" +
+                "$history = Join-Path $env:ProgramData 'DeployRCompanion\\OSDHistory'\n" +
+                "$runs = Get-ChildItem -LiteralPath $history -Filter '*.json' | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json }\n" +
+                "$runs | Group-Object status | Select-Object Name, Count\n" +
+                "$runs | Sort-Object collected -Descending | Select-Object computerName, collected, taskSequence, status, seconds, totalBytes, peerBytes, startedBy",
             "product-updates" =>
                 "Get-Service | Where-Object DisplayName -Like '*2Pint*' | Select-Object Name, Status, StartType\n" +
                 "# Companion offers 2Pint product ZIPs saved in this folder as upgrades, and copies newer ZIPs from your Downloads folder into it.\n" +
@@ -231,6 +237,7 @@ internal static class PowerShellGuideCatalog
             "troubleshooting-boot" => "Troubleshooting - Boot images & content",
             "troubleshooting-events" => "Troubleshooting - Event logs",
             "deployment-logs" => "Deployment analysis",
+            "osd-history" => "OSD history",
             "troubleshooting-platformr" => "Troubleshooting - PlatformR Status",
             "product-updates" => "Product updates",
             "support" => "Support",
@@ -239,7 +246,7 @@ internal static class PowerShellGuideCatalog
         };
         var local = tag is "winget" or "scheduled" or "full-backup" or "product-updates" or "settings" or
             "troubleshooting-prerequisites" or "troubleshooting-databases" or "troubleshooting-events" or "troubleshooting-platformr" or
-            "deployment-logs";
+            "deployment-logs" or "osd-history";
         var prefix = local
             ? $"# PowerShell example for {title}.\n# Review the target computer and required privileges before running.\n"
             : $"# PowerShell example for {title}.\n# This is a separate example; running it does not operate Companion.\n{connected}\n\n";
@@ -310,7 +317,7 @@ internal static class PowerShellGuideCatalog
             "OfficeUpload" => UploadCommand(request, "Office"),
             "StifleRClientUpload" => UploadCommand(request, "StifleR Client"),
             "WinPEDriverStatus" =>
-                "Get-DeployRDriverPack | Where-Object name -in 'Driver Pack - HP - WinPE', 'Driver Pack - Dell - WinPE', 'Driver Pack - Panasonic - WinPE' |\n" +
+                "Get-DeployRDriverPack | Where-Object name -in 'Driver Pack - HP - WinPE', 'Driver Pack - Dell - WinPE', 'Driver Pack - Panasonic - WinPE', 'Driver Pack - Lenovo - WinPE' |\n" +
                 "    ForEach-Object { Get-DeployRDriverPackVersion -ContentItemId $_.id -Status Any } |\n" +
                 "    Select-Object name, versionNo, status, description, lastModifiedDate, contentSize\n" +
                 "# Read-only. Companion reads the pack version from descriptions it wrote when publishing.",

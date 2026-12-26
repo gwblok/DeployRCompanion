@@ -1970,6 +1970,7 @@ function Get-TwoPintProductStatus {
         Wait-Text $window 'WinPEServerDellDetail' '*Content version 1 | Active | update date not recorded*Description: Dell WinPE drivers imported by hand*'
         Wait-Text $window 'WinPEServerPanasonic' 'Not on server'
         Wait-Text $window 'WinPEServerPanasonicDetail' "No 'Driver Pack - Panasonic - WinPE' content item yet. Publishing creates it."
+        Wait-Text $window 'WinPEServerLenovo' 'Not on server'
         $reads = @(Get-Content (Join-Path $root 'winpe-reads.log'))
         if (@($reads | Where-Object { $_ -eq 'list' }).Count -ne 1 -or $reads.Count -ne 3) {
             throw "Expected one content list and two item reads for the WinPE status check. Reads: $($reads -join ', ')"
@@ -2705,7 +2706,7 @@ public static class CompanionWindowIcon {
         Save-TaskScreenshot $window 'server-transfer'
         Select-Navigation $window 'Id' 'DriverPacksNav'
         Wait-Text $window 'PageTitle' 'WinPE driver packs'
-        Wait-Text $window 'PageSubtitle' '*HP, Dell, or Panasonic*'
+        Wait-Text $window 'PageSubtitle' '*HP, Dell, Panasonic, or Lenovo*'
         Wait-Text $window 'WinPEAvailability' '*Remote preparation uses temporary files on this computer under*'
         Wait-Text $window 'WinPESummary' 'No driver pack prepared.'
         $elevated = ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole(
@@ -2714,7 +2715,7 @@ public static class CompanionWindowIcon {
         if ((Find-Control $window 'Id' 'WinPEPublish').Current.IsEnabled) { throw 'WinPE publishing was enabled without a prepared pack or connection.' }
         Wait-Text $window 'WinPEServerDell' 'Connect to check'
         if ((Find-Control $window 'Id' 'WinPEServerRefresh').Current.IsEnabled) { throw 'WinPE server refresh was enabled without a connection.' }
-        foreach ($name in @('HP', 'Dell', 'Panasonic')) {
+        foreach ($name in @('HP', 'Dell', 'Lenovo', 'Panasonic')) {
             Select-ComboValue $window 'WinPEMake' $name
             Wait-ComboSelection $window 'WinPEMake' $name
         }

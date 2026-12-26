@@ -20,7 +20,7 @@ public sealed partial class MainWindow
             ?? Versions.FirstOrDefault(version => version.ContentSize > 0);
     }
 
-    private static readonly string[] WinPEMakes = ["HP", "Dell", "Panasonic"];
+    private static readonly string[] WinPEMakes = ["HP", "Dell", "Panasonic", "Lenovo"];
     private readonly Dictionary<string, WinPEServerPack> winPEServerPacks = new(StringComparer.Ordinal);
     private string? winPEStatusServer;
     private bool winPEStatusChecking;
@@ -39,8 +39,10 @@ public sealed partial class MainWindow
         var local = UsingLocalServer;
         var admin = AutomationEnvironment.IsAdministrator;
         var make = SelectedWinPEMake;
-        WinPEContentDescription.Text = $"Content item: Driver Pack - {make} - WinPE | Manufacturer: {make} | Model: WinPE\n" +
-            "Published versions are Active. Existing items are checked before you choose whether to append or overwrite.";
+        WinPEContentDescription.Text = $"Content item: Driver Pack - {make} - WinPE | Manufacturer: {make} | Model: WinPE | Tags: {make}, WinPE, x64\n" +
+            "Published versions are Active. Existing items are checked before you choose whether to append or overwrite." +
+            (make == "Lenovo" ? "\nLenovo publishes one pack per platform. Companion combines its built-in list of recent ThinkPad, ThinkCentre, and ThinkStation packs; " +
+                "the Readme lists the models." : "");
         var storage = local ? "Local preparation uses SourceRepo or its ProgramData fallback."
             : $"Remote preparation uses temporary files on this computer under {Path.Combine(store.DataRoot, "Temp")}.";
         WinPEAvailability.Text = !admin
@@ -71,7 +73,7 @@ public sealed partial class MainWindow
         var server = settings.Server;
         winPEStatusChecking = true;
         winPEStatusServer = null;
-        ClearWinPEServerStatus("Checking...", $"Checking {server} for the HP, Dell and Panasonic WinPE driver packs...");
+        ClearWinPEServerStatus("Checking...", $"Checking {server} for the HP, Dell, Panasonic and Lenovo WinPE driver packs...");
         try
         {
             var result = await RunOperationAsync("WinPEDriverStatus", new { settings.Server, settings.ModulePath }, token, GetConnectionPasscode());
@@ -126,7 +128,7 @@ public sealed partial class MainWindow
                 pack["error"]?.GetValue<string>() ?? ""))
             .ToList();
         if (packs.Count != WinPEMakes.Length || WinPEMakes.Any(make => packs.Count(pack => pack.Make == make) != 1))
-            throw new InvalidDataException("The WinPE status check must return exactly one HP, Dell and Panasonic driver pack.");
+            throw new InvalidDataException("The WinPE status check must return exactly one HP, Dell, Panasonic and Lenovo driver pack.");
         return packs;
     }
 
@@ -135,6 +137,7 @@ public sealed partial class MainWindow
         "HP" => (WinPEServerHP, WinPEServerHPDetail, WinPEServerHPVersions),
         "Dell" => (WinPEServerDell, WinPEServerDellDetail, WinPEServerDellVersions),
         "Panasonic" => (WinPEServerPanasonic, WinPEServerPanasonicDetail, WinPEServerPanasonicVersions),
+        "Lenovo" => (WinPEServerLenovo, WinPEServerLenovoDetail, WinPEServerLenovoVersions),
         _ => throw new ArgumentOutOfRangeException(nameof(make), make, "Unsupported WinPE driver-pack manufacturer.")
     };
 
@@ -300,7 +303,7 @@ public sealed partial class MainWindow
             append ? "Append a new version" : $"Overwrite content version {number}";
         if (await AskAsync("Publish WinPE drivers?",
             $"Driver Pack - {package.Make} - WinPE\nPackage: {package.Version}\n{mode}\nStatus: Active\n\n" +
-            $"Manufacturer: {package.Make} | Model: WinPE\nPrepared files: {package.Folder}\n\n" +
+            $"Manufacturer: {package.Make} | Model: WinPE\nTags added: {package.Make}, WinPE, x64\nPrepared files: {package.Folder}\n\n" +
             "Active content can be used immediately. Boot images are not rebuilt. Failed uploads can leave incomplete metadata or content; completed changes are not rolled back.",
             "Publish drivers") != ContentDialogResult.Primary) return;
         var result = await RunOperationAsync("WinPEDriverPublish", new

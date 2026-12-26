@@ -101,6 +101,7 @@ public sealed partial class MainWindow : Window
         ModuleBox.Text = settings.ModulePath;
         ThemeBox.SelectedIndex = settings.Theme switch { "Light" => 1, "Dark" => 2, _ => 0 };
         OverwriteBox.IsChecked = settings.AlwaysOverwrite;
+        InitializeOsdHistory();
         SavePasscodeBox.IsChecked = settings.SavePasscode;
         try { PasscodeBox.Password = store.RestorePasscode(settings); }
         catch (Exception exception) when (exception is CryptographicException or FormatException)
@@ -141,6 +142,7 @@ public sealed partial class MainWindow : Window
             await ExecuteAsync(token => ConnectToDeployRAsync(token));
         if (HomePane.Visibility == Visibility.Visible)
             await ExecuteAsync(token => RefreshHomeAsync(token), clearFeedback: false);
+        if (settings.OsdHistory.CollectAtStartup) await CollectOsdHistoryAsync(quiet: true);
     }
 
     private void StifleRNavigationIcon_Opened(SvgImageSource sender, SvgImageSourceOpenedEventArgs args) =>
@@ -198,6 +200,7 @@ public sealed partial class MainWindow : Window
         serverSection = nextServerSection;
         ServerStepExportBar.Visibility = serverSection == "steps" ? Visibility.Visible : Visibility.Collapsed;
         UpdateBootstrapActions();
+        UpdateContentUsageActions();
         StepBuilderPane.Visibility = tag == "step-builder" ? Visibility.Visible : Visibility.Collapsed;
         ServerContentTypeFilter.Visibility = serverSection == "content" ? Visibility.Visible : Visibility.Collapsed;
         HomePane.Visibility = tag == "home" ? Visibility.Visible : Visibility.Collapsed;
@@ -215,6 +218,7 @@ public sealed partial class MainWindow : Window
         FullBackupPane.Visibility = tag == "full-backup" ? Visibility.Visible : Visibility.Collapsed;
         TroubleshootingPane.Visibility = TroubleshootingScope(tag) is not null ? Visibility.Visible : Visibility.Collapsed;
         DeploymentLogPane.Visibility = NavigationPageTag(tag) == "deployment-logs" ? Visibility.Visible : Visibility.Collapsed;
+        OsdHistoryPane.Visibility = tag == "osd-history" ? Visibility.Visible : Visibility.Collapsed;
         ShowDeploymentLogPage(tag);
         UpdateTroubleshootingActions(tag);
         ServerPane.Visibility = serverSection is not null and not "edit" ? Visibility.Visible : Visibility.Collapsed;
@@ -236,6 +240,7 @@ public sealed partial class MainWindow : Window
             "troubleshooting-platformr" => "Troubleshooting - PlatformR Status",
             "troubleshooting-events" => "Troubleshooting - Event logs",
             "deployment-logs" => "Deployment analysis",
+            "osd-history" => "OSD history",
             _ when IsDeploymentLogTag(tag) => $"Deployment analysis - {DeploymentLogTitle(tag)}",
             "server-steps" => "Your custom step definitions", "server-content" => "Your content items",
             "server-boot" => "Windows x64 boot images", "server-edit" => "Bulk edit content", _ => "DeployR Companion"
@@ -243,7 +248,7 @@ public sealed partial class MainWindow : Window
         PageSubtitle.Text = placeholder?.Description ?? (tag == "home" ? "Your server, updates, and automation at a glance."
             : tag == "step-builder" ? "Create a custom step definition with its PowerShell script, then import it into DeployR."
             : tag == "stifler-application" ? "Package the StifleR Client with your settings and publish it as a DeployR application."
-            : tag == "driver-packs" ? "Prepare and publish HP, Dell, or Panasonic WinPE drivers."
+            : tag == "driver-packs" ? "Prepare and publish HP, Dell, Panasonic, or Lenovo WinPE drivers."
             : tag == "transfer" ? "Copy task sequences, content items, and step definitions between connected DeployR servers."
             : tag == "full-backup" ? "Back up DeployR and optionally other local 2Pint products."
             : tag == "troubleshooting-prerequisites" ? "Check services, installed prerequisites, product releases, network, and StifleR integration."
@@ -252,6 +257,7 @@ public sealed partial class MainWindow : Window
             : tag == "troubleshooting-platformr" ? "Check PlatformR license expiry, node usage, online services, and every infrastructure service."
             : tag == "troubleshooting-events" ? "Group recent 2Pint, .NET, application crash, and service-control events, with guidance for known issues."
             : tag == "deployment-logs" ? "Choose a computer's deployment logs from this DeployR server, or open a copied log file."
+            : tag == "osd-history" ? "Results, run times, and downloads of the deployments saved from this DeployR server."
             : IsDeploymentLogTag(tag) ? "Deployment timing, step failures, and content downloads from this computer's logs."
             : tag == "product-updates" ? "Compare installed and available versions, then review upgrades on this DeployR server."
             : tag == "scheduled" ? "View saved tasks, check their results, or create a new application update task."
@@ -295,6 +301,8 @@ public sealed partial class MainWindow : Window
         }
         else if (tag == "full-backup")
             await ExecuteAsync(RefreshBackupStatusAsync);
+        else if (tag == "osd-history")
+            await ShowOsdHistoryAsync();
         else if (tag == "deployment-logs")
         {
             if (DeploymentLogsNavigationItem.MenuItems.Count > 0) DeploymentLogsNavigationItem.IsExpanded = true;
@@ -309,6 +317,7 @@ public sealed partial class MainWindow : Window
         if (!connected || serverSection is null) throw new InvalidOperationException("Connect to DeployR before browsing server items.");
         serverItems = [];
         contributionRows = [];
+        SetContentUsage(null);
         FilterServerInventory();
         ServerCount.Text = "No server inventory loaded. If loading fails, use Refresh server to retry.";
         var result = await RunOperationAsync("Inventory",
@@ -330,7 +339,7 @@ public sealed partial class MainWindow : Window
         if (loading) return;
         var query = ServerSearchBox.Text.Trim();
         var type = serverSection == "content" ? (string)((ComboBoxItem)ServerContentTypeFilter.SelectedItem).Tag : "All";
-        var visible = serverItems.Where(item => ContentPurpose.Matches(item.Purpose, type) &&
+        var visible = serverItems.Where(item => ContentPurpose.Matches(item.Purpose, type) && MatchesUsageFilter(item) &&
             (item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             item.Summary.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             item.Id.Contains(query, StringComparison.OrdinalIgnoreCase))).ToList();
@@ -351,6 +360,7 @@ public sealed partial class MainWindow : Window
         ServerDetailName.Text = "Select an item";
         ServerDetailId.Text = "";
         ServerDetailText.Text = "Read-only information from your connected DeployR server.";
+        ServerDetailUsage.Visibility = Visibility.Collapsed;
         ServerReferences.ItemsSource = null;
         ContentVersions.ItemsSource = null;
         loadedContentItem = null;
@@ -359,7 +369,7 @@ public sealed partial class MainWindow : Window
         BootRegenerateCommandPanel.Visibility = Visibility.Collapsed;
         ServerCount.Text = visible.Count == 0
             ? (serverItems.Count == 0 ? "No items found on the server for this section."
-                : type == "All" ? "No items match your search." : "No items match your search or filters.")
+                : type == "All" && ContentUsageFilter.SelectedIndex == 0 ? "No items match your search." : "No items match your search or filters.")
             : $"{visible.Count} of {serverItems.Count} server item(s)";
     }
 
@@ -423,6 +433,7 @@ public sealed partial class MainWindow : Window
         ServerDetailStack.Spacing = serverSection == "content" ? 8 : 16;
         ServerDetailText.Text = serverSection == "content" && item.Metadata.Count > 0
             ? ContentMetadataFormatter.Format(item.Metadata, true) : item.Details;
+        ShowContentUsage(item);
         ServerReferences.ItemsSource = item.References;
         foreach (var version in item.Versions) version.IsInitiallyExpanded = item.Versions.Count == 1 || version.IsActive;
         ContentVersions.ItemsSource = item.Versions;
@@ -469,8 +480,10 @@ public sealed partial class MainWindow : Window
         var versions = item.Versions.OrderBy(version => version.VersionNo).ToList();
         var versionList = versions.Count == 0 ? "None" : string.Join(", ", versions.Select(version => $"v{version.VersionNo} ({version.Status})"));
         var message = $"Server: {settings.Server}\nContent item: {item.Name}\nID: {item.Id}\nVersions: {versionList}\n\n" +
+            (contentUsage?.GetValueOrDefault(item.Id) is { } usage
+                ? $"Usage scan at {contentUsageScannedAt.ToLocalTime():t}: {usage.Details}\n\n" : "") +
             "Request permanent deletion of this content item and all its versions? DeployR determines whether references permit deletion. " +
-            "Companion does not check task sequences, boot images, or other dependencies; check them first. This cannot be undone. " +
+            "Companion does not check task sequences, boot images, or other dependencies again at this point; check them first. This cannot be undone. " +
             "Companion will not delete versions individually if DeployR rejects the item deletion.";
         if (await AskAsync("Delete content item?", message, "Delete item") != ContentDialogResult.Primary) return;
         await RunOperationAsync("DeleteContent", new
@@ -483,7 +496,14 @@ public sealed partial class MainWindow : Window
         DeleteContentButton.Visibility = Visibility.Collapsed;
         Notify("Content item deleted", $"DeployR no longer lists {item.Name}.", InfoBarSeverity.Success);
         ActivityDrawer.IsExpanded = true;
+        // Removing an item cannot make the others used, so keep the scan for the next deletion.
+        var remainingUsage = contentUsage;
+        var usageFilter = ContentUsageFilter.SelectedIndex;
+        remainingUsage?.Remove(item.Id);
         await RefreshServerInventoryAsync(token);
+        SetContentUsage(remainingUsage);
+        ContentUsageFilter.SelectedIndex = usageFilter;
+        FilterServerInventory();
     });
 
     private async Task RefreshContentEditorAsync(CancellationToken token)
@@ -671,6 +691,7 @@ public sealed partial class MainWindow : Window
         settings.ModulePath = ModuleBox.Text.Trim();
         settings.Theme = (string)((ComboBoxItem)ThemeBox.SelectedItem).Content;
         settings.AlwaysOverwrite = OverwriteBox.IsChecked == true;
+        CaptureOsdHistorySettings();
         settings.SavePasscode = SavePasscodeBox.IsChecked == true;
         settings.AutoConnect = AutoConnectBox.IsEnabled && AutoConnectBox.IsChecked == true;
         UpdateOfficeSettings(CaptureOfficeSettings());
@@ -1068,6 +1089,7 @@ public sealed partial class MainWindow : Window
             }
             serverItems = [];
             contributionRows = [];
+            SetContentUsage(null);
             FilterServerInventory();
             contentEditTargets = [];
             FilterContentEditor();
@@ -1170,6 +1192,7 @@ public sealed partial class MainWindow : Window
         FullBackupPane.IsEnabled = !value;
         UpdateBackupActions();
         UpdateTroubleshootingActions();
+        UpdateOsdHistoryActions();
         DeploymentLogOpen.IsEnabled = !value;
         DeploymentLogRefresh.IsEnabled = !value;
         DeploymentLogList.IsEnabled = !value;
@@ -1192,6 +1215,7 @@ public sealed partial class MainWindow : Window
         ServerSearchBox.IsEnabled = !value;
         ServerContentTypeFilter.IsEnabled = !value;
         ServerRefreshButton.IsEnabled = !value;
+        UpdateContentUsageActions();
         UpdateStepContributionActions();
         UpdateBootstrapActions();
         UpdateStepBuilderActions();
@@ -1353,11 +1377,18 @@ public sealed partial class MainWindow : Window
         var folders = imported["sourceFolders"]?.AsArray().Select(node => node?.GetValue<string>()).OfType<string>().ToArray() ?? [];
         var notes = imported["sourceNotes"]?.AsArray().Count ?? 0;
         if (folders.Length > 0) summary += $"\nSample content source: {string.Join("; ", folders)}";
-        if (notes > 0)
+        var confirmed = Names(imported["confirmed"]);
+        var unconfirmed = Names(imported["unconfirmed"]);
+        if (confirmed.Length > 0) summary += $"\nConfirmed on the server: {string.Join(", ", confirmed)}";
+        if (unconfirmed.Length > 0)
+            Notify("Import finished - check the server", $"{summary}\nCould not be confirmed on the server: {string.Join("; ", unconfirmed)}", InfoBarSeverity.Warning);
+        else if (notes > 0)
             Notify("Import complete - review sample files", $"{summary}\n{notes} sample file(s) differ from your SourceRepo copy and were not replaced. See the activity log.", InfoBarSeverity.Warning);
         else Notify("Import complete", summary, InfoBarSeverity.Success);
         ActivityDrawer.IsExpanded = true;
     });
+
+    private static string[] Names(JsonNode? list) => list?.AsArray().Select(node => node?.GetValue<string>()).OfType<string>().ToArray() ?? [];
 
     private void NotifyCancelledScan() => Notify("Import cancelled", "No server changes were made.", InfoBarSeverity.Informational);
 

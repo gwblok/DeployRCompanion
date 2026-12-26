@@ -59,6 +59,7 @@ public sealed class SettingsStore
         if (settings.OfficePath.Length == 0) settings.OfficePath = Path.Combine(DataRoot, "Office");
         if (settings.BackupPath.Length == 0) settings.BackupPath = Path.Combine(DataRoot, "Backups");
         if (settings.Office.Name == "Microsoft 365 Apps") settings.Office.Name = "Microsoft Office 365";
+        (settings.OsdHistory ?? throw new InvalidDataException("OSD history settings cannot be null.")).Validate();
         EnsureServerProfiles(settings);
         return settings;
     }
@@ -144,6 +145,14 @@ public sealed class SettingsStore
         if (profile == 0) current.Office = office;
         else current.OfficeVariants[profile - 1] = office;
         current.SelectedOfficeProfile = profile;
+        WriteSettings(current);
+    }
+
+    /// <summary>Saves only the report columns, so other unsaved settings on the page stay unsaved.</summary>
+    public void SaveOsdHistoryColumns(List<string> columns)
+    {
+        var current = Load();
+        current.OsdHistory.Columns = columns;
         WriteSettings(current);
     }
 
