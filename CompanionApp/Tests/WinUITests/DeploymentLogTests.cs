@@ -237,6 +237,29 @@ internal static class DeploymentLogTests
         Check(corrected.TotalSeconds == 1200 && corrected.PreparationSeconds == 180 && corrected.FirstEntry.Hour == 15 &&
             corrected.Entries.Select(entry => entry.Index).SequenceEqual(Enumerable.Range(0, 6)),
             $"A clock corrected during the deployment gives a wrong duration: {corrected.TotalSeconds}.");
+
+        // Downloads carry the clock of their moment: one before the change, one after it, and one whose time occurred twice.
+        var shifted = DeploymentLogAnalysis.Parse(null, """
+            {"Contents":[
+              {"ContentName":"Before","StepName":"First","StartTime":"2026-12-18T16:01:10Z","EndTime":"2026-12-18T16:01:40Z","ElapsedSeconds":30,"TotalBytes":1,"SourceBytes":1},
+              {"ContentName":"After","StepName":"Second","StartTime":"2026-12-18T15:10:00Z","EndTime":"2026-12-18T15:11:00Z","ElapsedSeconds":60,"TotalBytes":1,"SourceBytes":1},
+              {"ContentName":"Twice","StepName":"Second","StartTime":"2026-12-18T16:01:10Z","EndTime":"2026-12-18T16:01:40Z","ElapsedSeconds":30,"TotalBytes":1,"SourceBytes":1}]}
+            """, string.Concat(
+            Entry("16:00:00", "Setting DEPLOYRROOT = 'C:\\_2P' (Public), was ''"),
+            Entry("16:01:00", "Initializing step Name=First ID=00000000-0000-0000-0000-000000000001"),
+            Entry("16:01:00", "Executing Lab TS - First"),
+            Entry("16:01:50", "---------- Step Start ----------"),
+            Entry("16:02:00", "Clock is about to change"),
+            Entry("15:02:00", "Step result: Success"),
+            Entry("15:02:00", "---------- Step End ----------"),
+            Entry("15:05:00", "Initializing step Name=Second ID=00000000-0000-0000-0000-000000000002"),
+            Entry("15:05:00", "Executing Lab TS - Second"),
+            Entry("16:03:00", "---------- Step Start ----------"),
+            Entry("16:04:00", "Step result: Success"),
+            Entry("16:04:00", "---------- Step End ----------"),
+            Entry("16:04:00", "Task sequence completed successfully.")));
+        Check(string.Join(",", shifted.Downloads.Select(item => $"{item.ContentName} {item.StartTime:HH:mm:ss}")) == "Before 15:01:10,After 15:10:00,Twice 16:01:10" &&
+            shifted.DownloadSeconds == 120, $"Downloads were not moved with the clock: {string.Join(",", shifted.Downloads.Select(item => $"{item.ContentName} {item.StartTime:HH:mm:ss}"))}, {shifted.DownloadSeconds}.");
     }
 
     private static void CheckInvalid(Action action, string message)

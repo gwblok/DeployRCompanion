@@ -121,7 +121,15 @@ public sealed class OsdHistory(string folder)
     }
 
     /// <summary>Lists the saved deployments, newest first.</summary>
-    public IReadOnlyList<OsdRecord> Load(List<string>? problems = null)
+    public IReadOnlyList<OsdRecord> Load(List<string>? problems = null) => ReadRecords(problems).Where(record =>
+    {
+        // Without its log copy a deployment cannot be opened. Collecting copies the log again if DeployR still has it.
+        if (File.Exists(record.LogPath)) return true;
+        problems?.Add($"{Path.GetFileName(record.LogPath)}: The log copy is missing.");
+        return false;
+    }).ToList();
+
+    private List<OsdRecord> ReadRecords(List<string>? problems = null)
     {
         var records = new List<OsdRecord>();
         if (!Directory.Exists(folder)) return records;
@@ -150,7 +158,8 @@ public sealed class OsdHistory(string folder)
     public int ApplyRetention(OsdHistorySettings settings, DateTime now)
     {
         settings.Validate();
-        var records = Load();
+        // Includes summaries without a log copy, so they are cleaned up too.
+        var records = ReadRecords();
         List<OsdRecord> remove = [];
         if (settings.Retention == "Months")
         {

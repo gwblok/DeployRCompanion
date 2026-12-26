@@ -8,6 +8,7 @@ internal static class OsdHistoryTests
     {
         CheckOutput();
         CheckRetry();
+        CheckProgress();
         var root = Path.Combine(Path.GetTempPath(), $"DeployRCompanionOsdTests-{Guid.NewGuid():N}");
         var logs = Path.Combine(root, "Logs");
         Directory.CreateDirectory(logs);
@@ -55,6 +56,12 @@ internal static class OsdHistoryTests
             File.WriteAllText(Path.ChangeExtension(run.LogPath, ".json"), "{");
             Check(history.Load().Count == 1 && history.Collect(logs, months, now, CancellationToken.None).Added == 1 && history.Load().Count == 2, "A damaged summary was not repaired.");
 
+            // So is a deployment whose log copy is missing.
+            var lost = new List<string>();
+            File.Delete(run.LogPath);
+            Check(history.Load(lost).Count == 1 && lost.Count == 1 && history.Collect(logs, months, now, CancellationToken.None).Added == 1 &&
+                File.Exists(run.LogPath) && history.Load().Count == 2, "A missing log copy was not collected again.");
+
             Check(history.Collect(logs, months, now.AddMonths(10).AddDays(20), CancellationToken.None).Removed == 1 && history.Load().Single().ComputerName == "PC01",
                 "The time limit removed the wrong deployment.");
             Check(history.Collect(logs, new OsdHistorySettings { Retention = "All" }, now, CancellationToken.None).Added == 2, "Keeping everything did not collect older logs.");
@@ -92,12 +99,27 @@ internal static class OsdHistoryTests
         ProductUpgradeTarget Target(string id, string state = "1", bool canUpgrade = true, string version = "2.0", string error = "") =>
             new(id, id, version, "Current", state, "Local ZIP", "hash", canUpgrade, error);
         ProductUpgradeTarget[] reviewed = [Target("StifleR"), Target("DeployR")];
-        var left = ProductUpgradeRetry.Remaining(reviewed, [Target("StifleR", canUpgrade: false), Target("DeployR", "partly")]);
-        Check(left.Single() is { Id: "DeployR", InstalledState: "partly" }, "A retry did not continue with only the missing product.");
+        var left = ProductUpgradeRetry.Remaining(reviewed, [Target("StifleR", "partly"), Target("DeployR")]);
+        Check(left.Select(item => item.InstalledState).SequenceEqual(["partly", "1"]), "A retry did not use the current installed state.");
         Rejects<InvalidOperationException>(() => ProductUpgradeRetry.Remaining(reviewed, [Target("StifleR"), Target("DeployR", version: "3.0")]));
         Rejects<InvalidOperationException>(() => ProductUpgradeRetry.Remaining(reviewed, [Target("StifleR"), Target("DeployR") with { ZipFingerprint = "other" }]));
         Rejects<InvalidOperationException>(() => ProductUpgradeRetry.Remaining(reviewed, [Target("StifleR"), Target("DeployR", canUpgrade: false, error: "offline")]));
         Rejects<InvalidOperationException>(() => ProductUpgradeRetry.Remaining(reviewed, [Target("StifleR", canUpgrade: false), Target("DeployR", canUpgrade: false)]));
+    }
+
+    private static void CheckProgress()
+    {
+        var folder = Directory.CreateTempSubdirectory("DeployRCompanionProgress");
+        try
+        {
+            Check(ProductUpgradeProgress.Read(folder.FullName).Products.Count == 0, "A missing progress file was not empty progress.");
+            var file = Path.Combine(folder.FullName, "upgrade-progress.json");
+            File.WriteAllText(file, "{\"services\":[\"StifleRServer\"],\"products\":[\"StifleRServer\"]}");
+            Check(ProductUpgradeProgress.Read(folder.FullName) is { Products: ["StifleRServer"], Services: ["StifleRServer"] }, "The upgrade progress was not read.");
+            File.WriteAllText(file, "{\"services\":null}");
+            Rejects<InvalidDataException>(() => ProductUpgradeProgress.Read(folder.FullName));
+        }
+        finally { folder.Delete(recursive: true); }
     }
 
     private static void Rejects<T>(Action action) where T : Exception

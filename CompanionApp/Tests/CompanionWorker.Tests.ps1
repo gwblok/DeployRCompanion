@@ -795,6 +795,7 @@ function Invoke-DeployRRestMethod {
                 New-UsageItem 2 'Step content'; New-UsageItem 3 'App in list'; New-UsageItem 4 'In script'; New-UsageItem 5 'Step default'
                 New-UsageItem 6 'ARM boot drivers' DriverPack; New-UsageItem 7 'Tagged' Other @{ tags = @('Media') }
                 New-UsageItem 8 'Version tagged' Other @{} @(@{ versionNo = 1; tags = @('Cache') })
+                New-UsageItem 14 'Auto drivers alias' Drivers @{} @(@{ versionNo = 1; driverManufacturer = 'HP'; driverModel = '8AB3' })
                 New-UsageItem 9 'Auto drivers' DriverPack @{} @(@{ versionNo = 1; driverManufacturer = 'HP'; driverModel = '8AB3' })
                 New-UsageItem 10 'Unmatched drivers' DriverPack; New-UsageItem 11 'Built-in' Other @{ readOnly = $true }
                 New-UsageItem 12 'Parent' Other @{ description = "Needs $(Get-UsageId 13)" }; New-UsageItem 13 'Child'
@@ -815,7 +816,7 @@ function Invoke-DeployRRestMethod {
         }
         $usage = @((Get-CompanionContentUsage).items)
         $actual = @($usage | Sort-Object { $_.id } | ForEach-Object { $_.state }) -join ','
-        if ($actual -ne 'Unused,Used,Used,Used,Used,Used,Check,Check,Check,Unused,BuiltIn,Unused,Used') { throw "Content usage states are wrong: $actual" }
+        if ($actual -ne 'Unused,Used,Used,Used,Used,Used,Check,Check,Check,Unused,BuiltIn,Unused,Used,Check') { throw "Content usage states are wrong: $actual" }
         $byId = @{}; foreach ($item in $usage) { $byId[$item.id] = $item }
         if ($byId[(Get-UsageId 1)].size -ne 150 -or ($byId[(Get-UsageId 2)].usedBy -join ';') -ne 'Task sequence: Win11' -or
             ($byId[(Get-UsageId 5)].usedBy -join ';') -ne 'Step definition: Custom step' -or ($byId[(Get-UsageId 6)].usedBy -join ';') -ne 'Boot image: ARM' -or

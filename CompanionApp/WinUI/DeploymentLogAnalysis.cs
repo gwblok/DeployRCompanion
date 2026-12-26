@@ -183,10 +183,15 @@ public sealed class DeploymentLogAnalysis
             downloads.Sum(item => (decimal)item.TotalBytes + item.SourceBytes + item.CacheBytes + item.PeerBytes) > long.MaxValue ||
             downloads.Sum(item => item.ElapsedSeconds) > TimeSpan.MaxValue.TotalSeconds / 2)
             throw new InvalidDataException($"{DownloadStatsFile} contains invalid download metrics.");
-        var intervals = Merge(downloads.Where(item => item.StartTime < item.EndTime)
-            .Select(item => new DeploymentInterval(item.StartTime!.Value, item.EndTime!.Value)));
         // DeployR.log has every step with its log lines; the step results file is only used without it.
         var logSteps = log?.Steps.Any(step => step.Ran) == true ? FromLog(log) : null;
+        if (logSteps is not null)
+        {
+            foreach (var item in downloads) CorrectClock(item, log!);
+            downloads = downloads.OrderBy(item => item.StartTime ?? DateTimeOffset.MaxValue).ToList();
+        }
+        var intervals = Merge(downloads.Where(item => item.StartTime < item.EndTime)
+            .Select(item => new DeploymentInterval(item.StartTime!.Value, item.EndTime!.Value)));
         var steps = BuildSteps(logSteps ?? results?.Steps, stats is null ? null : intervals);
         var bounds = steps.Where(item => item.Ran).Select(item => new DeploymentInterval(item.Start, item.End)).ToList();
         if (bounds.Count == 0) bounds = intervals;
@@ -221,6 +226,20 @@ public sealed class DeploymentLogAnalysis
         };
         analysis.Findings = analysis.FindIssues().OrderBy(item => item.Severity).ThenByDescending(item => item.ImpactSeconds).ToList();
         return analysis;
+    }
+
+    /// <summary>Moves a download with the log when the device's clock was set back after it.</summary>
+    private static void CorrectClock(DeploymentDownload item, DeployRLog log)
+    {
+        if (item.StartTime is not { } start || item.EndTime is not { } end) return;
+        var corrections = log.ClockCorrections(start, end);
+        if (corrections.Count == 0) return;
+        // When the time occurred twice, the step that needed the content tells which one is meant.
+        var correction = corrections.Count == 1 ? corrections[0] : corrections.Where(value => log.Steps.Any(step =>
+            step.Name.Equals(item.StepName, StringComparison.OrdinalIgnoreCase) && (step.Start ?? step.Initialized) <= end + value && step.End >= start + value))
+            .Append(corrections[0]).First();
+        item.StartTime = start + correction;
+        item.EndTime = end + correction;
     }
 
     private static TimeZoneInfo? DeviceZone(string? id)

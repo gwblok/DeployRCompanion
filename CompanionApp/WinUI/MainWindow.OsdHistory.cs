@@ -10,6 +10,7 @@ namespace DeployRCompanion;
 public sealed partial class MainWindow
 {
     private IReadOnlyList<OsdRecord> osdRecords = [];
+    private List<OsdHistoryColumn> osdColumns = [];
     private bool osdCollecting;
 
     private OsdHistory OsdHistoryStore => new(Path.Combine(store.DataRoot, "OSDHistory"));
@@ -133,7 +134,17 @@ public sealed partial class MainWindow
         }
     }
 
-    private async void OsdCollect_Click(object sender, RoutedEventArgs args) => await CollectOsdHistoryAsync(quiet: false);
+    private async void OsdCollect_Click(object sender, RoutedEventArgs args)
+    {
+        // Use the limit shown in Settings, even when it is not saved yet: collecting also removes old copies.
+        try { CaptureOsdHistorySettings(); }
+        catch (InvalidDataException exception)
+        {
+            Notify("OSD history was not updated", exception.Message, InfoBarSeverity.Warning);
+            return;
+        }
+        await CollectOsdHistoryAsync(quiet: false);
+    }
 
     private void OsdFilter_Changed(object sender, object args) => FilterOsdHistory();
 
@@ -159,19 +170,20 @@ public sealed partial class MainWindow
         var columns = OsdHistoryColumn.All.Where(column => settings.OsdHistory.Columns.Contains(column.Key)).ToList();
         OsdHeader.Children.Clear();
         OsdHeader.Children.Add(OsdRow(columns, column => column.Header, true));
-        OsdHistoryList.ItemsSource = records.Select(record =>
-        {
-            var item = new ListViewItem
-            {
-                Tag = record, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Content = OsdRow(columns, column => column.Value(record), false, record)
-            };
-            AutomationProperties.SetName(item, string.Join(", ", columns.Select(column => (column.Header, Value: column.Value(record)))
-                .Where(cell => cell.Value.Length > 0).Select(cell => $"{cell.Header}: {cell.Value}")));
-            return item;
-        }).ToList();
+        osdColumns = columns;
+        OsdHistoryList.ItemsSource = records;
         OsdCount.Text = records.Count == 0 && osdRecords.Count > 0 ? "No deployments match the period or search."
             : records.Count == 0 ? "" : $"{records.Count} of {osdRecords.Count} deployment(s). Select one to open its analysis.";
+    }
+
+    // Rows are built only for the deployments on screen, so a long history stays quick to filter.
+    private void OsdHistoryList_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.InRecycleQueue || args.Item is not OsdRecord record || args.ItemContainer.ContentTemplateRoot is not ContentControl row) return;
+        row.Content = OsdRow(osdColumns, column => column.Value(record), false, record);
+        AutomationProperties.SetName(args.ItemContainer, string.Join(", ", osdColumns.Select(column => (column.Header, Value: column.Value(record)))
+            .Where(cell => cell.Value.Length > 0).Select(cell => $"{cell.Header}: {cell.Value}")));
+        args.Handled = true;
     }
 
     private void AddOsdTile(string title, string value, string note, string? brush = null)
@@ -225,7 +237,7 @@ public sealed partial class MainWindow
 
     private void OsdHistoryList_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
-        if (OsdHistoryList.SelectedItem is not ListViewItem { Tag: OsdRecord record }) return;
+        if (OsdHistoryList.SelectedItem is not OsdRecord record) return;
         OsdHistoryList.SelectedItem = null;
         OpenDeploymentLog(record.LogPath, record.Name);
     }

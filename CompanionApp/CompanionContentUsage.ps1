@@ -75,7 +75,7 @@ function Get-CompanionContentUsage {
         $tags = @(@($item.Data.tags) + @($versions | ForEach-Object { $_.tags }) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Sort-Object -Unique)
         if ($tags.Count) { $reasons.Add("Its tags ($($tags -join ', ')) can select it for Cache content steps or deployment media.") }
         # The purpose is a name or, on some servers, the enum number.
-        if ([string]$item.Data.contentItemPurpose -in @('DriverPack', '2')) {
+        if ([string]$item.Data.contentItemPurpose -in @('DriverPack', 'Drivers', '2')) {
             $models = @($versions | Where-Object { $_.driverManufacturer -and $_.driverModel } | ForEach-Object { "$($_.driverManufacturer) $($_.driverModel)" } | Sort-Object -Unique)
             if ($models.Count) { $reasons.Add("The Inject drivers step can select it for: $($models -join ', ').") }
         }

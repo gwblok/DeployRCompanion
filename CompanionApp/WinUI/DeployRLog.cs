@@ -102,6 +102,10 @@ public sealed partial class DeployRLog
 
     private readonly Dictionary<int, DeployRLogStep> stepOfEntry = [];
 
+    /// <summary>Clock times as logged, and what was added to them.</summary>
+    private sealed record ClockPeriod(DateTimeOffset Start, DateTimeOffset End, TimeSpan Correction);
+    private List<ClockPeriod> clockPeriods = [];
+
     public static bool IsSecret(string name) => SecretName().IsMatch(name);
 
     public static DeployRLog Parse(string text)
@@ -117,8 +121,8 @@ public sealed partial class DeployRLog
                 Redact(match.Groups["message"].Value.TrimEnd())));
         }
         if (entries.Count == 0) throw new InvalidDataException($"{FileName} contains no DeployR log entries.");
-        CorrectClock(entries);
-        var log = new DeployRLog { Entries = entries };
+        var clock = CorrectClock(entries);
+        var log = new DeployRLog { Entries = entries, clockPeriods = clock };
         log.Read();
         return log;
     }
@@ -127,16 +131,35 @@ public sealed partial class DeployRLog
     /// Windows PE can start with a wrong clock that DeployR corrects during the deployment, often by whole hours.
     /// When the clock is set back, the earlier entries move by the same amount so the durations stay right.
     /// </summary>
-    private static void CorrectClock(List<DeployRLogEntry> entries)
+    private static List<ClockPeriod> CorrectClock(List<DeployRLogEntry> entries)
     {
         var correction = TimeSpan.Zero;
+        var periods = new List<ClockPeriod>();
+        var periodEnd = entries[^1].Time;
         for (var index = entries.Count - 2; index >= 0; index--)
         {
             // Entries from parallel work can be slightly out of order; only a real clock change goes back this far.
             var back = entries[index].Time + correction - entries[index + 1].Time;
-            if (back > TimeSpan.FromMinutes(1)) correction -= back;
+            if (back > TimeSpan.FromMinutes(1))
+            {
+                periods.Add(new(entries[index + 1].Time - correction, periodEnd, correction));
+                periodEnd = entries[index].Time;
+                correction -= back;
+            }
             if (correction != TimeSpan.Zero) entries[index] = entries[index] with { Time = entries[index].Time + correction };
         }
+        periods.Add(new(entries[0].Time - correction, periodEnd, correction));
+        return periods;
+    }
+
+    /// <summary>
+    /// The corrections that fit times another DeployR file recorded with the same clock. After the clock is set back, the same
+    /// time can occur twice, so more than one can fit; the latest period comes first.
+    /// </summary>
+    internal IReadOnlyList<TimeSpan> ClockCorrections(DateTimeOffset start, DateTimeOffset end)
+    {
+        var margin = TimeSpan.FromSeconds(5);
+        return clockPeriods.Where(period => start >= period.Start - margin && end <= period.End + margin).Select(period => period.Correction).ToList();
     }
 
     private void Read()

@@ -202,10 +202,10 @@ function Get-TwoPintLocalZips {
 }
 
 function Select-TwoPintNewestZip {
-    param($Zips, [string]$ProductId, [version]$NewerThan, [switch]$ReadableOnly)
+    param($Zips, [string]$ProductId, [version]$NewerThan, [switch]$ReadableOnly, [switch]$AllowCurrent)
     # Newest version first; the most recently written file and then the name settle duplicates of one version.
     # With -ReadableOnly a truncated or corrupt ZIP is passed over so it can neither be offered nor win a tie against the online release.
-    @($Zips) | Where-Object { $_.ProductId -eq $ProductId -and $_.Version -gt $NewerThan } |
+    @($Zips) | Where-Object { $_.ProductId -eq $ProductId -and ($_.Version -gt $NewerThan -or ($AllowCurrent -and $_.Version -eq $NewerThan)) } |
         Sort-Object @{ Expression = 'Version'; Descending = $true }, @{ Expression = 'LastWriteTimeUtc'; Descending = $true }, Name |
         Where-Object { -not $ReadableOnly -or (Test-TwoPintZipReadable $_.Path) } | Select-Object -First 1
 }
@@ -262,7 +262,9 @@ function Import-TwoPintDownloadedZips {
 }
 
 function Get-TwoPintProductStatus {
-    param([string]$Server, [bool]$IncludePreview, [string]$ZipFolder = '', [string]$DownloadsFolder = '')
+    param([string]$Server, [bool]$IncludePreview, [string]$ZipFolder = '', [string]$DownloadsFolder = '', [string[]]$ResumeIds = @())
+    # A resumed product is still offered when its base product is already current: an earlier attempt can have
+    # stopped at another component of the same bundle, such as StifleR Dashboards.
     Assert-TwoPintLocalServer $Server
     foreach ($folder in @($ZipFolder, $DownloadsFolder)) {
         if ($folder -and -not [IO.Path]::IsPathFullyQualified($folder)) { throw 'The ZIP and Downloads folders must be absolute paths.' }
@@ -314,7 +316,8 @@ function Get-TwoPintProductStatus {
         $row.ZipNote = (@($notes | Where-Object ProductId -EQ $definition.Id | ForEach-Object Message)) -join ' '
         $installedVersion = if ($null -ne $primary) { ConvertTo-TwoPintVersion $primary.Version }
         # A ZIP is only an upgrade for an installed base product, and never a downgrade or reinstall.
-        $local = if ($null -ne $installedVersion) { Select-TwoPintNewestZip $zips $definition.Id $installedVersion -ReadableOnly }
+        $resume = $definition.Id -in $ResumeIds
+        $local = if ($null -ne $installedVersion) { Select-TwoPintNewestZip $zips $definition.Id $installedVersion -ReadableOnly -AllowCurrent:$resume }
         $release = $null
         try {
             $release = Get-TwoPintRelease $definition $IncludePreview
@@ -343,7 +346,7 @@ function Get-TwoPintProductStatus {
             $row.AvailableVersion = $release.Version
             $row.Channel = $release.Channel
             # Release versions describe the bundle; auxiliary components can have independent versions.
-            $row.CanUpgrade = $null -ne $primary -and $installedVersion -lt $onlineVersion
+            $row.CanUpgrade = $null -ne $primary -and ($installedVersion -lt $onlineVersion -or ($resume -and $installedVersion -eq $onlineVersion))
             $row.Status = if ($null -eq $primary) { 'Base product not installed - component versions listed for reference' }
                 elseif ($row.CanUpgrade) { 'Update available' }
                 elseif ($installedVersion -gt $onlineVersion) { 'Newer than available' }
@@ -545,6 +548,13 @@ function Start-TwoPintUpgradedService {
     }
 }
 
+function Save-TwoPintUpgradeProgress {
+    param($Products, $Services)
+    # Read by the app when a later installer fails, so a retry continues from here.
+    @{ products = @($Products); services = @($Services) } | ConvertTo-Json |
+        Set-Content -LiteralPath (Join-Path $WorkDirectory 'upgrade-progress.json') -Encoding utf8
+}
+
 function Invoke-TwoPintUpgrade {
     param($Request)
     Assert-TwoPintLocalServer ([string]$Request.server) -Administrator
@@ -555,8 +565,10 @@ function Invoke-TwoPintUpgrade {
     $lease = [IO.FileStream]::new([string]$Request.lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
     try {
         # The review is re-run here without a Downloads import so the confirmed ZIP cannot be swapped for a newly copied one.
-        $status = @(Get-TwoPintProductStatus ([string]$Request.server) ([bool]$Request.includePreview) $zipFolder)
         $selected = @($Request.expected)
+        $resume = [bool]$Request.resume
+        $resumeIds = if ($resume) { @($selected.id) } else { @() }
+        $status = @(Get-TwoPintProductStatus ([string]$Request.server) ([bool]$Request.includePreview) $zipFolder -ResumeIds $resumeIds)
         if (($selected.id | Sort-Object -Unique).Count -ne $selected.Count -or
             @($selected | Where-Object { $_.id -notin $status.Id }).Count) { throw 'Invalid or duplicate product selection.' }
         foreach ($product in $status | Where-Object { $_.Id -in $selected.id }) {
@@ -570,7 +582,14 @@ function Invoke-TwoPintUpgrade {
             }
         }
         $completed = [Collections.Generic.List[string]]::new()
+        $finished = [Collections.Generic.List[string]]::new()
         $upgradedServices = [Collections.Generic.List[string]]::new()
+        # A retry also rechecks the services upgraded by earlier attempts; its installers can stop them again.
+        $knownServices = @((Get-TwoPintDefinitions).Components.ServiceName | Where-Object { $_ })
+        foreach ($serviceName in @($Request.upgradedServices | Where-Object { $_ })) {
+            if ($serviceName -notin $knownServices) { throw 'Invalid service in the upgrade request.' }
+            $upgradedServices.Add($serviceName)
+        }
         foreach ($product in $status | Where-Object { $_.Id -in $selected.id }) {
             $folder = if ($product.Source -eq 'Local ZIP') { Save-TwoPintLocalPackage $product ([string]$Request.downloadPath) }
                 else { Save-TwoPintPackage $product ([string]$Request.downloadPath) }
@@ -578,7 +597,11 @@ function Invoke-TwoPintUpgrade {
             $installedFromRun = $false
             try {
                 $plan = @(Get-TwoPintInstallPlan $product $folder)
-                if (-not $plan.Count) { throw "No newer installed components were found in the $($product.Name) bundle." }
+                if (-not $plan.Count) {
+                    if (-not $resume) { throw "No newer installed components were found in the $($product.Name) bundle." }
+                    Write-Activity "Every installed component of $($product.Name) is already current."
+                    if ((Split-Path -Leaf $folder) -eq 'Extracted') { Remove-TwoPintStagingRun (Split-Path -Parent $folder) }
+                }
                 foreach ($step in $plan) {
                     Assert-TwoPintLocalServer ([string]$Request.server) -Administrator
                     $current = Get-TwoPintInstalledApps | Where-Object { $_.Name -match $step.Pattern } |
@@ -613,8 +636,9 @@ function Invoke-TwoPintUpgrade {
                     }
                     $installedFromRun = $true
                     if ($step.ServiceName) {
+                        if ($step.ServiceName -notin $upgradedServices) { $upgradedServices.Add($step.ServiceName) }
+                        Save-TwoPintUpgradeProgress $finished $upgradedServices
                         Start-TwoPintUpgradedService $step.ServiceName
-                        $upgradedServices.Add($step.ServiceName)
                     }
                     # Compare four-part versions so a registry 3.1.2642 matches an MSI 3.1.2642.0, and ignore entries with no usable version.
                     $expectedVersion = ConvertTo-TwoPintVersion $step.Version
@@ -625,6 +649,8 @@ function Invoke-TwoPintUpgrade {
                     if (-not $updated.Count) { throw "Installer exited successfully but $($step.Name) $($step.Version) could not be verified in the registry. Log: $log" }
                     $completed.Add("$($step.Name) $($step.Version)")
                 }
+                $finished.Add([string]$product.Id)
+                Save-TwoPintUpgradeProgress $finished $upgradedServices
             }
             catch {
                 # Nothing from this run was installed, so its staging folder would only be mistaken for a usable installer set later.

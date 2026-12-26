@@ -1,4 +1,4 @@
-﻿# DeployR Companion App
+# DeployR Companion App
 
 Create applications, manage content, and import community step definitions into
 a local or remote DeployR server from Windows. DeployR Companion is a native
@@ -1315,7 +1315,7 @@ details are not shown. Device details use only the documented
 so they appear for any task sequence. Times are shown in the device's time zone
 (from the `TIMEZONE` variable), or this PC's time if the log does not record it.
 When Windows PE starts with a clock that is ahead and is set back during the deployment,
-Companion moves the earlier log times by the same amount so durations stay correct.
+Companion moves the earlier log and download times by the same amount so durations stay correct.
 
 Companion also flags:
 
@@ -1366,7 +1366,8 @@ when the task sequence uses user authentication, and otherwise the method, such 
 - **Collect deployment logs when Companion starts** is off by default. Companion does
   not collect while it is closed.
 - **Limit the history by** time (12 months by default), size in MB, or not at all. The
-  limit is applied each time logs are collected. With a size limit, the oldest
+  limit is applied each time logs are collected; **Collect now** uses the limit shown in
+  Settings, even if you have not saved it. With a size limit, the oldest
   deployments are removed first and the newest one is always kept.
 
 ## 2Pint Software
@@ -1420,7 +1421,8 @@ does copy files; see [Upgrade from a ZIP file](#upgrade-from-a-zip-file).
    If an installer fails, for example because a program uses its files, Companion names
    the programs that Windows Installer reported and offers **Retry installer**. Close
    them, then retry. Companion checks the installed versions again and continues with
-   only the products that are still missing. If the available release changed in the
+   only what is still missing, including the other components of a partly upgraded
+   product, and rechecks every upgraded service. If the available release changed in the
    meantime, it stops so you can review the upgrade again.
 
    ![Dialog naming the program that blocked an installer, with a button to retry](./media/product-upgrade-retry.png)

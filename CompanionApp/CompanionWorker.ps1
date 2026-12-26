@@ -1160,7 +1160,7 @@ try {
         }
         'ProductStatus' {
             . (Join-Path $PSScriptRoot 'CompanionProductUpdates.ps1')
-            @{ products = @(Get-TwoPintProductStatus ([string]$request.server) ([bool]$request.includePreview) ([string]$request.zipFolder) ([string]$request.downloadsFolder)) } |
+            @{ products = @(Get-TwoPintProductStatus ([string]$request.server) ([bool]$request.includePreview) ([string]$request.zipFolder) ([string]$request.downloadsFolder) -ResumeIds @($request.resumeIds | Where-Object { $_ })) } |
                 ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $resultPath -Encoding utf8
         }
         'ProductUpgrade' {
